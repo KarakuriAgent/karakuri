@@ -1,0 +1,146 @@
+import { Agent, type AgentEvent, type AgentMessage } from "@mariozechner/pi-agent-core";
+import { streamSimple, type Message } from "@mariozechner/pi-ai";
+import {
+  addUsage,
+  AsyncQueue,
+  emptyUsage,
+  randomIds,
+  type AgentEngine,
+  type ChatMessage,
+  type IdGenerator,
+  type RunEvent,
+  type RunHandle,
+  type RunRequest,
+  type RunResult,
+} from "@karakuri/core";
+import { ENGINE_ID, fromPiMessage, toPiMessages, toPiModel, toPiTool } from "./mappers.js";
+
+export interface PiAgentEngineOptions {
+  ids?: IdGenerator;
+  /** テスト等で streamFn を差し替える */
+  streamFn?: typeof streamSimple;
+}
+
+/**
+ * pi-agent-core の Agent を 1 実行ごとに作って使い捨てる。
+ * 履歴は毎回 RunRequest から復元するので、エンジン自体は状態を持たない。
+ */
+export class PiAgentEngine implements AgentEngine {
+  readonly id = ENGINE_ID;
+  private readonly ids: IdGenerator;
+  private readonly baseStream: typeof streamSimple;
+
+  constructor(opts: PiAgentEngineOptions = {}) {
+    this.ids = opts.ids ?? randomIds;
+    this.baseStream = opts.streamFn ?? streamSimple;
+  }
+
+  start(req: RunRequest): RunHandle {
+    const { spec, runId, sessionId } = req;
+    const queue = new AsyncQueue<RunEvent>();
+    const params = spec.params;
+    const baseStream = this.baseStream;
+
+    const agent = new Agent({
+      initialState: {
+        systemPrompt: spec.systemPrompt,
+        model: toPiModel(spec.model, spec.provider),
+        thinkingLevel: spec.thinkingLevel,
+        tools: spec.tools.map((t) => toPiTool(t, { runId, sessionId })),
+        messages: toPiMessages(req.history),
+      },
+      getApiKey: () => spec.getApiKey(),
+      streamFn: (model, context, options) =>
+        baseStream(model, context, {
+          ...options,
+          ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+          ...(params.maxTokens !== undefined ? { maxTokens: params.maxTokens } : {}),
+        }),
+      sessionId,
+      beforeToolCall: spec.hooks.beforeToolCall
+        ? async (ctx) => (await spec.hooks.beforeToolCall!({ name: ctx.toolCall.name, args: ctx.args, callId: ctx.toolCall.id })) ?? undefined
+        : undefined,
+      afterToolCall: spec.hooks.afterToolCall
+        ? async (ctx) =>
+            (await spec.hooks.afterToolCall!({
+              name: ctx.toolCall.name,
+              args: ctx.args,
+              callId: ctx.toolCall.id,
+              result: { content: ctx.result.content, details: ctx.result.details, isError: ctx.isError },
+            })) ?? undefined
+        : undefined,
+    });
+
+    const produced: ChatMessage[] = [];
+    let usage = emptyUsage();
+    let currentAssistantId: string | undefined;
+
+    const toChat = (msg: AgentMessage, id: string) =>
+      fromPiMessage(msg as Message, { id, sessionId, runId, modelId: spec.model.id, createdAt: new Date().toISOString() });
+
+    agent.subscribe((e: AgentEvent) => {
+      switch (e.type) {
+        case "message_start":
+          if ((e.message as Message).role === "assistant") {
+            currentAssistantId = this.ids.next("msg");
+            queue.push({ type: "message.started", runId, messageId: currentAssistantId, role: "assistant" });
+          }
+          break;
+        case "message_update": {
+          if (!currentAssistantId) break;
+          const ev = e.assistantMessageEvent;
+          if (ev.type === "text_delta") queue.push({ type: "text.delta", runId, messageId: currentAssistantId, delta: ev.delta });
+          else if (ev.type === "thinking_delta") queue.push({ type: "thinking.delta", runId, messageId: currentAssistantId, delta: ev.delta });
+          break;
+        }
+        case "message_end": {
+          const role = (e.message as Message).role;
+          if (role === "user") break;
+          const id = role === "assistant" ? (currentAssistantId ?? this.ids.next("msg")) : this.ids.next("msg");
+          if (role === "assistant") currentAssistantId = undefined;
+          const chat = toChat(e.message, id);
+          if (!chat) break;
+          produced.push(chat);
+          if (chat.meta.usage) usage = addUsage(usage, chat.meta.usage);
+          queue.push({ type: "message.completed", runId, message: chat });
+          break;
+        }
+        case "tool_execution_start":
+          queue.push({ type: "tool.started", runId, callId: e.toolCallId, name: e.toolName, args: e.args });
+          break;
+        case "tool_execution_update":
+          queue.push({ type: "tool.updated", runId, callId: e.toolCallId, partial: e.partialResult });
+          break;
+        case "tool_execution_end":
+          queue.push({ type: "tool.completed", runId, callId: e.toolCallId, result: e.result, isError: e.isError });
+          break;
+      }
+    });
+
+    const done: Promise<RunResult> = (async () => {
+      try {
+        const images = req.input.images?.map((i) => ({ type: "image" as const, mimeType: i.mimeType, data: i.data }));
+        await agent.prompt(req.input.text, images);
+        const last = [...produced].reverse().find((m) => m.role === "assistant");
+        const stop = last?.meta.stopReason;
+        return {
+          messages: produced,
+          usage,
+          aborted: stop === "aborted" || undefined,
+          error: stop === "error" ? (last?.meta.error ?? agent.state.errorMessage ?? "unknown error") : undefined,
+        };
+      } catch (e) {
+        return { messages: produced, usage, error: (e as Error).message };
+      } finally {
+        queue.close();
+      }
+    })();
+
+    return {
+      events: queue,
+      abort: () => agent.abort(),
+      steer: (input) => agent.steer({ role: "user", content: input.text, timestamp: Date.now() }),
+      done,
+    };
+  }
+}

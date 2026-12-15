@@ -1,0 +1,198 @@
+import { Hono, type Context } from "hono";
+import { cors } from "hono/cors";
+import { streamSSE } from "hono/streaming";
+import { ZodError, type ZodType } from "zod";
+import {
+  agentInputSchema,
+  discoverSchema,
+  KarakuriError,
+  modelInputSchema,
+  providerFromCatalogSchema,
+  providerInputSchema,
+  providerSecretSchema,
+  sessionCreateSchema,
+  sessionUpdateSchema,
+  settingsInputSchema,
+  userInputSchema,
+  type ChatService,
+  type ConfigService,
+  type Logger,
+  type RunChannel,
+} from "@karakuri/core";
+import { authMiddleware, type Authenticator, type AuthVariables } from "./auth.js";
+
+export interface AppDeps {
+  config: ConfigService;
+  chat: ChatService;
+  logger: Logger;
+  authenticators: Authenticator[];
+  authDisabled: boolean;
+  corsOrigins: string[];
+  version: string;
+}
+
+const STATUS: Record<KarakuriError["code"], 400 | 401 | 404 | 409 | 502> = {
+  invalid: 400,
+  unauthorized: 401,
+  not_found: 404,
+  conflict: 409,
+  busy: 409,
+  upstream: 502,
+};
+
+async function body<T>(c: Context, schema: ZodType<T>): Promise<T> {
+  let raw: unknown = {};
+  const text = await c.req.text();
+  if (text.trim()) {
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new KarakuriError("invalid", "JSON として解釈できません");
+    }
+  }
+  return schema.parse(raw);
+}
+
+export function createApp(d: AppDeps) {
+  const app = new Hono<{ Variables: AuthVariables }>();
+
+  app.onError((err, c) => {
+    if (err instanceof KarakuriError) return c.json({ error: { code: err.code, message: err.message, details: err.details } }, STATUS[err.code]);
+    if (err instanceof ZodError) return c.json({ error: { code: "invalid", message: "入力が不正です", details: err.issues } }, 400);
+    d.logger.error("unhandled error", { path: c.req.path, error: String(err), stack: (err as Error).stack });
+    return c.json({ error: { code: "internal", message: "internal error" } }, 500);
+  });
+
+  if (d.corsOrigins.length) app.use("/v1/*", cors({ origin: d.corsOrigins, credentials: true }));
+
+  app.get("/healthz", (c) => c.json({ ok: true, version: d.version }));
+
+  app.use("/v1/*", authMiddleware(d.authenticators, { disabled: d.authDisabled, logger: d.logger }));
+
+  app.get("/v1/me", (c) => c.json(c.get("principal")));
+
+  // ── settings ─────────────────────────────────────────
+  app.get("/v1/settings", async (c) => c.json(await d.config.getSettings()));
+  app.put("/v1/settings", async (c) => c.json(await d.config.updateSettings(await body(c, settingsInputSchema))));
+
+  // ── catalog ──────────────────────────────────────────
+  app.get("/v1/catalog/providers", (c) => c.json(d.config.catalogProviders()));
+  app.get("/v1/catalog/providers/:catalog/models", (c) => c.json(d.config.catalogModels(c.req.param("catalog"))));
+
+  // ── providers ────────────────────────────────────────
+  app.get("/v1/providers", async (c) => c.json(await d.config.listProviders()));
+  app.post("/v1/providers", async (c) => c.json(await d.config.putProvider(await body(c, providerInputSchema)), 201));
+  app.post("/v1/providers/from-catalog", async (c) => {
+    const b = await body(c, providerFromCatalogSchema);
+    return c.json(await d.config.createProviderFromCatalog(b.catalog, b.id, b.apiKeyEnv), 201);
+  });
+  app.get("/v1/providers/:id", async (c) => c.json(await d.config.getProvider(c.req.param("id"))));
+  app.put("/v1/providers/:id", async (c) => {
+    const b = await body(c, providerInputSchema.omit({ id: true }));
+    return c.json(await d.config.putProvider({ ...b, id: c.req.param("id") }));
+  });
+  app.delete("/v1/providers/:id", async (c) => {
+    await d.config.deleteProvider(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.put("/v1/providers/:id/secret", async (c) => {
+    await d.config.setProviderSecret(c.req.param("id"), (await body(c, providerSecretSchema)).apiKey);
+    return c.body(null, 204);
+  });
+  app.delete("/v1/providers/:id/secret", async (c) => {
+    await d.config.deleteProviderSecret(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.post("/v1/providers/:id/discover", async (c) => {
+    const b = await body(c, discoverSchema);
+    return c.json(await d.config.discoverModels(c.req.param("id"), b.register));
+  });
+  app.post("/v1/providers/:id/test", async (c) => c.json(await d.config.testProvider(c.req.param("id"), c.req.query("model"))));
+
+  // ── models（ID に / を含むのでワイルドカードで受ける） ──
+  app.get("/v1/models", async (c) => c.json(await d.config.listModels()));
+  app.post("/v1/models", async (c) => c.json(await d.config.putModel(await body(c, modelInputSchema)), 201));
+  app.get("/v1/models/:id{.+}", async (c) => c.json(await d.config.getModel(c.req.param("id"))));
+  app.put("/v1/models/:id{.+}", async (c) => {
+    const b = await body(c, modelInputSchema.omit({ id: true }));
+    return c.json(await d.config.putModel(b, c.req.param("id")));
+  });
+  app.delete("/v1/models/:id{.+}", async (c) => {
+    await d.config.deleteModel(c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  // ── agents ───────────────────────────────────────────
+  app.get("/v1/agents", async (c) => c.json(await d.config.listAgents()));
+  app.post("/v1/agents", async (c) => c.json(await d.config.putAgent(await body(c, agentInputSchema)), 201));
+  app.get("/v1/agents/:id", async (c) => c.json(await d.config.getAgent(c.req.param("id"))));
+  app.put("/v1/agents/:id", async (c) => {
+    const b = await body(c, agentInputSchema.omit({ id: true }));
+    return c.json(await d.config.putAgent({ ...b, id: c.req.param("id") }));
+  });
+  app.delete("/v1/agents/:id", async (c) => {
+    await d.config.deleteAgent(c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  // ── sessions ─────────────────────────────────────────
+  app.get("/v1/sessions", async (c) => c.json(await d.chat.listSessions()));
+  app.post("/v1/sessions", async (c) => c.json(await d.chat.createSession(await body(c, sessionCreateSchema)), 201));
+  app.get("/v1/sessions/:id", async (c) => {
+    const s = await d.chat.getSession(c.req.param("id"));
+    return c.json({ ...s, activeRunId: d.chat.activeRun(s.id)?.runId ?? null });
+  });
+  app.patch("/v1/sessions/:id", async (c) => c.json(await d.chat.updateSession(c.req.param("id"), await body(c, sessionUpdateSchema))));
+  app.delete("/v1/sessions/:id", async (c) => {
+    await d.chat.deleteSession(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.get("/v1/sessions/:id/messages", async (c) => c.json(await d.chat.listMessages(c.req.param("id"))));
+
+  /** 送信。Accept: text/event-stream（または ?stream=1）なら SSE、そうでなければ完了まで待って JSON */
+  app.post("/v1/sessions/:id/messages", async (c) => {
+    const input = await body(c, userInputSchema);
+    const run = await d.chat.send(c.req.param("id"), input);
+    const wantsStream = c.req.query("stream") === "1" || (c.req.header("accept") ?? "").includes("text/event-stream");
+    if (wantsStream) return sse(c, run.channel);
+    const { messages, events } = await run.done;
+    const terminal = events.at(-1);
+    return c.json({
+      runId: run.runId,
+      status: terminal?.type === "run.completed" ? "completed" : "failed",
+      ...(terminal?.type === "run.failed" ? { error: terminal.error, aborted: terminal.aborted ?? false } : {}),
+      ...(terminal?.type === "run.completed" ? { usage: terminal.usage } : {}),
+      messages,
+    });
+  });
+
+  app.post("/v1/sessions/:id/abort", async (c) => c.json(await d.chat.abort(c.req.param("id"))));
+
+  /** 実行イベントの再購読（途中から繋いでも最初からリプレイ） */
+  app.get("/v1/runs/:runId/events", async (c) => {
+    const ch = d.chat.getRun(c.req.param("runId"));
+    if (!ch) throw new KarakuriError("not_found", `run '${c.req.param("runId")}' は見つからないか、保持期間を過ぎています`);
+    return sse(c, ch);
+  });
+
+  return app;
+}
+
+function sse(c: Context, channel: RunChannel) {
+  // Cloudflare などのプロキシでバッファされないように
+  c.header("Cache-Control", "no-cache, no-transform");
+  c.header("X-Accel-Buffering", "no");
+  return streamSSE(c, async (stream) => {
+    const ac = new AbortController();
+    stream.onAbort(() => ac.abort()); // 接続が切れても実行は止めない
+    const keepalive = setInterval(() => void stream.write(": keepalive\n\n").catch(() => {}), 15_000);
+    try {
+      let seq = 0;
+      for await (const e of channel.subscribe(ac.signal)) {
+        await stream.writeSSE({ event: e.type, data: JSON.stringify(e), id: String(seq++) });
+      }
+    } finally {
+      clearInterval(keepalive);
+    }
+  });
+}

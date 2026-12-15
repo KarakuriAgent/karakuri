@@ -1,0 +1,190 @@
+import { conflict, invalid, notFound, upstream } from "../domain/errors.js";
+import type { AgentInput, ModelInput, ProviderInput } from "../domain/schemas.js";
+import type { AgentProfile, ModelConfig, ProviderConfig, Settings } from "../domain/types.js";
+import type { ModelCatalog, Stores } from "../ports/index.js";
+import { makeApiKeyResolver, providerSecretRef } from "./spec-builder.js";
+
+export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
+
+export const modelInternalId = (providerId: string, modelId: string) => `${providerId}/${modelId}`;
+
+/** プロバイダー・モデル・エージェント・全体設定の管理 */
+export class ConfigService {
+  constructor(
+    private readonly stores: Stores,
+    private readonly catalog: ModelCatalog,
+    private readonly env: Record<string, string | undefined> = process.env,
+  ) {}
+
+  // ── providers ──────────────────────────────────────────
+
+  async listProviders(): Promise<ProviderConfig[]> {
+    return Promise.all((await this.stores.providers.list()).map((p) => this.withSecretFlag(p)));
+  }
+
+  async getProvider(id: string): Promise<ProviderConfig> {
+    const p = await this.stores.providers.get(id);
+    if (!p) throw notFound("provider", id);
+    return this.withSecretFlag(p);
+  }
+
+  async putProvider(input: ProviderInput, extra: Partial<ProviderConfig> = {}): Promise<ProviderConfig> {
+    const prev = await this.stores.providers.get(input.id);
+    const next: ProviderConfig = { ...input, ...extra };
+    if (prev?.autoSeeded && extra.autoSeeded === undefined) next.autoSeeded = prev.autoSeeded;
+    delete next.hasApiKey;
+    await this.stores.providers.upsert(next);
+    return this.withSecretFlag(next);
+  }
+
+  /** 組み込みカタログから接続先を作る（anthropic なら kind と baseUrl を自動で埋める） */
+  async createProviderFromCatalog(catalogName: string, id?: string, apiKeyEnv?: string): Promise<ProviderConfig> {
+    const entry = this.catalog.listProviders().find((p) => p.catalog === catalogName);
+    if (!entry) throw invalid(`カタログに '${catalogName}' はありません`);
+    const providerId = id ?? catalogName;
+    if (await this.stores.providers.get(providerId)) throw conflict(`provider '${providerId}' は既に存在します`);
+    return this.putProvider({
+      id: providerId,
+      kind: entry.kind,
+      baseUrl: entry.baseUrl,
+      catalog: entry.catalog,
+      apiKeyEnv: apiKeyEnv ?? entry.envKey,
+    });
+  }
+
+  async deleteProvider(id: string): Promise<void> {
+    const models = (await this.stores.models.list()).filter((m) => m.providerId === id);
+    if (models.length > 0) {
+      throw conflict(`provider '${id}' を使うモデルがあります: ${models.map((m) => m.id).join(", ")}`);
+    }
+    if (!(await this.stores.providers.delete(id))) throw notFound("provider", id);
+    await this.stores.secrets.delete(providerSecretRef(id));
+  }
+
+  async setProviderSecret(id: string, apiKey: string): Promise<void> {
+    await this.getProvider(id);
+    await this.stores.secrets.set(providerSecretRef(id), apiKey);
+  }
+
+  async deleteProviderSecret(id: string): Promise<void> {
+    await this.getProvider(id);
+    await this.stores.secrets.delete(providerSecretRef(id));
+  }
+
+  /** モデル候補を返す。register 指定時はそのまま登録する */
+  async discoverModels(providerId: string, register?: "all" | string[]): Promise<ModelCandidate[]> {
+    const provider = await this.getProvider(providerId);
+    let found: Omit<ModelConfig, "id" | "providerId">[];
+    if (provider.catalog) {
+      found = this.catalog.listModels(provider.catalog);
+    } else {
+      const apiKey = await makeApiKeyResolver(provider, this.stores.secrets, this.env)();
+      try {
+        found = await this.catalog.discover(provider, apiKey);
+      } catch (e) {
+        throw upstream(`モデル一覧の取得に失敗しました: ${(e as Error).message}`);
+      }
+    }
+    const existing = new Set((await this.stores.models.list()).map((m) => m.id));
+    if (register) {
+      const wanted = register === "all" ? found : found.filter((m) => register.includes(m.modelId));
+      if (register !== "all") {
+        const missing = register.filter((r) => !found.some((m) => m.modelId === r));
+        if (missing.length) throw invalid(`候補にないモデルです: ${missing.join(", ")}`);
+      }
+      for (const m of wanted) {
+        const id = modelInternalId(providerId, m.modelId);
+        await this.stores.models.upsert({ ...m, id, providerId });
+        existing.add(id);
+      }
+    }
+    return found.map((m) => ({ ...m, registered: existing.has(modelInternalId(providerId, m.modelId)) }));
+  }
+
+  /** 短い補完を 1 回投げて疎通を確認する */
+  async testProvider(providerId: string, modelId?: string) {
+    const provider = await this.getProvider(providerId);
+    const models = (await this.stores.models.list()).filter((m) => m.providerId === providerId);
+    const model = modelId ? models.find((m) => m.id === modelId || m.modelId === modelId) : models[0];
+    if (!model) throw invalid(`provider '${providerId}' のモデルが登録されていません。先に discover してください`);
+    const apiKey = await makeApiKeyResolver(provider, this.stores.secrets, this.env)();
+    return { modelId: model.id, ...(await this.catalog.ping(provider, model, apiKey)) };
+  }
+
+  catalogProviders() {
+    return this.catalog.listProviders();
+  }
+
+  catalogModels(catalogName: string) {
+    if (!this.catalog.listProviders().some((p) => p.catalog === catalogName)) throw invalid(`カタログに '${catalogName}' はありません`);
+    return this.catalog.listModels(catalogName);
+  }
+
+  private async withSecretFlag(p: ProviderConfig): Promise<ProviderConfig> {
+    return { ...p, hasApiKey: await this.stores.secrets.has(providerSecretRef(p.id)) };
+  }
+
+  // ── models ─────────────────────────────────────────────
+
+  listModels(): Promise<ModelConfig[]> {
+    return this.stores.models.list();
+  }
+
+  async getModel(id: string): Promise<ModelConfig> {
+    const m = await this.stores.models.get(id);
+    if (!m) throw notFound("model", id);
+    return m;
+  }
+
+  async putModel(input: ModelInput, idOverride?: string): Promise<ModelConfig> {
+    await this.getProvider(input.providerId);
+    const id = idOverride ?? input.id ?? modelInternalId(input.providerId, input.modelId);
+    const model: ModelConfig = { ...input, id };
+    return this.stores.models.upsert(model);
+  }
+
+  async deleteModel(id: string): Promise<void> {
+    const users = (await this.stores.agents.list()).filter((a) => a.modelId === id);
+    if (users.length) throw conflict(`model '${id}' を使うエージェントがあります: ${users.map((a) => a.id).join(", ")}`);
+    if (!(await this.stores.models.delete(id))) throw notFound("model", id);
+  }
+
+  // ── agents ─────────────────────────────────────────────
+
+  listAgents(): Promise<AgentProfile[]> {
+    return this.stores.agents.list();
+  }
+
+  async getAgent(id: string): Promise<AgentProfile> {
+    const a = await this.stores.agents.get(id);
+    if (!a) throw notFound("agent", id);
+    return a;
+  }
+
+  async putAgent(input: AgentInput): Promise<AgentProfile> {
+    await this.getModel(input.modelId);
+    const agent = await this.stores.agents.upsert({ ...input });
+    const settings = await this.stores.settings.get();
+    if (!settings.defaultAgentId) await this.stores.settings.update({ defaultAgentId: agent.id });
+    return agent;
+  }
+
+  async deleteAgent(id: string): Promise<void> {
+    const sessions = await this.stores.sessions.listByAgent(id);
+    if (sessions.length) throw conflict(`agent '${id}' のセッションが ${sessions.length} 件あります。先に削除するか別のエージェントへ移してください`);
+    if (!(await this.stores.agents.delete(id))) throw notFound("agent", id);
+    const settings = await this.stores.settings.get();
+    if (settings.defaultAgentId === id) await this.stores.settings.update({ defaultAgentId: undefined });
+  }
+
+  // ── settings ───────────────────────────────────────────
+
+  getSettings(): Promise<Settings> {
+    return this.stores.settings.get();
+  }
+
+  async updateSettings(patch: Pick<Settings, "defaultAgentId">): Promise<Settings> {
+    if (patch.defaultAgentId) await this.getAgent(patch.defaultAgentId);
+    return this.stores.settings.update(patch);
+  }
+}

@@ -1,0 +1,29 @@
+export * from "./domain/types.js";
+export * from "./domain/errors.js";
+export * from "./domain/schemas.js";
+export * from "./ports/index.js";
+export * from "./util/async-queue.js";
+export * from "./application/run-registry.js";
+export * from "./application/spec-builder.js";
+export * from "./application/config-service.js";
+export * from "./application/chat-service.js";
+export * from "./application/local-seeder.js";
+
+import type { Clock, IdGenerator, Logger } from "./ports/index.js";
+
+export const systemClock: Clock = { now: () => new Date() };
+
+export const randomIds: IdGenerator = {
+  next: (prefix) => (prefix ? `${prefix}_` : "") + crypto.randomUUID().replace(/-/g, "").slice(0, 20),
+};
+
+export const consoleLogger = (level: "debug" | "info" | "warn" | "error" = "info"): Logger => {
+  const order = ["debug", "info", "warn", "error"] as const;
+  const min = order.indexOf(level);
+  const log = (l: (typeof order)[number]) => (msg: string, data?: Record<string, unknown>) => {
+    if (order.indexOf(l) < min) return;
+    const line = `${new Date().toISOString()} ${l.toUpperCase().padEnd(5)} ${msg}${data ? " " + JSON.stringify(data) : ""}`;
+    (l === "error" || l === "warn" ? console.error : console.log)(line);
+  };
+  return { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") };
+};

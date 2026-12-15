@@ -1,0 +1,91 @@
+// API 入力の検証スキーマ（HTTP 以外の入口からも使えるよう core に置く）
+import { z } from "zod";
+
+const id = z.string().min(1).max(200).regex(/^[A-Za-z0-9._:\/-]+$/, "使える文字は英数字と . _ : / - のみ");
+
+export const thinkingLevelSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]);
+
+const modelDefaultsSchema = z
+  .object({
+    contextWindow: z.number().int().positive(),
+    maxTokens: z.number().int().positive(),
+    reasoning: z.boolean(),
+    input: z.array(z.enum(["text", "image"])),
+    compat: z.record(z.string(), z.unknown()),
+  })
+  .partial();
+
+export const providerInputSchema = z.object({
+  id,
+  kind: z.string().min(1),
+  baseUrl: z.url(),
+  catalog: z.string().optional(),
+  apiKeyEnv: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  modelDefaults: modelDefaultsSchema.optional(),
+});
+export type ProviderInput = z.infer<typeof providerInputSchema>;
+
+export const providerFromCatalogSchema = z.object({
+  catalog: z.string().min(1),
+  id: id.optional(),
+  apiKeyEnv: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional(),
+});
+
+export const providerSecretSchema = z.object({ apiKey: z.string().min(1) });
+
+export const discoverSchema = z.object({
+  /** 登録するモデル ID（プロバイダー側の ID）。省略時は候補を返すだけ */
+  register: z.union([z.literal("all"), z.array(z.string().min(1))]).optional(),
+});
+
+export const modelInputSchema = z.object({
+  id: id.optional(),
+  providerId: id,
+  modelId: z.string().min(1),
+  name: z.string().optional(),
+  contextWindow: z.number().int().positive(),
+  maxTokens: z.number().int().positive(),
+  reasoning: z.boolean().default(false),
+  input: z.array(z.enum(["text", "image"])).default(["text"]),
+  compat: z.record(z.string(), z.unknown()).optional(),
+  cost: z
+    .object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number() })
+    .optional(),
+});
+export type ModelInput = z.infer<typeof modelInputSchema>;
+
+export const agentInputSchema = z.object({
+  id,
+  name: z.string().min(1),
+  modelId: id,
+  thinkingLevel: thinkingLevelSchema.default("off"),
+  systemPrompt: z.string().default(""),
+  params: z
+    .object({ temperature: z.number().min(0).max(2).optional(), maxTokens: z.number().int().positive().optional() })
+    .optional(),
+  tools: z
+    .array(z.object({ providerId: z.string(), include: z.array(z.string()).optional(), exclude: z.array(z.string()).optional() }))
+    .default([]),
+  skills: z.array(z.string()).default([]),
+});
+export type AgentInput = z.infer<typeof agentInputSchema>;
+
+export const settingsInputSchema = z.object({
+  defaultAgentId: id.optional(),
+});
+
+export const sessionCreateSchema = z.object({
+  agentId: id.optional(),
+  title: z.string().max(200).optional(),
+});
+
+export const sessionUpdateSchema = z.object({
+  agentId: id.optional(),
+  title: z.string().max(200).optional(),
+});
+
+export const userInputSchema = z.object({
+  text: z.string().min(1),
+  images: z.array(z.object({ mimeType: z.string().regex(/^image\//), data: z.string().min(1) })).optional(),
+});

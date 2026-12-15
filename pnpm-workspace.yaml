@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+  - apps/*
+minimumReleaseAgeExclude:
+  - '@hono/node-server@2.1.13'
+
+allowBuilds:
+  esbuild: true
+  "@google/genai": false
+  protobufjs: false

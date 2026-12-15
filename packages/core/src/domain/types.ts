@@ -1,0 +1,144 @@
+// ─────────────────────────────────────────────────────────────
+// karakuri のドメイン型。エンジン（pi など）の型はここに出さない。
+// ─────────────────────────────────────────────────────────────
+
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+
+/** LLM の接続先 */
+export interface ProviderConfig {
+  id: string;
+  /** ワイヤプロトコル。pi-ai の Api 名と同じ語彙（"anthropic-messages" | "openai-completions" | ...） */
+  kind: string;
+  baseUrl: string;
+  /** 組み込みカタログ上のプロバイダー名（anthropic, openai...）。モデル取り込みに使う */
+  catalog?: string;
+  /** SecretStore に API キーが保存されているか（値そのものは持たない） */
+  hasApiKey?: boolean;
+  /** API キーを環境変数から読む場合の変数名 */
+  apiKeyEnv?: string;
+  headers?: Record<string, string>;
+  /** discover で登録するモデルの既定値（ローカルサーバー向け） */
+  modelDefaults?: Partial<Pick<ModelConfig, "contextWindow" | "maxTokens" | "reasoning" | "input" | "compat">>;
+  /** 起動時の自動登録で作られたもの */
+  autoSeeded?: boolean;
+}
+
+/** 利用するモデル */
+export interface ModelConfig {
+  /** 内部 ID（既定は `${providerId}/${modelId}`） */
+  id: string;
+  providerId: string;
+  /** プロバイダー側のモデル ID */
+  modelId: string;
+  name?: string;
+  contextWindow: number;
+  maxTokens: number;
+  reasoning: boolean;
+  input: ("text" | "image")[];
+  /** エンジン固有の互換設定（pi-ai の compat にそのまま渡す） */
+  compat?: Record<string, unknown>;
+  /** 1M トークンあたりの USD。不明なら 0 */
+  cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+}
+
+/** ツールの割り当て（v1 以降で使用） */
+export interface ToolBinding {
+  providerId: string;
+  include?: string[];
+  exclude?: string[];
+}
+
+/** エージェント定義 */
+export interface AgentProfile {
+  id: string;
+  name: string;
+  modelId: string;
+  thinkingLevel: ThinkingLevel;
+  systemPrompt: string;
+  params?: { temperature?: number; maxTokens?: number };
+  tools: ToolBinding[];
+  skills: string[];
+}
+
+export interface Settings {
+  defaultAgentId?: string;
+  /** 自動登録済みのローカルプロバイダー（削除後に再登録しないため） */
+  seededProviders?: string[];
+}
+
+export interface Session {
+  id: string;
+  agentId: string;
+  title?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ── メッセージ ──────────────────────────────────────────────
+
+export type Part =
+  | { type: "text"; text: string }
+  | { type: "image"; mimeType: string; data: string }
+  | { type: "thinking"; text: string }
+  | { type: "toolCall"; callId: string; name: string; args: unknown }
+  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean };
+
+export interface Usage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  sessionId: string;
+  role: "user" | "assistant" | "tool";
+  parts: Part[];
+  meta: {
+    runId?: string;
+    modelId?: string;
+    usage?: Usage;
+    stopReason?: string;
+    error?: string;
+  };
+  /** エンジン固有の元データ。同じエンジンなら完全に復元できるよう保持する */
+  native?: { engine: string; payload: unknown };
+  createdAt: string;
+}
+
+export interface UserInput {
+  text: string;
+  images?: { mimeType: string; data: string }[];
+}
+
+// ── 実行イベント ────────────────────────────────────────────
+
+export type RunEvent =
+  | { type: "run.started"; runId: string; sessionId: string; userMessage: ChatMessage }
+  | { type: "message.started"; runId: string; messageId: string; role: "assistant" }
+  | { type: "text.delta"; runId: string; messageId: string; delta: string }
+  | { type: "thinking.delta"; runId: string; messageId: string; delta: string }
+  | { type: "tool.started"; runId: string; callId: string; name: string; args: unknown }
+  | { type: "tool.updated"; runId: string; callId: string; partial: unknown }
+  | { type: "tool.completed"; runId: string; callId: string; result: unknown; isError: boolean }
+  | { type: "message.completed"; runId: string; message: ChatMessage }
+  | { type: "run.completed"; runId: string; usage: Usage }
+  | { type: "run.failed"; runId: string; error: string; aborted?: boolean };
+
+export type RunEventType = RunEvent["type"];
+
+export const emptyUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, costUsd: 0 });
+
+export const addUsage = (a: Usage, b: Usage): Usage => ({
+  input: a.input + b.input,
+  output: a.output + b.output,
+  cacheRead: a.cacheRead + b.cacheRead,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+  totalTokens: a.totalTokens + b.totalTokens,
+  costUsd: a.costUsd + b.costUsd,
+});
+
+export const isTerminalEvent = (e: RunEvent) => e.type === "run.completed" || e.type === "run.failed";
