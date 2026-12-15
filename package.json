@@ -3,12 +3,17 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.15.0",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "pnpm --filter @karakuri/server dev",
     "start": "pnpm --filter @karakuri/server start",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev:web": "pnpm --filter @karakuri/web dev",
+    "build:web": "pnpm --filter @karakuri/web build",
+    "mock-idp": "pnpm --filter @karakuri/server mock-idp"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

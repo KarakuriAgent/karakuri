@@ -1,0 +1,244 @@
+// SaaS OIDC（Cloudflare Access の SaaS アプリなど）によるログイン。BFF 方式:
+// サーバーがコードを交換し、ブラウザには HttpOnly のセッションクッキーだけを渡す。
+import * as oidc from "openid-client";
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { deleteCookie, getCookie, getSignedCookie, setCookie, setSignedCookie } from "hono/cookie";
+import type { Logger } from "@karakuri/core";
+import type { AuthSessionStore, AuthUser } from "./sessions.js";
+
+export interface OidcSettings {
+  issuer: string;
+  clientId: string;
+  clientSecret?: string;
+  scopes: string;
+  /** 公開 URL（複数可。先頭が正規）。リダイレクト URI と CSRF の Origin 確認に使う */
+  publicUrls: string[];
+  allowedEmails: string[];
+  sessionTtlMs: number;
+  /** ログイン中の一時クッキーに署名する鍵 */
+  cookieSecret: string;
+  /** テスト・ローカルの模擬 IdP 用（http の issuer を許す） */
+  allowInsecure?: boolean;
+}
+
+export const SESSION_COOKIE = "krk_session";
+const LOGIN_COOKIE = "krk_login";
+
+export type AuthVariables = { user: AuthUser; authVia: "session" | "bearer" };
+
+class AuthRejected extends Error {}
+
+export class OidcAuth {
+  private configPromise?: Promise<oidc.Configuration>;
+  private jwks?: JWTVerifyGetKey;
+
+  constructor(
+    private readonly s: OidcSettings,
+    private readonly sessions: AuthSessionStore,
+    private readonly logger: Logger,
+  ) {}
+
+  /** discovery は最初のログイン時に行い、失敗したら次回やり直す（IdP が一時的に落ちていても起動できる） */
+  private config(): Promise<oidc.Configuration> {
+    this.configPromise ??= oidc
+      .discovery(new URL(this.s.issuer), this.s.clientId, this.s.clientSecret, undefined, this.s.allowInsecure ? { execute: [oidc.allowInsecureRequests] } : undefined)
+      .catch((e) => {
+        this.configPromise = undefined;
+        throw e;
+      });
+    return this.configPromise;
+  }
+
+  /** リクエストを受けた公開オリジン（許可リストにあるもの）。cloudflared は X-Forwarded-Proto を付ける */
+  originOf(c: Context): string {
+    const proto = c.req.header("x-forwarded-proto") ?? new URL(c.req.url).protocol.replace(":", "");
+    const host = c.req.header("x-forwarded-host") ?? c.req.header("host");
+    const origin = host ? `${proto}://${host}` : "";
+    return this.s.publicUrls.find((u) => u === origin) ?? this.s.publicUrls[0]!;
+  }
+
+  private isAllowed(email: string | undefined): boolean {
+    return !!email && this.s.allowedEmails.includes(email.toLowerCase());
+  }
+
+  private cookieOpts(c: Context) {
+    return { httpOnly: true, secure: this.originOf(c).startsWith("https://"), sameSite: "Lax" as const, path: "/" };
+  }
+
+  // ── ルート ───────────────────────────────────────────
+
+  routes() {
+    const r = new Hono();
+
+    r.get("/login", async (c) => {
+      const config = await this.config();
+      const returnTo = safeReturnTo(c.req.query("returnTo"));
+      const redirectUri = `${this.originOf(c)}/auth/callback`;
+      const verifier = oidc.randomPKCECodeVerifier();
+      const state = oidc.randomState();
+      const nonce = oidc.randomNonce();
+      await setSignedCookie(c, LOGIN_COOKIE, JSON.stringify({ state, nonce, verifier, returnTo, redirectUri }), this.s.cookieSecret, {
+        ...this.cookieOpts(c),
+        path: "/auth",
+        maxAge: 600,
+      });
+      const url = oidc.buildAuthorizationUrl(config, {
+        redirect_uri: redirectUri,
+        scope: this.s.scopes,
+        code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
+        code_challenge_method: "S256",
+        state,
+        nonce,
+      });
+      return c.redirect(url.href);
+    });
+
+    r.get("/callback", async (c) => {
+      const raw = await getSignedCookie(c, this.s.cookieSecret, LOGIN_COOKIE);
+      deleteCookie(c, LOGIN_COOKIE, { path: "/auth" });
+      if (!raw) return c.text("ログインの有効期限が切れました。もう一度お試しください。", 400);
+      const pending = JSON.parse(raw) as { state: string; nonce: string; verifier: string; returnTo: string; redirectUri: string };
+
+      const err = c.req.query("error");
+      if (err) return c.text(`ログインに失敗しました: ${err} ${c.req.query("error_description") ?? ""}`, 401);
+
+      let claims: oidc.IDToken | undefined;
+      try {
+        const current = new URL(pending.redirectUri);
+        current.search = new URL(c.req.url).search;
+        const tokens = await oidc.authorizationCodeGrant(await this.config(), current, {
+          pkceCodeVerifier: pending.verifier,
+          expectedState: pending.state,
+          expectedNonce: pending.nonce,
+          idTokenExpected: true,
+        });
+        claims = tokens.claims();
+      } catch (e) {
+        this.logger.warn("oidc callback failed", { error: (e as Error).message });
+        return c.text("ログインに失敗しました（トークン交換エラー）", 401);
+      }
+      const email = typeof claims?.email === "string" ? claims.email.toLowerCase() : undefined;
+      if (!claims || !this.isAllowed(email)) {
+        this.logger.warn("oidc login rejected", { email });
+        return c.text(`このアカウント（${email ?? "メール不明"}）は許可されていません`, 403);
+      }
+      const { token } = await this.sessions.create(
+        { sub: claims.sub, email, name: typeof claims.name === "string" ? claims.name : undefined },
+        this.s.sessionTtlMs,
+      );
+      setCookie(c, SESSION_COOKIE, token, { ...this.cookieOpts(c), maxAge: Math.floor(this.s.sessionTtlMs / 1000) });
+      this.logger.info("login", { email });
+      return c.redirect(pending.returnTo);
+    });
+
+    r.post("/logout", async (c) => {
+      if (!this.sameOrigin(c)) return c.json({ error: { code: "forbidden", message: "Origin が一致しません" } }, 403);
+      const token = getCookie(c, SESSION_COOKIE);
+      if (token) await this.sessions.delete(token);
+      deleteCookie(c, SESSION_COOKIE, { path: "/" });
+      return c.json({ ok: true });
+    });
+
+    r.get("/logged-out", (c) =>
+      c.html(`<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>karakuri</title><style>body{font-family:system-ui,"Hiragino Sans",sans-serif;display:grid;place-items:center;height:100vh;margin:0;color:#18181b}
+@media(prefers-color-scheme:dark){body{background:#09090b;color:#f4f4f5}a{color:#f4f4f5}}a{display:inline-block;margin-top:1rem;padding:.5rem 1rem;border:1px solid #a1a1aa;border-radius:.5rem;text-decoration:none;color:inherit}</style>
+<div style="text-align:center"><p>ログアウトしました。</p><a href="/auth/login">もう一度ログイン</a></div></html>`),
+    );
+
+    r.get("/me", async (c) => {
+      const user = await this.userFromSession(c);
+      return user ? c.json(user) : c.json({ error: { code: "unauthorized", message: "ログインしていません" } }, 401);
+    });
+
+    return r;
+  }
+
+  // ── 認証 ─────────────────────────────────────────────
+
+  private async userFromSession(c: Context): Promise<AuthUser | null> {
+    const token = getCookie(c, SESSION_COOKIE);
+    if (!token) return null;
+    const s = await this.sessions.get(token);
+    if (!s) return null;
+    // 許可リストから外したら既存セッションも即無効
+    if (!this.isAllowed(s.email)) return null;
+    const now = Date.now();
+    if (now - s.lastSeenAt > 60_000) await this.sessions.touch(token, now);
+    return { sub: s.sub, email: s.email, name: s.name };
+  }
+
+  /**
+   * 同じ IdP が発行した JWT（ID トークン / アクセストークン）を Bearer で受け付ける。
+   * 将来のモバイルアプリや CLI 用（Hermes のモバイルと同じ方式）。
+   */
+  private async userFromBearer(c: Context): Promise<AuthUser | null> {
+    const h = c.req.header("authorization");
+    if (!h?.toLowerCase().startsWith("bearer ")) return null;
+    const config = await this.config();
+    const meta = config.serverMetadata();
+    if (!meta.jwks_uri) throw new AuthRejected("IdP に jwks_uri がありません");
+    this.jwks ??= createRemoteJWKSet(new URL(meta.jwks_uri));
+    try {
+      const { payload } = await jwtVerify(h.slice(7).trim(), this.jwks, { issuer: meta.issuer, audience: this.s.clientId });
+      const email = typeof payload.email === "string" ? payload.email.toLowerCase() : undefined;
+      if (!this.isAllowed(email)) throw new AuthRejected(`許可されていないユーザーです: ${email ?? "メール不明"}`);
+      return { sub: String(payload.sub), email };
+    } catch (e) {
+      if (e instanceof AuthRejected) throw e;
+      throw new AuthRejected(`トークンが不正です: ${(e as Error).message}`);
+    }
+  }
+
+  /** クッキー認証で状態を変えるリクエストは、Origin が公開 URL と一致することを要求する（CSRF 対策） */
+  private sameOrigin(c: Context): boolean {
+    const origin = c.req.header("origin");
+    return !!origin && this.s.publicUrls.includes(origin);
+  }
+
+  /** /v1/* 用。未認証なら 401 */
+  apiMiddleware(): MiddlewareHandler<{ Variables: AuthVariables }> {
+    return async (c, next) => {
+      try {
+        const bearer = await this.userFromBearer(c);
+        if (bearer) {
+          c.set("user", bearer);
+          c.set("authVia", "bearer");
+          return next();
+        }
+      } catch (e) {
+        if (e instanceof AuthRejected) return c.json({ error: { code: "unauthorized", message: e.message } }, 401);
+        throw e;
+      }
+      const user = await this.userFromSession(c);
+      if (!user) return c.json({ error: { code: "unauthorized", message: "ログインが必要です" } }, 401);
+      if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !this.sameOrigin(c)) {
+        return c.json({ error: { code: "forbidden", message: "Origin が一致しません" } }, 403);
+      }
+      c.set("user", user);
+      c.set("authVia", "session");
+      return next();
+    };
+  }
+
+  /** Web 画面用。未ログインならログインへリダイレクト */
+  pageMiddleware(): MiddlewareHandler {
+    return async (c, next) => {
+      if (await this.userFromSession(c)) return next();
+      const url = new URL(c.req.url);
+      return c.redirect(`/auth/login?returnTo=${encodeURIComponent(url.pathname + url.search)}`);
+    };
+  }
+
+  startPurge(): NodeJS.Timeout {
+    const t = setInterval(() => void this.sessions.purgeExpired(Date.now()), 60 * 60_000);
+    t.unref();
+    return t;
+  }
+}
+
+export function safeReturnTo(v: string | undefined): string {
+  if (!v || !v.startsWith("/") || v.startsWith("//") || v.startsWith("/\\")) return "/";
+  return v;
+}

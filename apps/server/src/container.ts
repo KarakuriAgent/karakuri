@@ -1,4 +1,5 @@
 // Composition root: ここだけが具体的な実装を知っている
+import { createHmac } from "node:crypto";
 import {
   AgentSpecBuilder,
   ChatService,
@@ -18,7 +19,8 @@ import {
 } from "@karakuri/core";
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
-import { BearerTokenAuthenticator, CloudflareAccessAuthenticator, type Authenticator } from "./auth.js";
+import { OidcAuth } from "./auth/oidc.js";
+import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
 import type { ServerConfig } from "./config.js";
 
 export interface Container {
@@ -29,7 +31,7 @@ export interface Container {
   config: ConfigService;
   chat: ChatService;
   seeder: LocalProviderSeeder;
-  authenticators: Authenticator[];
+  auth: OidcAuth;
 }
 
 export interface ContainerOverrides {
@@ -37,6 +39,7 @@ export interface ContainerOverrides {
   engine?: AgentEngine;
   catalog?: ModelCatalog;
   logger?: Logger;
+  authSessions?: AuthSessionStore;
   // 将来の拡張（MCP / skills / 権限）はここに差し込む
   toolProviders?: ToolProvider[];
   promptContributors?: PromptContributor[];
@@ -45,7 +48,9 @@ export interface ContainerOverrides {
 
 export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): Container {
   const logger = o.logger ?? consoleLogger(cfg.logLevel);
-  const stores = o.stores ?? createSqliteStores(openDatabase(cfg.dbPath), cfg.secretKey);
+  const db = o.stores && o.authSessions ? undefined : openDatabase(cfg.dbPath);
+  const stores = o.stores ?? createSqliteStores(db!, cfg.secretKey);
+  const authSessions = o.authSessions ?? (db ? new SqliteAuthSessionStore(db) : new MemoryAuthSessionStore());
   const engine = o.engine ?? new PiAgentEngine({ ids: randomIds });
   const catalog = o.catalog ?? new PiModelCatalog();
 
@@ -59,17 +64,16 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const chat = new ChatService({ stores, engine, specBuilder, runs: new RunRegistry(), ids: randomIds, clock: systemClock, logger });
   const seeder = new LocalProviderSeeder(stores, config, logger);
 
-  const authenticators: Authenticator[] = [];
-  if (cfg.auth.cfAccess) {
-    authenticators.push(
-      new CloudflareAccessAuthenticator({
-        ...cfg.auth.cfAccess,
-        allowedEmails: cfg.auth.allowedEmails,
-        allowedServiceTokens: cfg.auth.allowedServiceTokens,
-      }),
-    );
-  }
-  authenticators.push(new BearerTokenAuthenticator(cfg.auth.apiToken));
+  const auth = new OidcAuth(
+    {
+      ...cfg.oidc,
+      publicUrls: cfg.publicUrls,
+      // ログイン中の一時クッキーの署名鍵は master key から導出
+      cookieSecret: createHmac("sha256", cfg.secretKey).update("karakuri:login-cookie").digest("base64url"),
+    },
+    authSessions,
+    logger,
+  );
 
-  return { logger, stores, engine, catalog, config, chat, seeder, authenticators };
+  return { logger, stores, engine, catalog, config, chat, seeder, auth };
 }

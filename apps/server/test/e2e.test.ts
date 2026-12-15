@@ -4,9 +4,11 @@ import { createMemoryStores } from "@karakuri/store-memory";
 import { PiModelCatalog } from "@karakuri/engine-pi";
 import { createApp } from "../src/app.js";
 import { createContainer } from "../src/container.js";
+import { SESSION_COOKIE } from "../src/auth/oidc.js";
+import { MemoryAuthSessionStore } from "../src/auth/sessions.js";
 import type { ServerConfig } from "../src/config.js";
 
-const TOKEN = "test-token";
+const ORIGIN = "http://karakuri.test";
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
 const cfg: ServerConfig = {
@@ -16,18 +18,23 @@ const cfg: ServerConfig = {
   dbPath: ":memory:",
   logLevel: "error",
   secretKey: Buffer.alloc(32),
-  auth: { disabled: false, apiToken: TOKEN, apiTokenSource: "env", allowedEmails: [], allowedServiceTokens: [] },
-  corsOrigins: [],
+  publicUrls: [ORIGIN],
+  oidc: { issuer: "http://idp.invalid", clientId: "x", scopes: "openid email", allowedEmails: ["me@example.com"], sessionTtlMs: 3600_000, allowInsecure: true },
+  webDir: "/nonexistent",
   localProviders: [],
 };
 
 function setup(fetchFn?: typeof fetch) {
-  const c = createContainer(cfg, { stores: createMemoryStores(), logger: silent, catalog: new PiModelCatalog(fetchFn) });
-  const app = createApp({ config: c.config, chat: c.chat, logger: silent, authenticators: c.authenticators, authDisabled: false, corsOrigins: [], version: "test" });
+  const authSessions = new MemoryAuthSessionStore();
+  const c = createContainer(cfg, { stores: createMemoryStores(), authSessions, logger: silent, catalog: new PiModelCatalog(fetchFn) });
+  const app = createApp({ config: c.config, chat: c.chat, logger: silent, auth: c.auth, version: "test" });
+  // ログイン済みのセッションを直接作る（OIDC のフローは oidc.test.ts で確認）
+  const login = authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const { token } = await login;
     const res = await app.request(path, {
       method,
-      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...headers },
+      headers: { cookie: `${SESSION_COOKIE}=${token}`, origin: ORIGIN, "content-type": "application/json", ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
@@ -59,11 +66,18 @@ describe("karakuri API (faux provider)", () => {
     expect(a.status).toBe(201);
   }
 
-  it("401 without token, health is public", async () => {
+  it("401 without session, health is public", async () => {
     const { app } = setup();
     expect((await app.request("/v1/settings")).status).toBe(401);
-    expect((await app.request("/v1/settings", { headers: { authorization: "Bearer nope" } })).status).toBe(401);
+    expect((await app.request("/v1/settings", { headers: { cookie: `${SESSION_COOKIE}=forged` } })).status).toBe(401);
     expect((await app.request("/healthz")).status).toBe(200);
+  });
+
+  it("rejects cross-origin state changes (CSRF)", async () => {
+    const { call } = setup();
+    expect((await call("GET", "/v1/settings", undefined, { origin: "https://evil.example" })).status).toBe(200);
+    expect((await call("PUT", "/v1/settings", {}, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await call("PUT", "/v1/settings", {})).status).toBe(200);
   });
 
   it("configures everything via API and chats (JSON)", async () => {

@@ -11,7 +11,8 @@ packages/
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
   store-memory/  テスト用
 apps/
-  server/        Hono の HTTP API、認証、DI の組み立て（container.ts）
+  server/        Hono の HTTP API、SaaS OIDC 認証、DI の組み立て（container.ts）、Web の配信
+  web/           Web クライアント（Vite + React + Tailwind）。チャット画面と全設定の画面
 ```
 
 依存の向きは `server → (engine-pi | store-*) → core` の一方向のみ。core は pi を import しない。
@@ -24,7 +25,7 @@ apps/
 | `ToolProvider` | なし | MCP、組み込みツール、skills |
 | `PromptContributor` | なし | skills の一覧、メモリ |
 | `HookProvider` | なし | ツール実行の権限確認 |
-| `Authenticator`（server） | Cloudflare Access JWT、Bearer | OIDC（ネイティブアプリ用） |
+| 認証（server/src/auth） | SaaS OIDC（BFF＋セッションクッキー） | |
 
 拡張は `createContainer(cfg, { toolProviders, promptContributors, hookProviders })` で差し込み、`AgentProfile.tools` / `skills` で有効にする。
 
@@ -32,48 +33,60 @@ apps/
 
 ```sh
 pnpm install
-cp .env.example .env   # 必要に応じて編集
-pnpm start             # 開発時は pnpm dev
+cp .env.example .env   # OIDC と公開 URL を設定
+pnpm build:web         # Web クライアントをビルド（apps/web/dist）
+pnpm start             # http://127.0.0.1:8670 で API と Web を配信
 ```
 
-- 待ち受けは既定で `127.0.0.1:8670`
-- データは `~/.karakuri/`（`karakuri.db` / `master.key` / `api.key`）
+- データは `~/.karakuri/`（`karakuri.db` / `master.key`）
 - 起動時に omlx（:8000）と ollama（:11434）を探して、応答があれば自動登録する。チャットに使えるモデルも登録し、エージェントが無ければ `default` を作る（優先は omlx。埋め込み用のモデルは除外）
-  - omlx は API キーが必要。`.env` に `OMLX_API_KEY` を入れるか、`PUT /v1/providers/omlx/secret` → `POST /v1/providers/omlx/discover {"register":"all"}`
+  - omlx は API キーが必要。`.env` に `OMLX_API_KEY` を入れるか、設定画面の「API キー」から登録して「モデル取得」を押す
   - 自動登録したプロバイダーを削除すると、次からは再登録しない
 
-## 認証（Cloudflare Access）
-
-cloudflared は 127.0.0.1 から接続してくるため、**ループバックからのアクセスも信用しない**。すべてのリクエストで次のどちらかを要求する。
-
-1. **Cloudflare Access の JWT**：`Cf-Access-Jwt-Assertion` ヘッダーか `CF_Authorization` クッキーを、チームの JWKS を使って検証する（iss / aud / exp を確認）
-2. **Bearer トークン**：`~/.karakuri/api.key`。ローカルの CLI やスクリプト用
-
-### 設定手順
-
-1. Zero Trust → Access → Applications → **Self-hosted** でアプリを作る（例: `karakuri.0235.app`）
-   - Allow ポリシー：Include = 自分のメールアドレス
-   - CLI やボットから使う場合：**Service Token** を発行し、`Service Auth` ポリシーに追加する
-2. アプリの **Application Audience (AUD) Tag** を `CF_ACCESS_AUD` に、`<team>.cloudflareaccess.com` を `CF_ACCESS_TEAM_DOMAIN` に設定する
-3. 念のため `KARAKURI_ALLOWED_EMAILS`（と `KARAKURI_ALLOWED_SERVICE_TOKENS`）を設定する
-4. トンネルの Public Hostname を `http://127.0.0.1:8670` に向ける
-
-クライアントからの呼び方：
+### Cloudflare なしで画面を触る（模擬 IdP）
 
 ```sh
-# ブラウザ: Access のログイン後、クッキーで自動的に通る
-# CLI（Service Token）: エッジで JWT に変換される
-curl -H "CF-Access-Client-Id: $ID" -H "CF-Access-Client-Secret: $SECRET" https://karakuri.0235.app/v1/me
-# ローカル
-curl -H "Authorization: Bearer $(cat ~/.karakuri/api.key)" http://127.0.0.1:8670/v1/me
+# .env: KARAKURI_PUBLIC_URL=http://127.0.0.1:8670,http://localhost:5173
+#       OIDC_ISSUER=http://127.0.0.1:8699  OIDC_CLIENT_ID=karakuri-dev  OIDC_ALLOW_INSECURE=1
+pnpm mock-idp     # 確認なしで KARAKURI_ALLOWED_EMAILS の先頭のユーザーとしてログインさせる
+pnpm dev          # サーバー（tsx watch）
+pnpm dev:web      # Vite（http://localhost:5173、/v1 と /auth はサーバーへ転送）
 ```
+
+模擬 IdP は開発専用。本体からは import していない。
+
+## 認証（SaaS OIDC のみ）
+
+BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でログインし、ブラウザには HttpOnly のセッションクッキー（`krk_session`）だけを渡す。トークンはブラウザに出さない。
+
+- 未ログインで画面を開くと `/auth/login` に、API は 401 になる
+- ログインできるのは `KARAKURI_ALLOWED_EMAILS` のメールアドレスだけ（許可リストから外すと、既存のセッションも即座に無効になる）
+- クッキーで認証した状態変更リクエスト（POST/PUT/PATCH/DELETE）は、`Origin` が公開 URL と一致しないと 403（CSRF 対策）
+- DB にはセッショントークンのハッシュだけを保存する。期限は `KARAKURI_SESSION_TTL_HOURS`（既定 168 時間）
+- 同じ IdP が発行した JWT（aud = client_id）を `Authorization: Bearer` で送っても受け付ける。将来のネイティブアプリや CLI 用（Hermes のモバイルと同じ方式）
+- cloudflared は 127.0.0.1 から接続してくるため、ループバックからのアクセスも特別扱いしない
+
+### Cloudflare Access の設定
+
+1. Zero Trust → Access → Applications → **SaaS** → OIDC でアプリを作る
+   - Redirect URL：`https://karakuri.0235.app/auth/callback`（開発でも使うなら `http://localhost:5173/auth/callback` も追加）
+   - Scopes：openid / email / profile
+   - Allow ポリシー：本人のメールアドレスのみ
+2. 表示される Client ID / Client Secret / Issuer を、`.env` の `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` / `OIDC_ISSUER` に設定する
+3. `KARAKURI_PUBLIC_URL=https://karakuri.0235.app`、`KARAKURI_ALLOWED_EMAILS=<本人>` を設定する
+4. トンネルの Public Hostname を `http://127.0.0.1:8670` に向ける（Self-hosted の Access アプリは前段に置かない。置くと、将来ネイティブアプリから Bearer で API を呼べなくなる）
+
+ログアウトは karakuri 側のセッションだけを消す。Cloudflare の SSO が有効な間は、もう一度ログインすると確認なしで入れる。
 
 ## API（v0）
 
 | メソッド | パス | |
 |---|---|---|
 | GET | `/healthz` | 認証不要 |
-| GET | `/v1/me` | 認証された主体 |
+| GET | `/auth/login?returnTo=`、`/auth/callback` | OIDC ログイン |
+| POST | `/auth/logout` | ログアウト |
+| GET | `/auth/me` | ログイン中のユーザー（未ログインなら 401） |
+| GET | `/v1/me` | 認証されたユーザー |
 | GET/PUT | `/v1/settings` | `defaultAgentId` |
 | GET | `/v1/catalog/providers`、`/v1/catalog/providers/:catalog/models` | pi-ai の組み込みカタログ |
 | GET/POST | `/v1/providers` | |
@@ -99,22 +112,11 @@ SSE のイベント：`run.started` / `message.started` / `text.delta` / `thinki
 
 ### 例：Claude を追加する
 
-pi-ai 0.73.1 のカタログには Claude 5 系がまだ入っていないので、モデルは手で登録する。
-
-```sh
-K="Authorization: Bearer $(cat ~/.karakuri/api.key)"; U=http://127.0.0.1:8670
-curl -H "$K" -d '{"catalog":"anthropic"}' -H 'content-type: application/json' $U/v1/providers/from-catalog
-curl -H "$K" -X PUT -d '{"apiKey":"sk-ant-..."}' -H 'content-type: application/json' $U/v1/providers/anthropic/secret
-curl -H "$K" -H 'content-type: application/json' $U/v1/models -d '{
-  "providerId":"anthropic","modelId":"claude-sonnet-5-5","contextWindow":200000,"maxTokens":64000,
-  "reasoning":true,"input":["text","image"]}'
-curl -H "$K" -H 'content-type: application/json' $U/v1/agents -d '{
-  "id":"sonnet","name":"Sonnet","modelId":"anthropic/claude-sonnet-5-5","thinkingLevel":"low","systemPrompt":"..."}'
-```
+設定画面からの手順：プロバイダー → 追加 → カタログから「anthropic」を選んで API キーを入力 → モデル → 追加。pi-ai 0.73.1 のカタログには Claude 5 系がまだ入っていないので、モデルは手で登録する（例：`claude-sonnet-5-5`、コンテキスト長 200000、推論と画像入力にチェック）→ エージェント → 作成。
 
 ## テスト
 
 ```sh
-pnpm test       # pi-ai の faux プロバイダーを使った E2E と認証のテスト
-pnpm typecheck
+pnpm test       # pi-ai の faux プロバイダーを使った E2E と、模擬 IdP を使った OIDC のテスト
+pnpm typecheck  # サーバーと Web の両方
 ```

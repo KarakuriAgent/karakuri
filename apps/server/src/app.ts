@@ -1,5 +1,7 @@
 import { Hono, type Context } from "hono";
-import { cors } from "hono/cors";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { streamSSE } from "hono/streaming";
 import { ZodError, type ZodType } from "zod";
 import {
@@ -19,15 +21,15 @@ import {
   type Logger,
   type RunChannel,
 } from "@karakuri/core";
-import { authMiddleware, type Authenticator, type AuthVariables } from "./auth.js";
+import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
 
 export interface AppDeps {
   config: ConfigService;
   chat: ChatService;
   logger: Logger;
-  authenticators: Authenticator[];
-  authDisabled: boolean;
-  corsOrigins: string[];
+  auth: OidcAuth;
+  /** ビルド済み Web クライアント（存在すれば配信する） */
+  webDir?: string;
   version: string;
 }
 
@@ -63,13 +65,12 @@ export function createApp(d: AppDeps) {
     return c.json({ error: { code: "internal", message: "internal error" } }, 500);
   });
 
-  if (d.corsOrigins.length) app.use("/v1/*", cors({ origin: d.corsOrigins, credentials: true }));
-
   app.get("/healthz", (c) => c.json({ ok: true, version: d.version }));
 
-  app.use("/v1/*", authMiddleware(d.authenticators, { disabled: d.authDisabled, logger: d.logger }));
+  app.route("/auth", d.auth.routes());
+  app.use("/v1/*", d.auth.apiMiddleware());
 
-  app.get("/v1/me", (c) => c.json(c.get("principal")));
+  app.get("/v1/me", (c) => c.json({ ...c.get("user"), via: c.get("authVia") }));
 
   // ── settings ─────────────────────────────────────────
   app.get("/v1/settings", async (c) => c.json(await d.config.getSettings()));
@@ -175,7 +176,31 @@ export function createApp(d: AppDeps) {
     return sse(c, ch);
   });
 
+  app.all("/v1/*", (c) => c.json({ error: { code: "not_found", message: "API がありません" } }, 404));
+
+  if (d.webDir && existsSync(join(d.webDir, "index.html"))) mountWeb(app, d.webDir, d.auth);
+
   return app;
+}
+
+/** SPA の配信。アセット（ハッシュ付き）は公開、画面（index.html）はログイン必須 */
+function mountWeb(app: Hono<{ Variables: AuthVariables }>, webDir: string, auth: OidcAuth) {
+  const root = relative(process.cwd(), webDir) || ".";
+  app.use(
+    "/assets/*",
+    serveStatic({
+      root,
+      onFound: (_p, c) => {
+        c.header("Cache-Control", "public, max-age=31536000, immutable");
+      },
+    }),
+  );
+  app.get("/favicon.svg", serveStatic({ root }));
+  app.get("*", auth.pageMiddleware(), (c) => {
+    c.header("Cache-Control", "no-store");
+    // 再ビルドでアセット名が変わっても再起動不要なよう、毎回読む
+    return c.html(readFileSync(join(webDir, "index.html"), "utf8"));
+  });
 }
 
 function sse(c: Context, channel: RunChannel) {

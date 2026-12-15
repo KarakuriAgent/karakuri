@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { LocalProviderCandidate } from "@karakuri/core";
 
 export interface ServerConfig {
@@ -11,15 +12,19 @@ export interface ServerConfig {
   dbPath: string;
   logLevel: "debug" | "info" | "warn" | "error";
   secretKey: Buffer;
-  auth: {
-    disabled: boolean;
-    apiToken: string;
-    apiTokenSource: "env" | "file";
-    cfAccess?: { teamDomain: string; audiences: string[] };
+  /** 公開 URL（カンマ区切りで複数可。先頭が正規） */
+  publicUrls: string[];
+  oidc: {
+    issuer: string;
+    clientId: string;
+    clientSecret?: string;
+    scopes: string;
     allowedEmails: string[];
-    allowedServiceTokens: string[];
+    sessionTtlMs: number;
+    allowInsecure: boolean;
   };
-  corsOrigins: string[];
+  /** ビルド済み Web クライアントの場所（無ければ配信しない） */
+  webDir: string;
   localProviders: LocalProviderCandidate[];
 }
 
@@ -63,12 +68,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const secretKey = Buffer.from(secretKeyB64, "base64");
   if (secretKey.length !== 32) throw new Error("KARAKURI_SECRET_KEY は base64 の 32 バイトにしてください");
 
-  const apiTokenSource = env.KARAKURI_API_TOKEN ? "env" : "file";
-  const apiToken = env.KARAKURI_API_TOKEN ?? readOrCreate(join(dataDir, "api.key"), () => "krk_" + randomBytes(24).toString("base64url"));
-
-  const teamDomain = env.CF_ACCESS_TEAM_DOMAIN?.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  const audiences = list(env.CF_ACCESS_AUD);
-  if (teamDomain && audiences.length === 0) throw new Error("CF_ACCESS_TEAM_DOMAIN を設定したら CF_ACCESS_AUD も設定してください");
+  const required = (name: string) => {
+    const v = env[name];
+    if (!v) throw new Error(`${name} が未設定です（.env.example を参照）`);
+    return v;
+  };
+  const publicUrls = list(required("KARAKURI_PUBLIC_URL")).map((u) => new URL(u).origin);
+  const allowedEmails = list(required("KARAKURI_ALLOWED_EMAILS")).map((e) => e.toLowerCase());
 
   const localSel = env.KARAKURI_LOCAL_PROVIDERS ?? "omlx,ollama";
   const localProviders = localSel === "none" ? [] : list(localSel).flatMap((n) => (KNOWN_LOCAL_PROVIDERS[n] ? [KNOWN_LOCAL_PROVIDERS[n]] : []));
@@ -80,15 +86,17 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     dbPath: env.KARAKURI_DB ?? join(dataDir, "karakuri.db"),
     logLevel: (env.KARAKURI_LOG_LEVEL as ServerConfig["logLevel"]) ?? "info",
     secretKey,
-    auth: {
-      disabled: env.KARAKURI_AUTH_DISABLED === "1",
-      apiToken,
-      apiTokenSource,
-      cfAccess: teamDomain ? { teamDomain, audiences } : undefined,
-      allowedEmails: list(env.KARAKURI_ALLOWED_EMAILS).map((e) => e.toLowerCase()),
-      allowedServiceTokens: list(env.KARAKURI_ALLOWED_SERVICE_TOKENS),
+    publicUrls,
+    oidc: {
+      issuer: required("OIDC_ISSUER"),
+      clientId: required("OIDC_CLIENT_ID"),
+      clientSecret: env.OIDC_CLIENT_SECRET,
+      scopes: env.OIDC_SCOPES ?? "openid email profile",
+      allowedEmails,
+      sessionTtlMs: Number(env.KARAKURI_SESSION_TTL_HOURS ?? 168) * 3600_000,
+      allowInsecure: env.OIDC_ALLOW_INSECURE === "1",
     },
-    corsOrigins: list(env.KARAKURI_CORS_ORIGINS),
+    webDir: env.KARAKURI_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url)),
     localProviders,
   };
 }
