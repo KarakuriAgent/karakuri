@@ -46,10 +46,11 @@ export function formatTimestamp(iso: string, timezone: string): string {
 /** 値のない属性は書かない（後から属性を足しても、過去のメッセージの文字列を変えないため） */
 export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string }, timezone: string): string {
   const a = m.author?.type === "agent" ? m.author : undefined;
+  const e = m.author?.type === "event" ? m.author : undefined;
   const attrs: [string, string | undefined][] = [
-    ["from", a ? "bot" : "user"],
+    ["from", a ? "bot" : e ? "event" : "user"],
     ["id", a?.agentId],
-    ["name", a?.name],
+    ["name", a?.name ?? e?.name],
     ["kind", a && (a.reply ? "reply" : a.expectsReply === false ? "notice" : "request")],
     ["at", formatTimestamp(m.receivedAt, timezone)],
   ];

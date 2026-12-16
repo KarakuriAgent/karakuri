@@ -42,6 +42,8 @@ const loginFailure = (name: string, e: unknown): string | undefined =>
 
 /** まだ答えられない種類の頼みごとをされた */
 export class NeedsInput extends Error {}
+/** 見張れない。文はそのまま画面に出す */
+export class Unwatchable extends Error {}
 /** モデルの利用を断った */
 export class Declined extends Error {}
 
@@ -76,6 +78,7 @@ export function checkFailure(e: unknown): string {
 
 /** 定型文など、人の操作による問い合わせの失敗。画面に出す */
 export function askFailure(name: string, e: unknown): string {
+  if (e instanceof Unwatchable) return e.message;
   if (e instanceof NeedsInput) return `「${name}」が追加の入力を求めました。会話の外では答えられないので、使えません`;
   if (isRefusal(e)) return `「${name}」に断られました（${e.code}）`;
   return `「${name}」：${checkFailure(e)}`;

@@ -208,6 +208,7 @@ export function createMemoryStores(): Stores {
     agents: new MemoryRepo(),
     groups,
     toolProviders: new MemoryRepo(),
+    subscriptions: new MemoryRepo(),
     toolOutputs,
     approvals,
     sessions,

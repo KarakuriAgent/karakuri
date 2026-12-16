@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Brain, Clock, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
+import { Brain, Clock, Eye, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingLabel } from "../lib/thinking";
@@ -7,6 +7,7 @@ import { Conversation } from "../chat/Conversation";
 import { AgentForm } from "../settings/AgentForm";
 import { JobsPanel, useJobs } from "./JobsPanel";
 import { MemoryPanel } from "./MemoryPanel";
+import { SubscriptionsPanel, WATCH_TOOL } from "./SubscriptionsPanel";
 import { useBotChat } from "./useBotChat";
 
 /** 画面が見えているか。裏にある間は既読にしない */
@@ -22,11 +23,11 @@ function useVisible() {
 
 
 export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSidebar(): void }) {
-  const { bots, models, groups, report } = useApp();
+  const { bots, models, groups, toolProviders, report } = useApp();
   const bot = bots.find((b) => b.id === botId)!;
   const model = models.find((m) => m.id === bot.modelId);
   const chat = useBotChat(botId);
-  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | null>(null);
+  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | null>(null);
   const visible = useVisible();
   const jobs = useJobs(bot, visible);
   const runningJobs = jobs.list.filter((j) => j.status === "running").length;
@@ -50,7 +51,7 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
       {chat.pending.map((i) => (
         <div key={i.id} className="flex flex-col items-end gap-1">
           <div className="max-w-[85%] rounded-3xl bg-(--accent) px-4 py-2 text-[15px] leading-7 whitespace-pre-wrap text-white opacity-60">
-            {i.author.type === "agent" && <div className="text-xs opacity-80">{i.author.name} から</div>}
+            {i.author.type !== "user" && <div className="text-xs opacity-80">{i.author.name} から</div>}
             <div className="line-clamp-6 [overflow-wrap:anywhere]">{i.text}</div>
           </div>
           <span className="inline-flex items-center gap-1 pr-2 text-xs text-zinc-500">
@@ -74,6 +75,7 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
         menu={[
           { label: "今やっていること", icon: Brain, onClick: () => setPanel("memory") },
           ...(jobs.list.length ? [{ label: "裏のコマンド", icon: SquareTerminal, onClick: () => setPanel("jobs") }] : []),
+          ...(toolProviders.some((p) => p.tools.some((t) => t.name === WATCH_TOOL)) ? [{ label: "変更の見張り", icon: Eye, onClick: () => setPanel("watch") }] : []),
           { label: "Bot を編集", icon: Pencil, onClick: () => setPanel("edit") },
           { label: "会話をリセット", icon: RotateCcw, danger: true, onClick: () => void reset() },
         ]}
@@ -92,6 +94,7 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
       />
       {panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}
       {panel === "jobs" && <JobsPanel bot={bot} jobs={jobs.list} reload={jobs.reload} onClose={() => setPanel(null)} />}
+      {panel === "watch" && <SubscriptionsPanel bot={bot} onClose={() => setPanel(null)} />}
       {panel === "memory" && <MemoryPanel bot={bot} onClose={() => setPanel(null)} />}
     </>
   );

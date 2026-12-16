@@ -11,6 +11,8 @@ import {
   agentSkillsSchema,
   approvalDecisionSchema,
   questionAnswerSchema,
+  subscriptionInputSchema,
+  subscriptionUpdateSchema,
   MAX_AVATAR_BYTES,
   avatarColorSchema,
   avatarSchema,
@@ -39,6 +41,7 @@ import {
   userInputSchema,
   type ApprovalService,
   type QuestionService,
+  type SubscriptionService,
   type BotService,
   type ChatService,
   type ConfigService,
@@ -62,6 +65,7 @@ export interface AppDeps {
   skills: SkillService;
   approvals: ApprovalService;
   questions: QuestionService;
+  subscriptions: SubscriptionService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -304,6 +308,7 @@ export function createApp(d: AppDeps) {
   /** つながらなくても 200。理由は check.error に入る */
   app.post("/v1/tool-providers/:id/refresh", async (c) => c.json(await d.tools.refresh(c.req.param("id"))));
   app.get("/v1/tool-providers/:id/prompts", async (c) => c.json(await d.tools.prompts(c.req.param("id"))));
+  app.get("/v1/tool-providers/:id/resources", async (c) => c.json(await d.tools.resources(c.req.param("id"))));
   app.post("/v1/tool-providers/:id/prompts/get", async (c) => c.json(await d.tools.prompt(c.req.param("id"), await body(c, toolPromptSchema))));
   app.post("/v1/tool-providers/:id/prompts/complete", async (c) => c.json(await d.tools.completePrompt(c.req.param("id"), await body(c, toolPromptCompleteSchema))));
   app.get("/v1/tool-providers/:id/logs", async (c) => c.json(await d.tools.logs(c.req.param("id"))));
@@ -360,6 +365,15 @@ export function createApp(d: AppDeps) {
     await d.bots.markRead(c.req.param("id"));
     return c.body(null, 204);
   });
+  // 外のサーバーのリソースの購読
+  const botId = async (c: Context) => (await d.bots.getBot(c.req.param("id")!)).id;
+  app.get("/v1/bots/:id/subscriptions", async (c) => c.json(await d.subscriptions.list(await botId(c))));
+  app.post("/v1/bots/:id/subscriptions", async (c) => c.json(await d.subscriptions.create(await botId(c), await body(c, subscriptionInputSchema)), 201));
+  app.put("/v1/bots/:id/subscriptions/:sub", async (c) => c.json(await d.subscriptions.update(await botId(c), c.req.param("sub"), await body(c, subscriptionUpdateSchema))));
+  app.delete("/v1/bots/:id/subscriptions/:sub", async (c) => {
+    await d.subscriptions.delete(await botId(c), c.req.param("sub"));
+    return c.body(null, 204);
+  });
   // 裏で動いている処理
   app.get("/v1/bots/:id/jobs", async (c) => c.json(d.tools.jobs((await d.bots.getBot(c.req.param("id"))).id)));
   app.get("/v1/bots/:id/jobs/:jobId", async (c) => c.json(d.tools.job((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
@@ -370,7 +384,6 @@ export function createApp(d: AppDeps) {
   });
 
   // ── bots の中期記憶（今やっていること） ──────────────
-  const botId = async (c: Context) => (await d.bots.getBot(c.req.param("id")!)).id;
   app.get("/v1/bots/:id/memory", async (c) => c.json(await d.memory.list(await botId(c), memoryQuerySchema.parse(c.req.query()).status ?? "active")));
   app.post("/v1/bots/:id/memory", async (c) => c.json(await d.memory.add(await botId(c), await body(c, memoryCreateSchema)), 201));
   app.post("/v1/bots/:id/memory/refresh", async (c) => {

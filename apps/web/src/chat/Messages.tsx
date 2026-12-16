@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2 } from "lucide-react";
 import type { ChatMessage } from "../lib/api";
-import { AgentMessage, SentToAgent } from "../bots/AgentCards";
+import { AgentMessage, EventMessage, SentToAgent } from "../bots/AgentCards";
 import { ToolCard } from "./ToolCard";
 import type { ToolCallView } from "./toolCalls";
 import type { Draft } from "./useRunView";
@@ -127,6 +127,7 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
 }
 
 export const MessageView = memo(function MessageView({ m, calls }: { m: ChatMessage; calls?: ToolCallView[] }) {
+  if (m.role === "user" && m.author?.type === "event") return <EventMessage name={m.author.name} text={textOf(m.parts)} />;
   if (m.role === "user" && m.author?.type === "agent") return <AgentMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user") return <UserMessage m={m} />;
   if (m.role === "tool") return calls ? <ToolCalls calls={calls} /> : null; // 普段は呼び出しの側に出す

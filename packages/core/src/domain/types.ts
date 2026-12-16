@@ -309,6 +309,29 @@ export interface ToolApproval {
   decidedAt?: string;
 }
 
+/** 外のサーバーのリソースを見張り、変わったら Bot を動かす */
+export interface Subscription {
+  id: string;
+  agentId: string;
+  providerId: string;
+  enabled: boolean;
+  uri: string;
+  /** 変わったらどうするか */
+  instruction: string;
+  createdAt: string;
+}
+export interface SubscriptionStatus {
+  /** off は、設定のために見張れない */
+  state: "watching" | "connecting" | "off";
+  /** この状態になった日時。watching なら、これより前の変更は見落としているかもしれない */
+  at?: string;
+  /** 前に切れた日時 */
+  lostAt?: string;
+  error?: string;
+}
+/** status は、サーバーが動いている間だけ覚えている */
+export type SubscriptionView = Subscription & { status?: SubscriptionStatus };
+
 /** 質問の項目 1 つ */
 export type QuestionField = { name: string; label: string; description?: string; required: boolean } & (
   | { type: "text"; format?: "email" | "uri" | "date" | "date-time"; minLength?: number; maxLength?: number; default?: string }
@@ -374,7 +397,9 @@ export interface Usage {
 /** role: "user" のメッセージを書いた相手 */
 export type MessageAuthor =
   | { type: "user" }
-  | { type: "agent"; agentId: string; name: string; /** 依頼への返信か */ reply: boolean; /** 返信を待っているか */ expectsReply?: boolean };
+  | { type: "agent"; agentId: string; name: string; /** 依頼への返信か */ reply: boolean; /** 返信を待っているか */ expectsReply?: boolean }
+  /** 外のサーバーからの知らせ。instruction は、ユーザーが購読に書いた指示 */
+  | { type: "event"; providerId: string; name: string; subscriptionId: string; instruction: string };
 
 export interface ChatMessage {
   id: string;

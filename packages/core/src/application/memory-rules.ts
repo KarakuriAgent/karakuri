@@ -69,7 +69,7 @@ interface Source {
 const toSource = (m: ChatMessage): Source => ({
   id: m.id,
   at: m.receivedAt ?? m.createdAt,
-  kind: m.role !== "user" ? "other" : m.author?.type !== "agent" ? "user" : !m.author.reply && m.author.expectsReply !== false ? "request" : "other",
+  kind: m.role !== "user" || m.author?.type === "event" ? "other" : m.author?.type !== "agent" ? "user" : !m.author.reply && m.author.expectsReply !== false ? "request" : "other",
   text: normalize(m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n")),
 });
 

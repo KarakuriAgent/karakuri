@@ -107,6 +107,9 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 
 | メソッド | パス | 説明 |
 |---|---|---|
+| GET / POST | `/v1/bots/:id/subscriptions` | リソースの見張りの一覧・追加。`{"providerId","uri","instruction","enabled"?}`。一覧の `status` は、`state`（`watching`・`connecting`・`off`）、`at`、`lostAt`、`error`。その Bot がリソースを読む道具を選んでいなければ、追加は 400 |
+| PUT / DELETE | `/v1/bots/:id/subscriptions/:sub` | 変更（省略した項目は維持）・削除 |
+| GET | `/v1/tool-providers/:id/resources` | 見張る候補（`uri` と `name`） |
 | GET | `/v1/questions` | 道具の途中で、答えを待っている質問（古い順）。`request.type` は `form`（`fields` に入力）・`url`（そのページで操作）・`model`（Bot のモデルを使わせるか） |
 | POST | `/v1/questions/:id` | `{"action":"accept"\|"decline","values"?}`。`values` は `form` の答えで、項目の `name` ごとの値。形が合わなければ 400 で、答え直せる。もう終わっていれば 409。質問も答えも保存しない |
 | GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容、`summary` は AI の要約（できるまでは省略。失敗は `{"error"}`）、`remember` は登録できる候補 |

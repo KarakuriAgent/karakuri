@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
 import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
-import type { Clock, Logger, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
+import type { Clock, Logger, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec, WatchEvents } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
 
@@ -31,6 +31,8 @@ export interface ToolServiceDeps {
   logger: Logger;
   /** Bot が選んだスキルのために、道具に足すもの */
   skills?: { access(agent: AgentProfile): Promise<SkillAccess | undefined> };
+  /** 見張りを合わせ直す */
+  changed?: { provider(id: string): Promise<void>; agent(id: string): Promise<void>; tools(providerId: string): void };
 }
 
 /** 項目の順番によらない文字列 */
@@ -72,6 +74,7 @@ export class ToolService {
   constructor(private readonly d: ToolServiceDeps) {
     this.drivers = new Map(d.drivers.map((x) => [x.kind, x]));
     if (this.drivers.size !== d.drivers.length) throw new Error("道具の種類（kind）が重複しています");
+    for (const x of d.drivers) x.onToolsChanged?.((id) => d.changed?.tools(id));
   }
 
   kinds() {
@@ -116,7 +119,11 @@ export class ToolService {
     };
     if ((policies || sampling || expose !== undefined) && Object.values(rest).every((v) => v === undefined)) {
       // 決まりと絞り込みは呼ばれるたびに読むので、つないだものは閉じない
-      return this.lock.run(id, async () => this.view(await this.d.stores.toolProviders.upsert(own(await this.load(id)))));
+      return this.lock.run(id, async () => {
+        const next = await this.d.stores.toolProviders.upsert(own(await this.load(id)));
+        await this.d.changed?.provider(id);
+        return this.view(next);
+      });
     }
     return this.change(id, async (p) => ({
       ...own(p),
@@ -137,6 +144,7 @@ export class ToolService {
       await this.d.stores.toolProviders.delete(id);
       for (const name of [...p.secrets, ...(this.drivers.get(p.kind)?.internalSecrets ?? [])]) await this.d.stores.secrets.delete(toolSecretRef(id, name));
       await this.close(p);
+      await this.d.changed?.provider(id);
     });
   }
 
@@ -252,6 +260,31 @@ export class ToolService {
   async logs(id: string): Promise<ToolLogLine[]> {
     const p = await this.load(id);
     return this.driver(p.kind).logs?.(id) ?? [];
+  }
+
+  // ── 見張り ─────────────────────────────────────────────
+
+  /** 変わったものを読む道具の名前。見張れない種類では undefined */
+  watchTool(kind: string): string | undefined {
+    return this.drivers.get(kind)?.watch?.tool;
+  }
+
+  async resources(id: string): Promise<{ uri: string; name: string }[]> {
+    const { p, watch } = await this.watchOf(id);
+    return watch.resources(this.runtime(p));
+  }
+
+  async watch(id: string, uris: string[], on: WatchEvents, signal: AbortSignal): Promise<void> {
+    const { p, watch } = await this.watchOf(id);
+    return watch.run(this.runtime(p), uris, on, signal);
+  }
+
+  private async watchOf(id: string) {
+    const p = await this.load(id);
+    const { watch } = this.driver(p.kind);
+    if (!watch) throw invalid(`「${p.name}」にリソースはありません`);
+    if (!p.enabled) throw invalid(`「${p.name}」は無効になっています`);
+    return { p, watch };
   }
 
   private async promptsOf(id: string) {
@@ -418,6 +451,7 @@ export class ToolService {
   /** Bot を保存した後・消した後に呼ぶ。外した道具の処理を止め、使わなくなった秘密を消す */
   async agentChanged(prev: AgentProfile | null, next: AgentProfile | null): Promise<void> {
     if (!prev) return;
+    await this.d.changed?.agent(prev.id);
     const keep = new Set(next ? await this.secretNames(next) : []);
     for (const name of await this.secretNames(prev)) if (!keep.has(name)) await this.d.stores.secrets.delete(agentSecretRef(prev.id, name));
     for (const b of prev.tools) {
@@ -479,6 +513,7 @@ export class ToolService {
       if (JSON.stringify(next.config) !== JSON.stringify(cur.config)) await this.revoke(id);
       await this.d.stores.toolProviders.upsert(next);
       await this.close(next);
+      await this.d.changed?.provider(id);
       return this.view(next);
     });
   }

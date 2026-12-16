@@ -10,6 +10,7 @@ import type { MemoryService } from "./memory-service.js";
 import type { PreparedRun, RunExecutor, StartedRun } from "./run-executor.js";
 import type { RunRegistry } from "./run-registry.js";
 import type { SpecExtras } from "./spec-builder.js";
+import { type EventAuthor, eventText } from "./subscription-service.js";
 import type { ToolService } from "./tool-service.js";
 
 /** 1 つの発端から生まれる Bot 間メッセージ（依頼と返信の合計）の上限。分岐しても総数で止まる */
@@ -41,7 +42,7 @@ interface ActiveRun {
   run?: StartedRun;
   /** 実行が終わり、結果の記録と返信まで済んだら解決する */
   settled?: Promise<void>;
-  /** ユーザーの発言が関わっているか、依頼の返信で動いた。終わったら新着にする */
+  /** ユーザーの発言が関わっているか、依頼の返信か外からの知らせで動いた。終わったら新着にする */
   notify: boolean;
 }
 
@@ -217,6 +218,23 @@ export class BotService {
     });
   }
 
+  /** 外のサーバーからの知らせ。実行中の会話には割り込まない。同じ購読の分が待っていれば、それにまとめて false を返す */
+  async deliver(botId: string, author: EventAuthor, uri: string): Promise<boolean> {
+    return this.lock.run(botId, async () => {
+      await this.ensureChat(botId);
+      const waiting = (await this.d.stores.inbox.listOpen(botId)).find((i) => i.status === "queued" && i.author.type === "event" && i.author.subscriptionId === author.subscriptionId);
+      if (waiting) {
+        const line = `- ${uri}`;
+        if (!waiting.text.split("\n").includes(line) && waiting.text.length < MAX_MESSAGE_CHARS) await this.save([{ ...waiting, text: `${waiting.text}\n${line}` }]);
+        return false;
+      }
+      const id = this.d.ids.next("inb");
+      await this.save([{ id, agentId: botId, author, text: eventText(author.instruction, uri), status: "queued", expectsReply: false, chainId: id, createdAt: this.now() }]);
+      await this.startNext(botId);
+      return true;
+    });
+  }
+
   /** 今の実行だけを止める。順番待ちのものは続けて実行される */
   async abort(botId: string): Promise<{ aborted: boolean; runId?: string }> {
     await this.getBot(botId);
@@ -288,7 +306,7 @@ export class BotService {
 
     const chat = await this.ensureChat(botId);
     const item: InboxItem = { ...next, status: "running" };
-    const active: ActiveRun = { item, notify: item.author.type === "user" || (item.author.type === "agent" && item.author.reply) };
+    const active: ActiveRun = { item, notify: item.author.type !== "agent" || item.author.reply };
     this.cancelMaintenance(botId); // 返信を優先する。更新は次の返信の後にやり直す
     this.active.set(botId, active);
     try {

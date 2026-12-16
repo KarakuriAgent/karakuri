@@ -8,6 +8,7 @@ import {
   ApprovalService,
   Interactions,
   QuestionService,
+  SubscriptionService,
   BotService,
   ChatService,
   ConfigService,
@@ -54,6 +55,7 @@ export interface Container {
   skills: SkillService;
   approvals: ApprovalService;
   questions: QuestionService;
+  subscriptions: SubscriptionService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
@@ -95,6 +97,8 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), mcpHttpTools(), mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
     clock: systemClock,
     logger,
+    // subscriptions は、この後で作る
+    changed: { provider: (id) => subscriptions.providerChanged(id), agent: (id) => subscriptions.agentChanged(id), tools: (id) => subscriptions.toolsChanged(id) },
   });
   const config = new ConfigService(stores, catalog, process.env, tools);
   const hub = new EventHub();
@@ -124,6 +128,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const memory = new MemoryService({ ...common, engine, hub });
   const chat = new ChatService({ ...common, executor });
   const bots = new BotService({ ...common, engine, executor, memory, hub, tools });
+  const subscriptions = new SubscriptionService({ stores, tools, deliver: (id, author, uri) => bots.deliver(id, author, uri), ids: randomIds, clock: systemClock, logger });
   const seeder = new LocalProviderSeeder(stores, config, logger);
 
   const auth = new OidcAuth(
@@ -137,5 +142,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, approvals, questions, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, approvals, questions, subscriptions, hub, seeder, auth };
 }

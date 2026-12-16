@@ -17,6 +17,7 @@ await c.tools.registerSystem();
 void c.tools.refreshAll();
 await c.approvals.recover(); // 順番待ちを再開する前に
 await c.bots.start();
+void c.subscriptions.start().catch((e) => logger.error("subscriptions not started", { error: String(e) }));
 
 const app = createApp({
   config: c.config,
@@ -27,6 +28,7 @@ const app = createApp({
   skills: c.skills,
   approvals: c.approvals,
   questions: c.questions,
+  subscriptions: c.subscriptions,
   hub: c.hub,
   logger,
   auth: c.auth,
@@ -45,6 +47,7 @@ const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (
 
 const shutdown = () => {
   logger.info("shutting down");
+  c.subscriptions.stop();
   const closed = c.tools.closeAll().catch((e) => logger.warn("tools close failed", { error: String(e) }));
   server.close(() => void closed.then(() => process.exit(0)));
   setTimeout(() => process.exit(0), 5000).unref();

@@ -23,6 +23,7 @@ import type {
   ThinkingControl,
   ThinkingLevel,
   ToolAction,
+  Subscription,
   ToolApproval,
   ToolDefinition,
   ToolField,
@@ -151,6 +152,12 @@ export interface ResolveContext {
 }
 
 /** 道具の種類。ここから、ユーザーが提供元（ToolProviderConfig）を登録する */
+export interface WatchEvents {
+  /** 見張り始めた */
+  ready(): void;
+  updated(uri: string): void;
+}
+
 export interface ToolDriver {
   kind: string;
   label: string;
@@ -213,6 +220,17 @@ export interface ToolDriver {
     /** 引数の候補。対応していなければ空 */
     complete(p: ToolProviderRuntime, q: { name: string; arg: string; value: string; args: Record<string, string> }): Promise<string[]>;
   };
+  /** リソースの変更を見張る */
+  watch?: {
+    /** Bot が中身を読むための道具 */
+    tool: string;
+    /** 選ぶための候補 */
+    resources(p: ToolProviderRuntime): Promise<{ uri: string; name: string }[]>;
+    /** つながっている間は戻らない。切れたら戻るか、例外を投げる。signal で止めたら静かに戻る */
+    run(p: ToolProviderRuntime, uris: string[], on: WatchEvents, signal: AbortSignal): Promise<void>;
+  };
+  /** 道具の一覧が変わったと、サーバーから知らされたときに呼ぶもの。起動時に 1 回だけ渡す */
+  onToolsChanged?(fn: (providerId: string) => void): void;
   /** 提供元が送ってきたログの新しい分。メモリにだけ置く */
   logs?(providerId: string): ToolLogLine[];
   /** 設定の変更・削除・サーバーの停止のとき。つないだままのものを閉じる */
@@ -433,6 +451,7 @@ export interface Stores {
   inbox: InboxRepo;
   memory: MemoryRepo;
   toolProviders: ToolProviderRepo;
+  subscriptions: Repository<Subscription>;
   toolOutputs: ToolOutputRepo;
   approvals: ToolApprovalRepo;
   settings: SettingsRepo;

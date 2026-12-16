@@ -1,8 +1,8 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, QuestionField, RunEvent, ServerEvent, Session, Settings, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, QuestionField, RunEvent, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, QuestionField, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, QuestionField, RunEvent, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -135,6 +135,11 @@ export const api = {
   putSkillFile: (name: string, path: string, data: Blob, etag?: string) => raw("PUT", skillFile(name, path), data, etag ? { "if-match": etag } : {}),
   deleteSkillFile: (name: string, path: string) => json<void>("DELETE", skillFile(name, path)),
 
+  subscriptions: (bot: string) => json<SubscriptionView[]>("GET", `/v1/bots/${enc(bot)}/subscriptions`),
+  addSubscription: (bot: string, s: { providerId: string; uri: string; instruction: string }) => json<SubscriptionView>("POST", `/v1/bots/${enc(bot)}/subscriptions`, s),
+  updateSubscription: (bot: string, id: string, s: { uri?: string; instruction?: string; enabled?: boolean }) => json<SubscriptionView>("PUT", `/v1/bots/${enc(bot)}/subscriptions/${enc(id)}`, s),
+  deleteSubscription: (bot: string, id: string) => json<void>("DELETE", `/v1/bots/${enc(bot)}/subscriptions/${enc(id)}`),
+  toolResources: (id: string) => json<{ uri: string; name: string }[]>("GET", `/v1/tool-providers/${enc(id)}/resources`),
   questions: () => json<ToolQuestion[]>("GET", "/v1/questions"),
   answerQuestion: (id: string, action: "accept" | "decline", values?: Record<string, unknown>) => json<void>("POST", `/v1/questions/${enc(id)}`, { action, ...(values ? { values } : {}) }),
   approvals: () => json<ToolApproval[]>("GET", "/v1/approvals"),

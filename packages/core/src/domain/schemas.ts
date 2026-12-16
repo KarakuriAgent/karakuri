@@ -148,6 +148,15 @@ export const approvalDecisionSchema = z.union([
   z.object({ decision: z.enum(["approve", "deny"]), note: z.string().max(1000).optional(), /** ToolApproval.remember の番号。登録しないなら省略 */ remember: z.number().int().min(0).optional() }),
   z.object({ decision: z.literal("question"), text: z.string().trim().min(1).max(20_000) }),
 ]);
+export const subscriptionInputSchema = z.object({
+  providerId: z.string().min(1),
+  uri: z.string().trim().min(1).max(1000).regex(/^[\x21-\x7e]+$/, "URI に空白や日本語は使えません"),
+  instruction: z.string().trim().min(1).max(4000),
+  enabled: z.boolean().optional(),
+});
+export type SubscriptionInput = z.infer<typeof subscriptionInputSchema>;
+export const subscriptionUpdateSchema = subscriptionInputSchema.omit({ providerId: true }).partial();
+export type SubscriptionUpdate = z.infer<typeof subscriptionUpdateSchema>;
 export const questionAnswerSchema = z.object({ action: z.enum(["accept", "decline"]), values: z.record(z.string(), z.unknown()).optional() });
 const promptArgsSchema = z.record(z.string(), z.string().max(20_000)).default({});
 export const toolPromptSchema = z.object({ name: z.string().min(1), args: promptArgsSchema });

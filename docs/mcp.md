@@ -1,6 +1,6 @@
 # 設計：MCP 接続
 
-状態：作成中。15 章の 6 まで実装済みで、URL のサーバー（認証は、なし・トークン・OAuth のログイン・鍵だけのログイン）と、コマンドで起動するサーバーの、道具・リソース・定型文を使え、途中の質問とモデルの利用に答えられる。登録やログインは設定の画面からできる。確認は主に手元に立てたテスト用のサーバー（新旧両方の仕様）で、公開されているサーバーでは freee へのログインと道具の利用まで。質問とモデルの利用は、公開されているサーバーではまだ試していない。2026-12-16。対象は [#7](https://github.com/KarakuriAgent/karakuri/issues/7)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
+状態：作成中。15 章の 7 まで実装済みで、URL のサーバー（認証は、なし・トークン・OAuth のログイン・鍵だけのログイン）と、コマンドで起動するサーバーの、道具・リソース・定型文を使え、途中の質問とモデルの利用に答えられる。リソースを見張り、変わったら Bot を動かせる。登録やログインは設定の画面からできる。確認は主に手元に立てたテスト用のサーバー（新旧両方の仕様）で、公開されているサーバーでは freee へのログインと道具の利用まで。質問、モデルの利用、見張りは、公開されているサーバーではまだ試していない。2026-12-16。対象は [#7](https://github.com/KarakuriAgent/karakuri/issues/7)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
 
 ## 1. 目的と範囲
 
@@ -265,20 +265,25 @@ MCP のコマンドは、**囲いの外で、karakuri と同じ権限で動く**
 
 ### 購読
 
-Bot の編集画面で、ユーザーが登録する。Bot に登録させる道具は作らない。
+Bot のメニューの「変更の見張り」で、ユーザーが登録する（1 つの Bot に 20 個まで）。Bot に登録させる道具は作らない。
 
 ```ts
-interface McpSubscription {
+interface Subscription {
   id: string; agentId: string; providerId: string; enabled: boolean;
   uri: string;                      // 見張るリソース
   instruction: string;              // 届いたらどうするか。必須
-  status?: { at: string; error?: string };
+  createdAt: string;
 }
 ```
 
+つながっているか、いつから見張っているか、前に切れたのはいつかは、メモリにだけ持つ。見張るのは、提供元が有効で、その Bot が `mcp_read_resource` を選んでいる間だけ。
+
+- 見張りは、道具の呼び出しと同じ接続を使う。新しい仕様で見張る線は、切れると分かる。古い仕様では、知らせを受ける線を SDK が諦めたときと、5 分ごとの確認に失敗したときに、切れたとみなす
+- 一覧の変更の知らせは、道具を使うためにつないだものだけで受ける（登録や「更新」での確認は、別につなぐことがある）
+
 ### Bot に届ける
 
-- 受信箱に `author: { type: "event", providerId, name }` で入れる。渡す文章は、ユーザーが書いた `instruction` と、変わったリソースの URI。中身は Bot が `mcp_read_resource` で読むので、購読にはこの道具の選択が要る。システムプロンプトは変えない
+- 受信箱に `author: { type: "event", providerId, name, subscriptionId, instruction }` で入れる。渡す文章は、ユーザーが書いた `instruction` と、変わったリソースの URI（購読したものか、その下にあるものだけ）。モデルには `<message from="event">` で渡す。中身は Bot が `mcp_read_resource` で読むので、購読にはこの道具の選択が要る。システムプロンプトは変えない
 - **ユーザーの発言として扱わない。** 今は Bot 以外からのものをすべてユーザーの発言とみなしているので、モデルに渡す形（`message-format.ts`）、記憶の更新（`memory-rules.ts`）、自動判定（`approval-judge.ts`）、会話の画面（`Messages.tsx`）を直す。保存済みのメッセージの文字列は変えない。自動判定には `instruction` だけをユーザーの指示として渡す。道具の許可や承認は、いつもどおり効く
 - Bot が忙しい間に同じ購読から届いた分は、1 通にまとめる。1 つの購読で動くのは 1 時間に 20 回まで。超えたら次の枠で 1 回だけ届ける
 - つなぎ直したときは、切れていた間の変更を見落としている可能性がある。Bot は動かさず、購読の画面に切れていた時間を出す
@@ -338,7 +343,7 @@ type ToolLogin = { state: "none" | "ok" | "required" };   // まだ・済み・�
 - `setInternalSecret` は、今の `setSecret` と別にする。`setSecret` は設定の変更として接続を閉じるので、トークンの更新のたびに、動いている呼び出しが切れてしまう。提供元が消えていれば書かない
 - `ToolProviderView` に `login?: ToolLogin` を足す。`mcp-command` の選択肢は、`fields` を読むたびに作れば足りる
 - `ToolResultMeta` に `appId?` を足し、`MessageAuthor` に `event` を足す
-- DB の移行で、`subscriptions`・`remote_tasks`・`app_views` を足す。提供元や Bot を消したら、購読と処理の番号も消す
+- DB の移行で、`subscriptions`（追加済み）・`remote_tasks`・`app_views` を足す。提供元や Bot を消したら、購読と処理の番号も消す
 - 購読と裏の処理は、`BotService.start()` で順番待ちを再開した後に始める
 
 | メソッド | パス | |

@@ -26,11 +26,17 @@ export interface Connection {
   readonly session: boolean;
   /** 動いている呼び出し。古い仕様の頼みごとには、どの呼び出しの分かが書かれていない */
   readonly active: Set<Asker>;
+  /** 使えなくなった、または、もう使わない */
+  readonly gone: AbortSignal;
+  /** リソースの更新の知らせを受け取るもの */
+  readonly watchers: Set<(uri: string) => void>;
+  lose(): void;
 }
 
 async function start(transport: Transport, o: { timeout: number; probeMs?: number; roots?: Root[] }): Promise<Connection> {
   const { roots } = o;
   const active = new Set<Asker>();
+  const gone = new AbortController();
   /** 1 つだけ動いているときだけ、その分とみなす。違う会話に質問を出さないため */
   const only = () => {
     if (active.size !== 1) throw new Error("Cannot tell which call this request belongs to");
@@ -49,6 +55,15 @@ async function start(transport: Transport, o: { timeout: number; probeMs?: numbe
   if (roots) client.setRequestHandler("roots/list", () => ({ roots }));
   client.setRequestHandler("elicitation/create", (r, c) => elicit(only(), r.params, c.mcpReq.signal));
   client.setRequestHandler("sampling/createMessage", (r, c) => sample(only(), r.params, c.mcpReq.signal));
+  const watchers = new Set<(uri: string) => void>();
+  client.setNotificationHandler("notifications/resources/updated", ({ params }) => {
+    for (const w of watchers) w(params.uri);
+  });
+  client.onclose = () => gone.abort();
+  // 古い仕様で知らせを受ける線は、要求の線とは別に切れる。SDK は 2 回で諦め、閉じたことにはしない
+  client.onerror = (e) => {
+    if (/^Maximum reconnection attempts/.test(e.message)) gone.abort();
+  };
   try {
     await client.connect(transport, { timeout: o.timeout });
   } catch (e) {
@@ -58,11 +73,15 @@ async function start(transport: Transport, o: { timeout: number; probeMs?: numbe
   return {
     client,
     active,
+    gone: gone.signal,
+    watchers,
+    lose: () => gone.abort(),
     ...(roots ? { roots } : {}),
     get session() {
       return !!transport.sessionId;
     },
     close: async () => {
+      gone.abort();
       // 古い仕様のサーバーに、覚えているものを捨てさせる
       if (transport instanceof StreamableHTTPClientTransport && transport.sessionId) {
         await Promise.race([transport.terminateSession().catch(() => {}), new Promise((r) => setTimeout(r, 2_000).unref())]);
@@ -107,7 +126,8 @@ export class Connections {
       if (this.live.get(id) === next) this.live.delete(id);
     };
     next.then((c) => {
-      c.client.onclose = forget;
+      if (c.gone.aborted) forget();
+      else c.gone.addEventListener("abort", forget, { once: true });
     }, forget);
     return next;
   }
@@ -115,6 +135,7 @@ export class Connections {
   /** 次の呼び出しで、つなぎ直させる。ほかの呼び出しが新しくつないだものは消さない */
   async drop(id: string, conn: Connection): Promise<void> {
     if ((await this.live.get(id)?.catch(() => undefined)) === conn) this.live.delete(id);
+    conn.lose();
   }
 
   async close(id: string): Promise<void> {

@@ -95,14 +95,16 @@ class CannotAsk extends Error {}
 
 const textOf = (m: ChatMessage) => m.parts.map((p) => (p.type === "text" ? p.text : p.type === "image" ? "[画像]" : "")).join("\n");
 
-/** この実行のきっかけと、ユーザーの直近の発言。Bot の発言と道具の結果は入れない */
+const isUser = (m: ChatMessage) => !m.author || m.author.type === "user";
+
+/** この実行のきっかけと、ユーザーの直近の発言。Bot の発言と道具の結果は入れない。外からの知らせは、ユーザーが前もって書いた指示だけを入れる */
 function relevantMessages(all: ChatMessage[], runId: string) {
   const inbound = all.filter((m) => m.role === "user");
-  const recent = inbound.filter((m) => m.author?.type !== "agent").slice(-RECENT_MESSAGES);
+  const recent = inbound.filter((m) => isUser(m)).slice(-RECENT_MESSAGES);
   const trigger = inbound.find((m) => m.meta.runId === runId);
   return inbound
     .filter((m) => m === trigger || recent.includes(m))
-    .map((m) => ({ from: m.author?.type === "agent" ? `bot (${m.author.name})` : "user", text: truncateText(textOf(m), MAX_MESSAGE_TOKENS, "") }));
+    .map((m) => ({ from: m.author?.type === "agent" ? `bot (${m.author.name})` : "user", text: truncateText(m.author?.type === "event" ? m.author.instruction : textOf(m), MAX_MESSAGE_TOKENS, "") }));
 }
 
 export interface ApprovalJudgeDeps {

@@ -4,6 +4,7 @@ import { Connections, sessionLost, type Connection } from "./connections.js";
 import { fromCall, fromPrompt, fromResource } from "./content.js";
 import { askFailure, callFailure, checkFailure, connectFailure, Declined, isRefusal, NeedsInput } from "./failures.js";
 import { type Asker, elicit, sample } from "./requests.js";
+import { isModern, watchResources } from "./watch.js";
 
 /** 制限時間は core の包みが決める。SDK の既定（60 秒）が先に切れないようにする */
 const NO_TIMEOUT_MS = 24 * 3600_000;
@@ -88,7 +89,7 @@ export interface McpTarget<T> {
 const isInvalid = (e: unknown) => (e as { code?: unknown }).code === "invalid";
 
 /** つないだ後は、つなぎ方によらず同じ */
-export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "remoteTools" | "discoverTimeoutMs" | "discover" | "execute" | "prompts" | "logs" | "close"> {
+export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "remoteTools" | "discoverTimeoutMs" | "discover" | "execute" | "prompts" | "logs" | "close" | "watch" | "onToolsChanged"> {
   const connections = new Connections();
   /** 今つないでいるものの中身 */
   const seen = new Map<string, string>();
@@ -133,11 +134,20 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
     }
   };
 
+  let toolsChanged: ((id: string) => void) | undefined;
   const connect = (p: ToolProviderRuntime) =>
     connections.get(p.id, async () => {
       const target = await t.target(p);
       if (t.reuse) seen.set(p.id, t.reuse(target));
-      return open(p.id, target);
+      const conn = await open(p.id, target);
+      // 確認のためだけにつなぐものでは受けない。つなぐたびに知らせるサーバーで、取り直しが繰り返される
+      if (conn.client.getServerCapabilities()?.tools?.listChanged) {
+        conn.client.setNotificationHandler("notifications/tools/list_changed", () => {
+          if (!conn.gone.aborted) toolsChanged?.(p.id);
+        });
+        if (isModern(conn)) void conn.client.listen({ toolsListChanged: true }, { timeout: ASK_TIMEOUT_MS, signal: conn.gone }).catch(() => {});
+      }
+      return conn;
     });
 
   const run = async (p: ToolProviderRuntime, ctx: ToolContext, fn: (c: Connection, o: object) => Promise<ToolResult>): Promise<ToolResult> => {
@@ -248,6 +258,23 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
           const r = await client.complete({ ref: { type: "ref/prompt", name: q.name }, argument: { name: q.arg, value: q.value }, context: { arguments: q.args } }, o);
           return r.completion.values.slice(0, 100);
         }),
+    },
+    onToolsChanged: (fn) => void (toolsChanged = fn),
+    watch: {
+      tool: READ.name,
+      resources: (p) => ask(p, async ({ client }, o) => (client.getServerCapabilities()?.resources ? (await client.listResources(undefined, { ...o, cacheMode: "refresh" })).resources.map((r) => ({ uri: r.uri, name: r.title ?? r.name })) : [])),
+      run: async (p, uris, on, signal) => {
+        let conn: Connection | undefined;
+        try {
+          conn = await connect(p);
+          if (signal.aborted) return;
+          await watchResources(conn, uris, on, signal);
+        } catch (e) {
+          if (signal.aborted) return;
+          if (conn && sessionLost(conn, e)) await connections.drop(p.id, conn);
+          throw isInvalid(e) ? e : new Error(askFailure(p.name, e));
+        }
+      },
     },
     logs: (id) => logs.get(id) ?? [],
     close: (id) => {
