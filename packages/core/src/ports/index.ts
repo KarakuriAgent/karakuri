@@ -159,6 +159,8 @@ export interface ToolDriver {
     parse(raw: Record<string, unknown>, agentId: string): Promise<Record<string, unknown>>;
     /** 値を SecretStore に置く項目の名前 */
     secretNames(settings: Record<string, unknown>): string[];
+    /** 道具の説明に足す、その Bot だけの内容（使えるフォルダなど） */
+    describe?(tool: string, settings: Record<string, unknown>): string | undefined;
   };
   /** 引数の中身から、決まりの結果を厳しくするか、そのまま通してよいかを決める。禁止は緩まない */
   assess?(tool: string, args: unknown, settings: Record<string, unknown>): ToolAssessment | undefined;

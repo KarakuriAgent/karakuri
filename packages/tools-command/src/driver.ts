@@ -1,4 +1,4 @@
-import { estimateTokens, invalid, type PromptContributor, type Stores, type ToolDefinition, type ToolDriver, type ToolJob } from "@karakuri/core";
+import { estimateTokens, invalid, type ToolDefinition, type ToolDriver, type ToolJob } from "@karakuri/core";
 import { assessCommand } from "./analyze.js";
 import { JobStore, type Job } from "./jobs.js";
 import { applyChange, rememberOptions, type CommandChange } from "./remember.js";
@@ -133,6 +133,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
     binding: {
       parse: async (raw, agentId) => ({ ...(await parseSettings(raw, agentId, settingsOptions)) }),
       secretNames: (s) => asSettings(s).env.flatMap((e) => (e.secret ? [e.name] : [])),
+      describe: (tool, s) => (tool === RUN.name ? describeSettings(asSettings(s)) : undefined),
     },
     assess: (tool, raw, settings) => {
       if (tool !== RUN.name) return undefined;
@@ -225,27 +226,14 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
   };
 }
 
-/** 使えるフォルダなどを Bot に伝える。秘密の値は、名前だけを伝える */
-export function commandPrompt(stores: Pick<Stores, "toolProviders">): PromptContributor {
-  return {
-    id: KIND,
-    contribute: async ({ agent }) => {
-      for (const b of agent.tools) {
-        if (!b.include.includes(RUN.name) || !b.settings) continue;
-        const p = await stores.toolProviders.get(b.providerId);
-        if (p?.kind !== KIND || !p.enabled) continue;
-        const s = asSettings(b.settings);
-        return [
-          "# コマンドの実行",
-          `- 作業フォルダ（読み書きできる）: ${s.workDir}`,
-          ...(s.writePaths.length ? [`- ほかに読み書きできるフォルダ: ${s.writePaths.join("、")}`] : []),
-          ...(s.readPaths.length ? [`- 読むだけのフォルダ: ${s.readPaths.join("、")}`] : []),
-          "- これ以外の場所は読み書きできない。一時ファイルは /tmp ではなく $TMPDIR に置く（実行ごとに消える）",
-          `- ネットワーク: ${s.network ? "インターネットにつながる。localhost と LAN にはつながらない" : "つながらない"}`,
-          ...(s.env.length ? [`- 設定済みの環境変数: ${s.env.map((e) => (e.secret ? `${e.name}（秘密。値を表示しない）` : e.name)).join("、")}`] : []),
-        ].join("\n");
-      }
-      return undefined;
-    },
-  };
+/** 使えるフォルダなど、Bot ごとに違うことを説明に足す。秘密の値は、名前だけを伝える */
+function describeSettings(s: CommandSettings): string {
+  return [
+    `- 作業フォルダ（読み書きできる）: ${s.workDir}`,
+    ...(s.writePaths.length ? [`- ほかに読み書きできるフォルダ: ${s.writePaths.join("、")}`] : []),
+    ...(s.readPaths.length ? [`- 読むだけのフォルダ: ${s.readPaths.join("、")}`] : []),
+    "- 一時ファイルは /tmp ではなく $TMPDIR に置く（実行ごとに消える）",
+    `- ネットワーク: ${s.network ? "インターネットにつながる。localhost と LAN にはつながらない" : "つながらない"}`,
+    ...(s.env.length ? [`- 設定済みの環境変数: ${s.env.map((e) => (e.secret ? `${e.name}（秘密。値を表示しない）` : e.name)).join("、")}`] : []),
+  ].join("\n");
 }

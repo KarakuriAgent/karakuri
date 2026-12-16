@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxToolCall, registerFauxProvider, type FauxProviderRegistration } from "@mariozechner/pi-ai";
 import type { Stores, ToolPolicy } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
-import { commandPrompt, commandTools, MxcSandbox, type CommandSandbox } from "@karakuri/tools-command";
+import { commandTools, MxcSandbox, type CommandSandbox } from "@karakuri/tools-command";
 import { createContainer } from "../src/container.js";
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
@@ -17,6 +17,7 @@ describe("command execution", () => {
   let faux: FauxProviderRegistration;
   let c: ReturnType<typeof createContainer>;
   let prompts: string[];
+  let descriptions: string[];
   let sandbox: CommandSandbox | undefined;
 
   const boot = async (s: CommandSandbox) => {
@@ -28,7 +29,7 @@ describe("command execution", () => {
         oidc: { issuer: "http://idp.invalid", clientId: "x", scopes: "openid", allowedEmails: ["me@example.com"], sessionTtlMs: 1000, allowInsecure: true },
         webDir: "/nonexistent", localProviders: [],
       },
-      { stores, logger: silent, toolDrivers: [commandTools({ sandbox: s, workRoot: join(root, "work"), protectedPaths: [join(root, "data")] })], promptContributors: [commandPrompt(stores)] },
+      { stores, logger: silent, toolDrivers: [commandTools({ sandbox: s, workRoot: join(root, "work"), protectedPaths: [join(root, "data")] })] },
     );
     await stores.providers.upsert({ id: "p", kind: "faux-command", baseUrl: "http://faux.invalid" } as never);
     await stores.models.upsert({ id: "m", providerId: "p", modelId: "faux-1", name: "m", contextWindow: 50_000, maxTokens: 1000, reasoning: false, input: ["text"] } as never);
@@ -43,7 +44,7 @@ describe("command execution", () => {
     c.config.putAgent({ id: "a", name: "a", modelId: "m", systemPrompt: "", skills: [], tools: [{ providerId: "command", include: ["run_command"], settings, policies: { run_command: { action, rules: [] } } }] } as never, { kind: "bot" });
   const say = async (command: string) => {
     const replies: any[] = [fauxAssistantMessage([fauxToolCall("run_command", { command })], { stopReason: "toolUse" })];
-    faux.setResponses(Array.from({ length: 10 }, () => (ctx: any) => (prompts.push(ctx.systemPrompt), replies.shift() ?? fauxAssistantMessage("済み"))) as any);
+    faux.setResponses(Array.from({ length: 10 }, () => (ctx: any) => (prompts.push(ctx.systemPrompt), descriptions.push(ctx.tools?.find((t: any) => t.name === "run_command")?.description ?? ""), replies.shift() ?? fauxAssistantMessage("済み"))) as any);
     await c.bots.send("a", { text: "やって" });
   };
   const messages = async () => {
@@ -62,6 +63,7 @@ describe("command execution", () => {
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "karakuri-")));
     prompts = [];
+    descriptions = [];
     faux = registerFauxProvider({ api: "faux-command", provider: "p", models: [{ id: "faux-1" }], tokensPerSecond: 100000 });
   });
   afterEach(async () => {
@@ -110,7 +112,8 @@ describe("command execution", () => {
     expect(all).toContain("k=[秘密: KEY]");
     expect(all).toContain("blocked");
     expect(all).not.toContain(SECRET);
-    expect(prompts[0]).toContain(`作業フォルダ（読み書きできる）: ${join(root, "work/a")}`);
-    expect(prompts.join()).not.toContain(SECRET);
+    expect(descriptions[0]).toContain(`作業フォルダ（読み書きできる）: ${join(root, "work/a")}`);
+    expect(prompts[0]).not.toContain("作業フォルダ");
+    expect([...prompts, ...descriptions].join()).not.toContain(SECRET);
   }, 15_000);
 });

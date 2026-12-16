@@ -215,7 +215,7 @@ export class ToolService {
         specs.set(callName, {
           name: callName,
           label: def.label,
-          description: def.description,
+          description: [def.description, binding.settings && driver.binding?.describe?.(name, binding.settings)].filter(Boolean).join("\n\n"),
           inputSchema: def.inputSchema,
           timeoutMs: driver.timeoutMs,
           origin: { providerId: p.id, tool: name },

@@ -36,7 +36,7 @@ apps/
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
 | `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`） | MCP、Home Assistant など |
 | `CommandSandbox`（コマンドの囲い） | `MxcSandbox`（macOS の Seatbelt。専用の子プロセスで動かす） | VM、Linux など |
-| `PromptContributor` | `commandPrompt`（使えるフォルダなどを Bot に伝える） | skills の一覧、長期記憶など |
+| `PromptContributor` | なし | skills の一覧、長期記憶など |
 | `HookProvider` | なし | ツール実行の記録など（承認と禁止は、フックではなく `ToolGate` が道具の包みの中で行う） |
 | 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |
 

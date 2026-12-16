@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolProviderRuntime } from "@karakuri/core";
-import { commandPrompt, commandTools, type CommandSandbox, type OutputStream, type SandboxSpec } from "../src/index.js";
+import { commandTools, type CommandSandbox, type OutputStream, type SandboxSpec } from "../src/index.js";
 
 const none = {} as ToolProviderRuntime;
 
@@ -228,14 +228,10 @@ describe("run_command", () => {
 
   it("tells the bot its folders and variable names, but no values", async () => {
     const s = await settings({ readPaths: [join(root, "docs")], env: [{ name: "PLAIN", value: "plain-value" }, { name: "KEY", secret: true }] });
-    const provider = { id: "command", kind: "command", enabled: true };
-    const prompt = (include: string[], p: object = provider) =>
-      commandPrompt({ toolProviders: { get: async () => p } } as never).contribute({ agent: { tools: [{ providerId: "command", include, settings: s }] } } as never);
-    const text = await prompt(["run_command"]);
+    const text = tools.binding!.describe!("run_command", s)!;
     for (const w of [join(root, "work/a"), join(root, "docs"), "PLAIN", "KEY", "つながらない"]) expect(text).toContain(w);
     expect(text).not.toContain("plain-value");
-    expect(await prompt([])).toBeUndefined();
-    expect(await prompt(["run_command"], { ...provider, enabled: false })).toBeUndefined();
+    expect(tools.binding!.describe!("command_output", s)).toBeUndefined();
   });
 
   it("keeps the folder when a file blocks it", async () => {

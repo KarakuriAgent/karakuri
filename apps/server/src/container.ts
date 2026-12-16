@@ -30,7 +30,7 @@ import {
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools } from "@karakuri/tools-basic";
-import { commandPrompt, commandTools } from "@karakuri/tools-command";
+import { commandTools } from "@karakuri/tools-command";
 import { webTools } from "@karakuri/tools-web";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
@@ -103,7 +103,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
     tools,
     gate,
-    promptContributors: o.promptContributors ?? [commandPrompt(stores)],
+    promptContributors: o.promptContributors ?? [],
     hookProviders: o.hookProviders ?? [],
   });
   const executor = new RunExecutor({ ...common, engine, specBuilder });
