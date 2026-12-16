@@ -1,5 +1,5 @@
 // 失敗を、モデルとユーザーに伝える文にする
-import { ProtocolError, SdkError, SdkErrorCode, SdkHttpError, UnauthorizedError } from "@modelcontextprotocol/client";
+import { InsufficientScopeError, ProtocolError, SdkError, SdkErrorCode, SdkHttpError, UnauthorizedError } from "@modelcontextprotocol/client";
 import { externalText, type ToolResult } from "@karakuri/core";
 
 /** つながる前に失敗したもの。相手には何も届いていない */
@@ -15,6 +15,7 @@ function* causes(e: unknown): Generator<Record<string, unknown>> {
 export const httpStatus = (e: unknown): number | undefined => {
   for (const x of causes(e)) {
     if (x instanceof UnauthorizedError) return 401;
+    if (x instanceof InsufficientScopeError) return 403;
     if (x instanceof SdkHttpError) return x.status;
   }
   return undefined;
@@ -24,6 +25,20 @@ const notSent = (e: unknown) => [...causes(e)].some((x) => typeof x.code === "st
 
 /** サーバーが理由を付けて断ったもの。接続は生きている */
 export const isRefusal = (e: unknown): e is ProtocolError => e instanceof ProtocolError;
+
+/** ユーザーがログインするまで使えない */
+export class LoginRequired extends Error {}
+/** 更新の通信に失敗した。次の呼び出しで、また試す */
+export class RefreshFailed extends Error {}
+
+const has = (e: unknown, type: new () => Error) => [...causes(e)].some((x) => x instanceof type);
+/** ログインのところで止まったときの文。相手に操作は届いていない */
+const loginFailure = (name: string, e: unknown): string | undefined =>
+  has(e, LoginRequired)
+    ? `「${name}」へのログインが必要です。操作は実行されていません。設定の「道具」でログインするよう、ユーザーに伝えてください`
+    : has(e, RefreshFailed)
+      ? `「${name}」のログインを確かめられませんでした。操作は実行されていません。時間をおいて試してください`
+      : undefined;
 
 /** まだ答えられない種類の頼みごとをされた */
 export class NeedsInput extends Error {}
@@ -35,6 +50,8 @@ const SCOPE = "このログインでは、この操作の権限がありませ�
 
 /** つなぐところで失敗した。まだ何も頼んでいない */
 export function connectFailure(name: string, e: unknown): string {
+  const login = loginFailure(name, e);
+  if (login) return login;
   const status = httpStatus(e);
   if (status === 401) return AUTH(name);
   if (status === 403) return SCOPE;
@@ -43,6 +60,8 @@ export function connectFailure(name: string, e: unknown): string {
 
 /** 設定の画面に出す理由。相手が返した文章は出さない */
 export function checkFailure(e: unknown): string {
+  if (has(e, LoginRequired)) return "ログインが必要です";
+  if (has(e, RefreshFailed)) return "認可サーバーからトークンを受け取れませんでした";
   const status = httpStatus(e);
   if (status === 401) return "認証を受け付けませんでした（401）";
   if (status === 403) return "権限がありません（403）";
@@ -56,6 +75,8 @@ export function checkFailure(e: unknown): string {
 /** 呼び出しを送るところか、その後で失敗した */
 export function callFailure(name: string, e: unknown): ToolResult {
   if (isRefusal(e)) return fail(`「${name}」がエラーを返しました（${e.code}）。${externalText(e.message)}`);
+  const login = loginFailure(name, e);
+  if (login) return fail(login);
   if (e instanceof NeedsInput) return fail(`「${name}」が途中で追加の入力を求めましたが、まだ対応していません。操作は完了していません`);
   const status = httpStatus(e);
   if (status === 401) return fail(AUTH(name));

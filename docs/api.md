@@ -12,6 +12,8 @@
 | GET | `/auth/login?returnTo=`、`/auth/callback` | OIDC ログイン |
 | POST | `/auth/logout` | ログアウト |
 | GET | `/auth/me` | セッションでログイン中のユーザー（未ログインなら 401） |
+| GET | `/oauth/callback` | MCP の認可サーバーからの戻り先。`/settings/tools?login=ok&provider=<ID>` か `?login=denied\|expired\|failed` に移す |
+| GET | `/oauth/client-metadata.json` | MCP の認可サーバーに見せる karakuri の情報。ログイン不要 |
 | GET | `/v1/me` | 認証されたユーザー（セッションまたは Bearer） |
 | GET / PUT | `/v1/settings` | `defaultAgentId`（チャット用エージェントの ID。変更不可）、`mainBotId`（メイングループの Bot のみ。`null` で未指定）、`approvalJudge`（自動判定。`{"modelId"?,"guide"?}`。`modelId` を省略すると Bot と同じモデル、`null` で既定に戻す）、`timezone`（IANA 名、例：`Asia/Tokyo`。既定はサーバーと同じ） |
 
@@ -49,6 +51,8 @@
 | GET / PUT / DELETE | `/v1/tool-providers/:id` | 取得・更新（省略した項目は維持）・削除。使っている Bot があるときと、システムの道具（`system: true`）の削除は 409（`enabled: false` で無効化できる） |
 | PUT / DELETE | `/v1/tool-providers/:id/secrets/:name` | `{"value":"..."}` を暗号化して保存・削除。値は返さず、保存済みの名前だけを `secrets` で返す |
 | POST | `/v1/tool-providers/:id/refresh` | 道具の一覧を取り直す。登録や変更の後に呼ぶ。つながらなくても 200 で、理由は `check.error` |
+| POST | `/v1/tool-providers/:id/login` | OAuth のログインを始める。`{"url"}` を返すので、ブラウザでその URL に移る |
+| DELETE | `/v1/tool-providers/:id/login` | ログアウト。karakuri からトークンを消す |
 | GET | `/v1/agents/:id/tool-secrets` | `settings` で秘密にした項目の名前と、保存済みか（`[{"name","saved"}]`）。値は返さない |
 | PUT | `/v1/agents/:id/tool-secrets/:name` | `{"value":"..."}` を暗号化して保存。先に `settings` に項目が要る。項目や Bot を消すと、値も消える |
 | GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |
@@ -68,7 +72,10 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 
 種類 `web` の `config` は、`{"engine":"searxng","url":"..."}`・`{"engine":"brave"}`（キーは `secrets/braveApiKey`）・`{"engine":"none"}`（ページの読み取りだけ）のどれかです。
 
-種類 `mcp-http`（作成中）の `config` は、`{"url":"...","auth":"none"}` か `{"url":"...","auth":"token","header"?}`（値は `secrets/token`）です。`header` を省略すると `Authorization: Bearer` で送ります。トークンを使うときは https が必要です（localhost を除く）。
+種類 `mcp-http`（作成中）の `config` は、`{"url":"...","auth":"none"}` か `{"url":"...","auth":"token","header"?}`（値は `secrets/token`）です。`header` を省略すると `Authorization: Bearer` で送ります。認証を使うときは https が必要です（localhost を除く）。
+
+- `"auth":"oauth"`：`clientId?`・`scope?`。`clientId` は、自動で登録できないサーバーのときだけ。秘密があれば `secrets/clientSecret`。ログインの状態は、提供元の `login.state`（`none`・`ok`・`required`）で返します
+- `"auth":"client"`（`client_credentials`）：`clientId` と `secrets/clientSecret` が必須。`scope?`。ログインの操作は要りません
 
 種類 `mcp-command`（作成中）の `config` は `{"server":"名前"}` です。名前は `~/.karakuri/mcp.json` の `mcpServers` に書いたもので、`/v1/tool-kinds` の `options` で返します。コマンドの内容は API からは登録も取得もできません。
 

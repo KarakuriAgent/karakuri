@@ -14,6 +14,7 @@ export default defineConfig({
     proxy: {
       "/v1": { target, changeOrigin: false },
       "/auth": { target, changeOrigin: false },
+      "/oauth": { target, changeOrigin: false },
     },
   },
   build: { outDir: "dist", emptyOutDir: true, sourcemap: true },

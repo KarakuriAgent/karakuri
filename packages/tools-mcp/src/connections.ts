@@ -1,4 +1,4 @@
-import { Client, type ClientOptions, type Root, SdkHttpError, SSEClientTransport, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
+import { Client, type AuthProvider, type ClientOptions, type FetchLike, type Root, SdkHttpError, SSEClientTransport, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import { StdioClientTransport, type StdioServerParameters } from "@modelcontextprotocol/client/stdio";
 import { httpStatus } from "./failures.js";
 
@@ -13,6 +13,7 @@ const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 export interface HttpTarget {
   url: string;
   headers: Record<string, string>;
+  auth?: { authProvider: AuthProvider; fetch: FetchLike };
 }
 
 export interface Connection {
@@ -61,9 +62,9 @@ async function start(transport: Transport, o: { timeout: number; probeMs?: numbe
 
 export async function openHttp(target: HttpTarget): Promise<Connection> {
   const url = new URL(target.url);
-  const o = { requestInit: { headers: target.headers } };
+  const o = { requestInit: { headers: target.headers }, ...target.auth };
   try {
-    return await start(new StreamableHTTPClientTransport(url, o), { timeout: CONNECT_TIMEOUT_MS });
+    return await start(new StreamableHTTPClientTransport(url, { ...o, onInsufficientScope: "throw" }), { timeout: CONNECT_TIMEOUT_MS });
   } catch (e) {
     const status = httpStatus(e);
     if (status !== 400 && status !== 404 && status !== 405) throw e;

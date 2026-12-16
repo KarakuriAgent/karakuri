@@ -161,7 +161,7 @@ export interface ToolField {
   /** select の選択肢 */
   options?: { value: string; label: string }[];
   /** ほかの項目がこの値のときだけ画面に出す */
-  when?: { field: string; value: string };
+  when?: { field: string; value: string | string[] };
 }
 
 /**

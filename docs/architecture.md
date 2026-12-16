@@ -53,4 +53,4 @@ apps/
 - [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
 - [docs/command-execution.md](command-execution.md) — コマンド実行の設計
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
-- [docs/mcp.md](mcp.md) — MCP 接続の設計（作成中。今は道具とリソースまで。OAuth はまだ）
+- [docs/mcp.md](mcp.md) — MCP 接続の設計（作成中。今は道具・リソース・OAuth まで。ログインの画面はまだ）

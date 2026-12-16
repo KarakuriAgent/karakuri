@@ -75,7 +75,7 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
   const connections = new Connections();
   /** 今つないでいるものの中身 */
   const seen = new Map<string, string>();
-  const connect = (p: ToolProviderRuntime) => 
+  const connect = (p: ToolProviderRuntime) =>
     connections.get(p.id, async () => {
       const target = await t.target(p);
       if (t.reuse) seen.set(p.id, t.reuse(target));

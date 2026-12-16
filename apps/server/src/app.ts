@@ -1,3 +1,4 @@
+import { CLIENT_METADATA_PATH, clientMetadata, type LoginFailure } from "@karakuri/tools-mcp";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -64,6 +65,8 @@ export interface AppDeps {
   version: string;
 }
 
+const OAUTH_CALLBACK = "/oauth/callback";
+
 /** 1 つのスキルの上限（20 MB）に、multipart の区切りの分を足したもの */
 const MAX_SKILL_REQUEST_BYTES = 22 * 1024 * 1024;
 
@@ -103,6 +106,27 @@ export function createApp(d: AppDeps) {
 
   app.route("/auth", d.auth.routes());
   app.use("/v1/*", d.auth.apiMiddleware());
+
+  // ── MCP の OAuth ─────────────────────────────────────
+  /** 認可サーバーが読みに来るので、ログインなし。秘密は入っていない */
+  app.get(CLIENT_METADATA_PATH, (c) => {
+    const origin = d.auth.publicOrigin(c);
+    return c.json({ client_id: `${origin}${CLIENT_METADATA_PATH}`, ...clientMetadata(`${origin}${OAUTH_CALLBACK}`) });
+  });
+  app.get(OAUTH_CALLBACK, d.auth.pageMiddleware(), async (c) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    let result: string;
+    try {
+      const { providerId } = await d.tools.finishLogin(new URL(c.req.url).searchParams, c.get("user").sub);
+      result = `login=ok&provider=${encodeURIComponent(providerId)}`;
+    } catch (e) {
+      const why = e instanceof KarakuriError ? (e.details as { login?: LoginFailure } | undefined)?.login : undefined;
+      d.logger.warn("tool login failed", { error: e instanceof KarakuriError ? e.message : "internal" });
+      result = `login=${why ?? "failed"}`;
+    }
+    return c.redirect(`/settings/tools?${result}`);
+  });
 
   app.get("/v1/me", (c) => c.json({ ...c.get("user"), via: c.get("authVia") }));
 
@@ -267,6 +291,11 @@ export function createApp(d: AppDeps) {
     await d.tools.deleteSecret(c.req.param("id"), c.req.param("name"));
     return c.body(null, 204);
   });
+  /** 開く URL を返す。許可すると /oauth/callback に戻る */
+  app.post("/v1/tool-providers/:id/login", async (c) =>
+    c.json(await d.tools.startLogin(c.req.param("id"), { redirectUrl: `${d.auth.publicOrigin(c)}${OAUTH_CALLBACK}`, userId: c.get("user").sub })),
+  );
+  app.delete("/v1/tool-providers/:id/login", async (c) => c.json(await d.tools.logout(c.req.param("id"))));
   /** つながらなくても 200。理由は check.error に入る */
   app.post("/v1/tool-providers/:id/refresh", async (c) => c.json(await d.tools.refresh(c.req.param("id"))));
   app.get("/v1/tool-outputs/:id", async (c) => {

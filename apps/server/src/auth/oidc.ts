@@ -58,6 +58,11 @@ export class OidcAuth {
     return this.s.publicUrls.find((u) => u === origin) ?? this.s.publicUrls[0]!;
   }
 
+  /** ユーザーが今使っている公開 URL */
+  publicOrigin(c: Context): string {
+    return this.originOf(c);
+  }
+
   private isAllowed(email: string | undefined): boolean {
     return !!email && this.s.allowedEmails.includes(email.toLowerCase());
   }
@@ -223,9 +228,14 @@ export class OidcAuth {
   }
 
   /** Web 画面用。未ログインならログインへリダイレクト */
-  pageMiddleware(): MiddlewareHandler {
+  pageMiddleware(): MiddlewareHandler<{ Variables: AuthVariables }> {
     return async (c, next) => {
-      if (await this.userFromSession(c)) return next();
+      const user = await this.userFromSession(c);
+      if (user) {
+        c.set("user", user);
+        c.set("authVia", "session");
+        return next();
+      }
       const url = new URL(c.req.url);
       return c.redirect(`/auth/login?returnTo=${encodeURIComponent(url.pathname + url.search)}`);
     };

@@ -173,7 +173,7 @@ function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const newId = kind?.multiple ? id.trim() : kindId;
-  const fields = kind?.fields.filter((f) => !f.when || config[f.when.field] === f.when.value) ?? [];
+  const fields = kind?.fields.filter((f) => !f.when || [f.when.value].flat().includes(String(config[f.when.field]))) ?? [];
   const missing = fields.some((f) => {
     if (!f.required || f.type === "boolean") return false;
     if (f.type === "secret") return !secrets[f.name] && !initial?.secrets.includes(f.name);
