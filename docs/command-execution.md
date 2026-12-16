@@ -2,7 +2,7 @@
 
 状態：設計のみ（未実装）。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
 
-[MXC](https://github.com/microsoft/mxc) の動きは、1.2.0 の資料とソースで確かめたもの。まだ動かしていないので、実装の最初に [10 章](#10-最初に実機で確かめること)を確かめる。
+[MXC](https://github.com/microsoft/mxc) 1.2.0 の囲いは、実機（macOS 27.2、Node.js 26）で確かめた。結果は [10 章](#10-実機で確かめたこと)。
 
 ## 1. 目的と範囲
 
@@ -117,7 +117,7 @@ interface SandboxProcess {
 
 親の環境変数は渡さない。`.env` の値やモデルの API キーは、karakuri のプロセスにあっても届かない。渡すのは次だけ。
 
-- `PATH`（`/opt/homebrew/bin` とシステムの場所）、`HOME`（作業フォルダ）、`TMPDIR`、`LANG`、`TERM`
+- `PATH`（`/opt/homebrew/bin` とシステムの場所）、`HOME`（作業フォルダ）、`TMPDIR`、`LANG`、`TERM`、`CURL_CA_BUNDLE`（[10 章](#10-実機で確かめたこと)）
 - Bot の設定の `env`
 
 `HOME` が作業フォルダなので、ユーザーの `~/.gitconfig` などは読まれない。
@@ -219,24 +219,35 @@ assess?(tool: string, args: unknown, settings: unknown): { found: { action: Tool
 | #13 ファイルの読み書き | `settings` のフォルダと「常に禁止」の一覧を共通にする |
 | #27 コードの実行 | `run_command` で足りるかを、使ってみて決める |
 
-## 10. 最初に実機で確かめること
+## 10. 実機で確かめたこと
 
-実装の前に、小さなスクリプトで確かめる。**太字のどれかが満たせなければ、囲いの選び方からやり直す。**
+2026-12-16、MXC 1.2.0 と unbash 6.0.6。囲いの外へ出る試験は、囲いなしなら成功することも確かめた。
 
-1. **`~/.karakuri`、`.env`、ホームのほかの場所を読めない。作業フォルダの外に書けない**
-2. **作業フォルダの中に作ったシンボリックリンクからも、外に出られない**
-3. **ネットがオフなら外にも localhost にも、オンなら localhost と LAN アドレスの 8670 番につながらない**
-4. **`open`、`osascript`、`launchctl` を使って、囲いの外でプロセスを動かせない**
-5. 親の環境変数が見えない。キーチェーンを読めない
-6. 制限時間と `kill` で、`nohup … &` や `setsid` した孫も止まる
-7. karakuri を強制終了したとき、子プロセスが残るか。残るなら、起動時に片付ける方法を考える
-8. `git`、`node`、`python3`、`rg`、`brew` で入れたものが動く
-9. launchd から起動した karakuri でも、同じ結果になる
-10. 5 つ同時に動かしても、サーバーの応答が止まらない（MXC は同じプロセスの中で動く）
+| | 結果 |
+|---|---|
+| `~/.karakuri`、ソースと `.env`、ホームのほかの場所、`/tmp` | 読めない・書けない。ホーム全体を許可しても `~/.karakuri` は読めない |
+| シンボリックリンク、ハードリンク | 外に出られない |
+| ネットがオフ | 外にも、localhost と LAN アドレスにもつながらない |
+| ネットがオン | 外にはつながり、localhost と LAN アドレスにはつながらない |
+| `open`、`launchctl` で外のプロセスを動かす | できない |
+| `osascript` でほかのアプリを操作する | できない |
+| 親の環境変数、キーチェーン | 見えない |
+| 終了・制限時間・`kill` | `nohup … &` や `setsid` した孫も残らない |
+| `git`、`node`、`npm`、`python3`、`rg` | 動く |
+| launchd からの起動 | 同じ結果 |
+| 5 つ同時に実行 | サーバーの遅れは最大 7 ミリ秒。囲いの準備も含めて、短いコマンドは 15〜30 ミリ秒 |
+
+見つかった問題と対応：
+
+- **karakuri が強制終了すると、動いていた処理が残る。** MXC は、karakuri が fork した専用の子プロセスで動かす。つながりが切れたら、子プロセスがすべて止めて終わる。試作で、残らないことを確かめた。環境変数の目印で後から探す方法は、`sleep` などの macOS 標準のコマンドで目印が見えず使えない
+- **`curl` だけ、一部のサイト（`example.com`）の証明書を確かめられない。** 囲いの中では macOS の証明書の仕組みに届かないため。`/opt/homebrew/etc/ca-certificates/cert.pem` があれば `CURL_CA_BUNDLE` に渡す。なければ一部のサイトで失敗する
+- **unbash は `sh -c '…'` の中、`sh` に渡すヒアドキュメントの中、`find -exec` の中を、別のコマンドとしては返さない。** 7 章のとおり自分でたどる。`r\m -r'f'` のような書き方は `rm -rf` として読める
+
+残り：brew で入れたほかの道具は、使うときに確かめる。
 
 ## 11. 作る順番
 
-1. 10 章の確認。1〜6 は、macOS でだけ動くテストとして残す
+1. 10 章の表を、macOS でだけ動くテストにする（MXC の版を上げるときに必ず通す）
 2. core：`ToolBinding.settings`、`parseBinding`、`assess`、`releaseAgent`、`agent:<ID>:env:` の秘密。承認カードの拡張（[tool-approval.md の 11 章](tool-approval.md#11-承認カードの拡張設計のみ)）
 3. `packages/tools-command`：MXC の囲い、`run_command`、秘密の置き換え、危険の判定
 4. 裏での実行と API
