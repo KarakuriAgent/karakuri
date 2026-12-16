@@ -2,6 +2,7 @@ import { busy, conflict, invalid, KarakuriError, notFound } from "../domain/erro
 import type { AgentProfile, ChatMessage, InboxItem, MessageAuthor, RunEvent, Session, UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
+import { isLoopback } from "../util/loopback.js";
 import { planContext } from "./context-window.js";
 import type { EventHub } from "./event-hub.js";
 import { forModel } from "./message-format.js";
@@ -455,14 +456,6 @@ export class BotService {
     ]);
     this.kick(to.id);
     return to;
-  }
-}
-
-function isLoopback(url: string): boolean {
-  try {
-    return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(url).hostname);
-  } catch {
-    return false;
   }
 }
 

@@ -1,6 +1,7 @@
 // モデルに渡す会話の範囲を決める（純粋関数のみ）
 import type { ChatMessage, Part, Session } from "../domain/types.js";
 import type { ResolvedAgentSpec } from "../ports/index.js";
+import { isLoopback } from "../util/loopback.js";
 
 /** 1 やりとり = 1 回の実行。届いたメッセージから最終回答まで（ツール呼び出しと途中の追加も含む） */
 export const KEEP_EXCHANGES = 10;
@@ -10,6 +11,8 @@ const SOFT = { exchanges: 20, ratio: 0.6 };
 const HARD = { exchanges: 30, ratio: 0.8 };
 /** 残す会話がコンテキスト長に占める割合の上限 */
 const KEEP_RATIO = 0.3;
+/** 手元のマシンで動くモデルは、もっと長く読めても、重くならないようこの長さを基準に切り詰める */
+const LOCAL_WINDOW = 32_768;
 const IMAGE_TOKENS = 1_500;
 
 /** おおよそのトークン数。ASCII は 4 文字、それ以外は 1 文字を 1 トークンとみなす（多めの見積もり） */
@@ -64,7 +67,7 @@ export interface ContextPlan {
 
 export function planContext(p: { spec: ResolvedAgentSpec; history: ChatMessage[]; context: Session["context"] }, inputText = ""): ContextPlan {
   const { spec, history, context } = p;
-  const window = spec.model.contextWindow;
+  const window = isLoopback(spec.provider.baseUrl) ? Math.min(spec.model.contextWindow, LOCAL_WINDOW) : spec.model.contextWindow;
   const exchanges = splitExchanges(history);
 
   const fixed = estimateTokens(spec.systemPrompt) + estimateTokens(JSON.stringify(spec.tools.map((t) => [t.name, t.description, t.inputSchema])));

@@ -1,7 +1,7 @@
 import { conflict, invalid, notFound, upstream } from "../domain/errors.js";
 import type { AgentInput, ModelInput, ProviderInput } from "../domain/schemas.js";
 import type { AgentProfile, ModelConfig, ProviderConfig, Settings } from "../domain/types.js";
-import type { ModelCatalog, Stores } from "../ports/index.js";
+import type { DiscoveredModel, ModelCatalog, Stores } from "../ports/index.js";
 import { defaultTimezone } from "./message-format.js";
 import { makeApiKeyResolver, providerSecretRef } from "./spec-builder.js";
 
@@ -10,6 +10,17 @@ export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { register
 export const modelInternalId = (providerId: string, modelId: string) => `${providerId}/${modelId}`;
 
 /** プロバイダー・モデル・エージェント・全体設定の管理 */
+const MODEL_DEFAULTS: Pick<ModelConfig, "contextWindow" | "maxTokens" | "reasoning" | "input"> = { contextWindow: 32768, maxTokens: 8192, reasoning: false, input: ["text"] };
+
+/** 優先順：プロバイダーが返した値 → 登録済みの値 → プロバイダーの既定値 → 共通の既定値 */
+function mergeDiscovered(found: DiscoveredModel, current: ModelConfig | undefined, provider: ProviderConfig): Omit<ModelConfig, "id" | "providerId"> {
+  const { id: _id, providerId: _p, ...base } = current ?? { id: "", providerId: "", modelId: found.modelId, name: found.modelId, ...MODEL_DEFAULTS, ...provider.modelDefaults };
+  const { thinking: reported, ...rest } = found;
+  const { thinking: kept, ...merged } = { ...base, ...rest };
+  const thinking = reported === undefined ? kept : (reported ?? undefined);
+  return { ...merged, ...(thinking ? { thinking, reasoning: true } : {}) };
+}
+
 export class ConfigService {
   constructor(
     private readonly stores: Stores,
@@ -72,21 +83,26 @@ export class ConfigService {
     await this.stores.secrets.delete(providerSecretRef(id));
   }
 
-  /** モデル候補を返す。register 指定時はそのまま登録する */
+  /**
+   * モデル候補を返す。register 指定時は登録する。
+   * 登録済みのモデルも、プロバイダーが返した項目はすべて上書きする。返さない項目は今の値を残す。
+   */
   async discoverModels(providerId: string, register?: "all" | string[]): Promise<ModelCandidate[]> {
     const provider = await this.getProvider(providerId);
-    let found: Omit<ModelConfig, "id" | "providerId">[];
+    let discovered: DiscoveredModel[];
     if (provider.catalog) {
-      found = this.catalog.listModels(provider.catalog);
+      discovered = this.catalog.listModels(provider.catalog);
     } else {
       const apiKey = await makeApiKeyResolver(provider, this.stores.secrets, this.env)();
       try {
-        found = await this.catalog.discover(provider, apiKey);
+        discovered = await this.catalog.discover(provider, apiKey);
       } catch (e) {
         throw upstream(`モデル一覧の取得に失敗しました: ${(e as Error).message}`);
       }
     }
-    const existing = new Set((await this.stores.models.list()).map((m) => m.id));
+    const current = new Map((await this.stores.models.list()).map((m) => [m.id, m]));
+    const existing = new Set(current.keys());
+    const found = discovered.map((m) => mergeDiscovered(m, current.get(modelInternalId(providerId, m.modelId)), provider));
     if (register) {
       const wanted = register === "all" ? found : found.filter((m) => register.includes(m.modelId));
       if (register !== "all") {

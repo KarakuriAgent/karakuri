@@ -199,7 +199,7 @@ describe("relative dates", () => {
 });
 
 describe("context plan", () => {
-  const spec = { systemPrompt: "", tools: [], model: { contextWindow: 10_000, maxTokens: 1000 } } as unknown as ResolvedAgentSpec;
+  const spec = { systemPrompt: "", tools: [], model: { contextWindow: 10_000, maxTokens: 1000 }, provider: { baseUrl: "https://api.example.com" } } as unknown as ResolvedAgentSpec;
   const convo = (n: number, size = 10, usage?: number) =>
     Array.from({ length: n }, (_, i) => [
       msg(`r${i}.u`, "user", "あ".repeat(size)),
@@ -215,6 +215,12 @@ describe("context plan", () => {
     expect(plan(convo(7, 500))).toMatchObject({ soft: true, hard: false, startMessageId: "r5.u" });
     expect(plan(convo(7, 500), undefined, "う".repeat(2000)).hard).toBe(true);
     expect(plan(convo(1, 5000))).toEqual({ soft: false, hard: false }); // 1 つはこれ以上減らせない
+  });
+
+  it("keeps local models light even when they can read much more", () => {
+    const at = (baseUrl: string) => planContext({ spec: { ...spec, model: { ...spec.model, contextWindow: 400_000 }, provider: { ...spec.provider, baseUrl } }, history: convo(12, 1000), context: undefined });
+    expect(at("http://127.0.0.1:8000/v1").soft).toBe(true);
+    expect(at("https://api.example.com").soft).toBe(false);
   });
 
   it("trusts measured usage, but not from before the last trim", () => {

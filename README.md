@@ -104,7 +104,7 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | POST | `/v1/providers/from-catalog` | `{"catalog":"anthropic"}` で kind / baseUrl / apiKeyEnv を自動で埋める |
 | GET/PUT/DELETE | `/v1/providers/:id` | GET は API キーを返さず `hasApiKey` だけ返す |
 | PUT/DELETE | `/v1/providers/:id/secret` | `{"apiKey":"..."}`（暗号化して保存） |
-| POST | `/v1/providers/:id/discover` | 候補の一覧。`{"register":"all"}` か `{"register":["id",...]}` で登録 |
+| POST | `/v1/providers/:id/discover` | 候補の一覧。`{"register":"all"}` か `{"register":["id",...]}` で登録。登録済みのモデルも更新する（下記） |
 | POST | `/v1/providers/:id/test?model=` | 疎通テスト |
 | GET/POST | `/v1/models` | ID は `provider/modelId` |
 | GET/PUT/DELETE | `/v1/models/:id` | `thinking` は、省略すると今の値を残し、`null` で消す |
@@ -156,7 +156,9 @@ SSE のイベント：`run.started` / `message.started` / `text.delta` / `thinki
 ### モデルに渡すメッセージと思考
 
 - メッセージは、送信者と受信日時を付けて `<message from="user" at="…">…</message>` の形で渡す。DB と API の本文はそのまま
-- OpenAI 互換サーバーのモデルでは、`thinking.control` で思考の切り替え方を指定する（`effort` / `toggle` / `template`）。わからなければ `detect-thinking` で判定できる。新しく自動登録する omlx のモデルは `effort` になる。**登録済みのモデルは変えないので、一度判定が必要**
+- OpenAI 互換サーバーのモデルでは、`thinking.control` で思考の切り替え方を指定する（`effort` / `toggle` / `template`）。omlx では `discover` で自動で入る。ほかのサーバーで、わからなければ `detect-thinking` で判定できる
+- 深さはエージェントの `thinkingLevel`（`off` / `minimal` / `low` / `medium` / `high` / `xhigh`）で指定する。モデルにない深さは、近いものに置き換わる
+- `discover` の `register` は、プロバイダーが返した項目（omlx なら、コンテキスト長・最大出力・画像対応・思考の深さ）をすべて上書きする。**手で変えた値も上書きする。** 返ってこない項目（料金など）は今の値を残す。起動時の自動登録は、新しいモデルを足すだけで、登録済みのモデルは変えない
 - 同じツール呼び出しが 3 回失敗するか、応答が 50 回に達した実行は、止めて `run.failed` にする
 
 ### 例：Claude を追加する

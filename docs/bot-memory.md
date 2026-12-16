@@ -132,7 +132,7 @@ pi への変換（engine-pi の `toPiModel`）：
 `POST /v1/models/:id/detect-thinking`：短い質問を、`effort` の none と high、`toggle`、`template` の順に送り、思考の有無（`reasoning_tokens`、なければ思考の文字列）が切り替わった方式を保存する。どれも効かなければ保存せず、結果だけを返す。
 
 - 画面の「判定」ボタンから使う。モデルを読み込むので、起動時に自動では実行しない
-- 新しく登録する omlx のモデルは、`modelDefaults` で `{ control: "effort" }` を既定にする。登録済みのモデルは勝手に変えない（判定か手動で設定）
+- omlx は使える思考の深さを返す（`/v1/models/status` の `reasoning_levels`）ので、`discover` で登録・再取得すると `thinking` が入る。判定は要らない
 
 ### 使い分け
 
@@ -150,6 +150,7 @@ pi への変換（engine-pi の `toPiModel`）：
 | 20 やりとり、または `contextWindow` の 60% | 返信の後に裏で記憶を更新し、直近 10 やりとりに切り詰める |
 | 30 やりとり、または `contextWindow` の 80% | 次の返信の前に、更新と切り詰めを済ませる |
 
+- 同じマシンで動くモデルは、`contextWindow` がもっと大きくても 32,768 として計算する（長く読めても、読み込みに時間がかかるため）
 - 直近 10 やりとりが `contextWindow` の 30% を超えるなら、残す数を減らす（最低 1）
 - トークン数は、直近の応答の `usage` の実測値と、それ以降の見積もりを足して求める
 - 会話に渡す先頭の位置は `Session.context`（`{startMessageId, trimmedAt}`）に持つ。DB のメッセージは消さない

@@ -244,6 +244,51 @@ describe("model discovery & local seeding", () => {
     expect((await call("GET", "/v1/providers")).json.map((p: any) => p.id)).toEqual(["other"]);
   });
 
+  it("reflects everything the provider reports when fetching again, and keeps the rest", async () => {
+    let listed: any = { id: "qwen", owned_by: "omlx", max_model_len: 400000 };
+    let status: any = { id: "qwen", model_type: "vlm", max_context_window: 393216, max_tokens: 32768, reasoning_levels: ["off", "low", "high", "xhigh"] };
+    const fetchFn = (async (url: string | URL | Request) => {
+      if (String(url).endsWith("/models")) return Response.json({ data: [listed] });
+      return status ? Response.json({ models: [status] }) : new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    const { call } = setup(fetchFn);
+    await call("POST", "/v1/providers", { id: "omlx", kind: "openai-completions", baseUrl: "http://127.0.0.1:8000/v1" });
+    const cost = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
+    await call("POST", "/v1/models", { providerId: "omlx", modelId: "qwen", name: "自分で付けた名前", contextWindow: 32768, maxTokens: 8192, cost });
+    await call("POST", "/v1/agents", { id: "a", name: "a", modelId: "omlx/qwen", thinkingLevel: "high" });
+    const model = async () => (await call("GET", "/v1/models/omlx/qwen")).json;
+    const refetch = () => call("POST", "/v1/providers/omlx/discover", { register: "all" });
+
+    // 登録しなければ、候補を返すだけ
+    expect((await call("POST", "/v1/providers/omlx/discover", {})).json[0]).toMatchObject({ registered: true, contextWindow: 393216 });
+    expect((await model()).contextWindow).toBe(32768);
+
+    await refetch();
+    expect(await model()).toMatchObject({
+      name: "自分で付けた名前", // 返ってこない項目は残す
+      cost,
+      contextWindow: 393216,
+      maxTokens: 32768,
+      input: ["text", "image"],
+      reasoning: true,
+      thinking: { control: "effort", levels: { off: "none", minimal: null, low: "low", medium: null, high: "high", xhigh: "xhigh" } },
+    });
+
+    // 詳しい情報が取れないときは、前の値を消さない
+    status = undefined;
+    listed = { id: "qwen", owned_by: "omlx", max_model_len: 200000 };
+    await refetch();
+    expect(await model()).toMatchObject({ contextWindow: 200000, maxTokens: 32768, thinking: { control: "effort" } });
+
+    // 思考がないと返ってきたら外す
+    status = { id: "qwen", model_type: "llm", reasoning_levels: [] };
+    await refetch();
+    const m = await model();
+    expect(m).toMatchObject({ reasoning: false, input: ["text"] });
+    expect(m.thinking).toBeUndefined();
+    expect((await call("GET", "/v1/agents/a")).json.thinkingLevel).toBe("high");
+  });
+
   it("creates providers from the pi-ai catalog", async () => {
     const { call } = setup();
     const r = await call("POST", "/v1/providers/from-catalog", { catalog: "anthropic" });
