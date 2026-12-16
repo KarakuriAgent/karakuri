@@ -1,6 +1,6 @@
 # 設計：スキル（手順書）
 
-状態：実装済み。2026-12-16。画面から会話までの通しは、模擬モデルで確認した。omlx の実機では未確認。対象は [#4](https://github.com/KarakuriAgent/karakuri/issues/4)。土台は [docs/tools.md](tools.md) と [docs/command-execution.md](command-execution.md)
+状態：実装済み。2026-12-16。画面から会話までの通しは模擬モデルで、手順だけのスキルを読んで従うことは omlx の実機で確認した。対象は [#4](https://github.com/KarakuriAgent/karakuri/issues/4)。土台は [docs/tools.md](tools.md) と [docs/command-execution.md](command-execution.md)
 
 囲いの働きは、実機で確かめた。結果は [8 章](#8-実機で確かめたこと)。
 
