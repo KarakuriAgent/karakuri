@@ -8,19 +8,22 @@ import { AgentForm } from "./AgentForm";
 
 export function AgentsTab() {
   const { agents, groups, models, settings, reloadConfig, report } = useApp();
-  const [editing, setEditing] = useState<AgentProfile | "new" | null>(null);
+  const [editing, setEditing] = useState<AgentProfile | AgentProfile["kind"] | null>(null);
 
   return (
     <div className="space-y-4">
-      {/* チャット用は 1 体だけ。Bot は左メニューのグループの中で作る */}
-      {!settings.defaultAgentId && (
-        <div className="flex justify-end">
-          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")} disabled={models.length === 0}>
-            エージェントを作成
+      {/* チャット用は 1 体だけ。いなければ作れるようにする */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {!settings.defaultAgentId && (
+          <Button icon={<Plus className="size-4" />} onClick={() => setEditing("chat")} disabled={models.length === 0}>
+            チャット用を作成
           </Button>
-        </div>
-      )}
-      {agents.length === 0 && <EmptyState title="エージェントがありません">{models.length === 0 ? "先にモデルを登録してください。" : "「エージェントを作成」から追加してください。"}</EmptyState>}
+        )}
+        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("bot")} disabled={models.length === 0}>
+          Bot を作成
+        </Button>
+      </div>
+      {agents.length === 0 && <EmptyState title="エージェントがありません">{models.length === 0 ? "先にモデルを登録してください。" : "右上のボタンから作成してください。"}</EmptyState>}
       <div className="grid gap-3 sm:grid-cols-2">
         {agents.map((a) => {
           const isChat = a.kind === "chat";
@@ -68,7 +71,7 @@ export function AgentsTab() {
           );
         })}
       </div>
-      {editing && <AgentForm kind={editing === "new" ? "chat" : editing.kind} initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} />}
+      {editing && <AgentForm kind={typeof editing === "string" ? editing : editing.kind} initial={typeof editing === "string" ? undefined : editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }
