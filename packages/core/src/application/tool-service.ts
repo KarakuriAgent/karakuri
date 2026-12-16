@@ -146,6 +146,20 @@ export class ToolService {
     });
   }
 
+  /** 設定のいらない道具を、最初の 1 回だけ登録する。ユーザーが消したら戻さない */
+  async registerPreinstalled(): Promise<void> {
+    for (const { kind, label } of this.d.drivers.filter((x) => x.preinstalled)) {
+      const seeded = (await this.d.stores.settings.get()).seededToolKinds ?? [];
+      if (seeded.includes(kind)) continue;
+      const all = await this.d.stores.toolProviders.list();
+      if (!all.some((p) => p.kind === kind || p.id === kind)) {
+        await this.create({ id: kind, kind, name: label });
+        await this.refresh(kind);
+      }
+      await this.d.stores.settings.update({ seededToolKinds: [...seeded, kind] });
+    }
+  }
+
   /** サーバーの起動時に、有効な提供元の一覧を取り直す */
   async refreshAll(): Promise<void> {
     const all = (await this.d.stores.toolProviders.list()).filter((p) => p.enabled);

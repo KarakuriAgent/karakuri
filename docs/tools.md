@@ -13,7 +13,7 @@ Bot ごとに使う道具を選べるようにし、動いた様子を会話で�
 | 実行 | 制限時間、中断、結果の切り詰め | 承認と禁止（#2）、裏で動かし続ける処理（#3） |
 | 表示 | 実行中・結果・失敗 | 承認待ち（#2） |
 
-動作の確認用に、害のない組み込みの道具 `current_time`（指定したタイムゾーンの現在時刻）を 1 つだけ入れる。
+動作の確認用に、害のない組み込みの道具 `current_time`（指定したタイムゾーンの現在時刻）を 1 つだけ入れる。設定のいらない種類（`preinstalled`）は、サーバーの起動時に自動で登録する。登録は最初の 1 回だけで（`Settings.seededToolKinds`）、消したら戻さない。Bot に使わせるかどうかは、ユーザーが選ぶ。
 
 現在時刻をシステムプロンプトには書かない。毎回変わり、そこから後ろのキャッシュがすべて無効になるため。普段の「今」は、すでに各メッセージに付いている受信日時（`at`）で足りる。`current_time` が要るのは、長い実行の途中で今の時刻を知りたいときと、ほかの地域の時刻を知りたいときだけ。
 
@@ -62,6 +62,7 @@ interface ToolDriver {
   label: string;
   description: string;
   multiple: boolean;                 // 複数の提供元を登録できるか
+  preinstalled?: boolean;            // 起動時に自動で登録する
   fields: ToolField[];               // 設定画面の入力欄
   /** 正しくなければ KarakuriError("invalid") を投げる */
   parseConfig(raw: unknown): Record<string, unknown>;

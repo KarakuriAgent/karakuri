@@ -147,6 +147,8 @@ export interface Settings {
   defaultAgentId?: string;
   /** 自動登録済みのローカルプロバイダー（削除後に再登録しないため） */
   seededProviders?: string[];
+  /** 自動登録済みの道具の種類（削除後に再登録しないため） */
+  seededToolKinds?: string[];
   /** モデルに渡す日時のタイムゾーン（IANA 名）。既定はサーバーのもの */
   timezone?: string;
 }

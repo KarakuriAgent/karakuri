@@ -8,6 +8,7 @@ export function basicTools(opts: { clock?: Clock; timezone?: () => Promise<strin
     label: "基本の道具",
     description: "現在時刻など、設定のいらない道具",
     multiple: false,
+    preinstalled: true,
     fields: [],
     parseConfig: () => ({}),
     discover: async () => [

@@ -317,6 +317,17 @@ describe.each([
     expect(await defs()).toBe(a);
   });
 
+  it("registers the built-in tools once, and not again after deletion", async () => {
+    await c.tools.registerPreinstalled();
+    await c.tools.registerPreinstalled();
+    const basics = async () => (await call("GET", "/v1/tool-providers")).json.filter((p: any) => p.kind === "basic");
+    expect(await basics()).toMatchObject([{ id: "basic", enabled: true, tools: [{ name: "current_time" }] }]);
+    expect((await c.config.getAgent("alice")).tools).toEqual([]);
+    expect((await call("DELETE", "/v1/tool-providers/basic")).status).toBe(204);
+    await c.tools.registerPreinstalled();
+    expect(await basics()).toEqual([]);
+  });
+
   it("tells the current time", async () => {
     await call("POST", "/v1/tool-providers", { id: "basic", kind: "basic", name: "基本の道具" });
     await call("POST", "/v1/tool-providers/basic/refresh");

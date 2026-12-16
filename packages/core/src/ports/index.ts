@@ -132,6 +132,8 @@ export interface ToolDriver {
   description: string;
   /** 複数の提供元を登録できるか。できる種類では、道具の名前に提供元の ID を付ける */
   multiple: boolean;
+  /** 起動時に自動で登録する（設定のいらないものだけ） */
+  preinstalled?: boolean;
   fields: ToolField[];
   /** 正しくなければ KarakuriError("invalid") を投げる */
   parseConfig(raw: Record<string, unknown>): Record<string, unknown>;
