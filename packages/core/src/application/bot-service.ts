@@ -1,0 +1,361 @@
+import { conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
+import type { AgentProfile, ChatMessage, InboxItem, MessageAuthor, RunEvent, Session, UserInput } from "../domain/types.js";
+import type { Clock, IdGenerator, Logger, Stores, ToolResult, ToolSpec } from "../ports/index.js";
+import { KeyedLock } from "../util/keyed-lock.js";
+import type { EventHub } from "./event-hub.js";
+import type { RunExecutor, StartedRun } from "./run-executor.js";
+import type { RunRegistry } from "./run-registry.js";
+import type { SpecExtras } from "./spec-builder.js";
+
+/** 1 つの発端から生まれる Bot 間メッセージ（依頼と返信の合計）の上限。分岐しても総数で止まる */
+export const MAX_CHAIN_MESSAGES = 20;
+const MAX_MESSAGE_CHARS = 16_000;
+
+export interface BotServiceDeps {
+  stores: Stores;
+  executor: RunExecutor;
+  runs: RunRegistry;
+  hub: EventHub;
+  ids: IdGenerator;
+  clock: Clock;
+  logger: Logger;
+}
+
+export interface SendResult {
+  inboxId: string;
+  /** started: 実行を開始 / steering: 実行中の会話に追加 / queued: 順番待ち */
+  status: "started" | "steering" | "queued";
+  runId?: string;
+}
+
+interface ActiveRun {
+  item: InboxItem;
+  run?: StartedRun;
+  /** 実行が終わり、結果の記録と返信まで済んだら解決する */
+  settled?: Promise<void>;
+}
+
+const canMessage = (a: AgentProfile) => a.kind === "bot" && a.messaging !== false;
+
+/**
+ * Bot と、Bot ごとに 1 本だけ続く会話（Bot Chat）。
+ * ユーザーからもほかの Bot からも、届いたものは受信箱に保存してから順に実行する。
+ */
+export class BotService {
+  /** Bot の ID ごとに、開始・リセット・削除を直列化する。ロック中にほかの Bot のロックを待たないこと */
+  private readonly lock = new KeyedLock();
+  /** 送信可否の判定から保存までを直列化する（並列のツール呼び出しで上限を超えないように） */
+  private readonly sendLock = new KeyedLock();
+  private readonly active = new Map<string, ActiveRun>();
+
+  constructor(private readonly d: BotServiceDeps) {}
+
+  /** 起動時に呼ぶ。前回処理中だったものは失敗にし（副作用の二重実行を避ける）、待っていたものを再開する */
+  async start(): Promise<void> {
+    const open = await this.d.stores.inbox.listOpen();
+    for (const item of open) {
+      if (item.status === "running") await this.settle(item, { error: "サーバーの再起動で中断しました" });
+    }
+    for (const id of new Set(open.map((i) => i.agentId))) this.kick(id);
+  }
+
+  // ── bots ───────────────────────────────────────────────
+
+  async listBots(): Promise<AgentProfile[]> {
+    return (await this.d.stores.agents.list()).filter((a) => a.kind === "bot");
+  }
+
+  async getBot(id: string): Promise<AgentProfile> {
+    const a = await this.d.stores.agents.get(id);
+    if (!a || a.kind !== "bot") throw notFound("bot", id);
+    return a;
+  }
+
+  /** Bot と、その会話・受信箱を消す。返信を待っている Bot には失敗を伝える */
+  async deleteBot(id: string): Promise<void> {
+    const a = await this.d.stores.agents.get(id);
+    if (!a) throw notFound("agent", id);
+    if (a.kind === "chat") throw conflict("チャット用エージェントは削除できません");
+    await this.lock.run(id, async () => {
+      await this.stopAndSettle(id);
+      await this.d.stores.agents.delete(id);
+      for (const item of await this.d.stores.inbox.listOpen(id)) await this.settle(item, { error: "宛先の Bot が削除されました" });
+      const chat = await this.findChat(id);
+      if (chat) {
+        await this.d.stores.messages.deleteBySession(chat.id);
+        await this.d.stores.sessions.delete(chat.id);
+      }
+      await this.d.stores.inbox.deleteByAgent(id);
+    });
+  }
+
+  // ── chat ───────────────────────────────────────────────
+
+  /** Bot Chat を返す。なければ作る */
+  async getChat(botId: string): Promise<Session & { activeRunId: string | null; pending: InboxItem[] }> {
+    const chat = await this.lock.run(botId, () => this.ensureChat(botId));
+    const pending = (await this.d.stores.inbox.listOpen(botId)).filter((i) => i.status === "queued");
+    return { ...chat, activeRunId: this.d.runs.activeRunOf(chat.id)?.runId ?? null, pending };
+  }
+
+  async listMessages(botId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+    await this.getBot(botId);
+    const chat = await this.findChat(botId);
+    const page = chat ? await this.d.stores.messages.page(chat.id, q) : q.before ? null : { messages: [], hasMore: false };
+    if (!page) throw invalid(`before のメッセージ '${q.before}' はこの会話にありません`);
+    return page;
+  }
+
+  /** ユーザーからの送信。実行中なら、その会話に追加する */
+  async send(botId: string, input: UserInput): Promise<SendResult> {
+    return this.lock.run(botId, async () => {
+      const chat = await this.ensureChat(botId);
+      const id = this.d.ids.next("inb");
+      const item: InboxItem = {
+        id,
+        agentId: botId,
+        author: { type: "user" },
+        text: input.text,
+        ...(input.images?.length ? { images: input.images } : {}),
+        status: "queued",
+        expectsReply: false,
+        chainId: id,
+        createdAt: this.now(),
+      };
+      await this.save([item]);
+
+      // 会話に入る前に実行が終わったら queued のまま残り、次の実行になる
+      if (this.d.runs.steer(chat.id, id, input)) return { inboxId: id, status: "steering", runId: this.d.runs.activeRunOf(chat.id)?.runId };
+
+      const started = await this.startNext(botId);
+      if (started?.itemId !== id) return { inboxId: id, status: "queued" };
+      if (started.error) throw started.error;
+      return { inboxId: id, status: "started", runId: started.runId };
+    });
+  }
+
+  /** 今の実行だけを止める。順番待ちのものは続けて実行される */
+  async abort(botId: string): Promise<{ aborted: boolean; runId?: string }> {
+    await this.getBot(botId);
+    const chat = await this.findChat(botId);
+    if (!chat) return { aborted: false };
+    const runId = this.d.runs.activeRunOf(chat.id)?.runId;
+    return { aborted: this.d.runs.abort(chat.id), runId };
+  }
+
+  /** 会話を最初からにする。Bot の設定と順番待ちのメッセージは残る */
+  async reset(botId: string): Promise<void> {
+    await this.lock.run(botId, async () => {
+      const chat = await this.ensureChat(botId);
+      await this.stopAndSettle(botId);
+      await this.d.stores.messages.deleteBySession(chat.id);
+      this.d.hub.publish({ agentId: botId, event: { type: "chat.reset", sessionId: chat.id } });
+    });
+    this.kick(botId);
+  }
+
+  private async findChat(botId: string): Promise<Session | undefined> {
+    return (await this.d.stores.sessions.listByAgent(botId)).find((s) => s.kind === "bot");
+  }
+
+  /** lock の中で呼ぶ */
+  private async ensureChat(botId: string): Promise<Session> {
+    await this.getBot(botId);
+    const found = await this.findChat(botId);
+    if (found) return found;
+    const now = this.now();
+    return this.d.stores.sessions.upsert({ id: this.d.ids.next("ses"), kind: "bot", agentId: botId, createdAt: now, updatedAt: now });
+  }
+
+  // ── 実行 ───────────────────────────────────────────────
+
+  /** 待たずに次の実行を始める */
+  private kick(botId: string): void {
+    this.lock
+      .run(botId, () => this.startNext(botId))
+      .catch((e) => this.d.logger.error("bot dispatch failed", { botId, error: String(e) }));
+  }
+
+  /** 実行中でなければ、受信箱の次の 1 件を始める（ユーザーのものが先）。lock の中で呼ぶ */
+  private async startNext(botId: string): Promise<{ itemId: string; runId?: string; error?: Error } | undefined> {
+    const bot = await this.d.stores.agents.get(botId);
+    if (bot?.kind !== "bot" || this.active.has(botId)) return;
+    const queued = (await this.d.stores.inbox.listOpen(botId)).filter((i) => i.status === "queued");
+    const next = queued.find((i) => i.author.type === "user") ?? queued[0];
+    if (!next) return;
+
+    const chat = await this.ensureChat(botId);
+    const item: InboxItem = { ...next, status: "running" };
+    const active: ActiveRun = { item };
+    this.active.set(botId, active);
+    try {
+      await this.save([item]);
+      const run = await this.d.executor.start({
+        session: chat,
+        agent: bot,
+        input: { text: item.text, images: item.images },
+        author: item.author,
+        extras: await this.messagingExtras(bot, item),
+        onInputConsumed: (id) => this.consume(id, active),
+      });
+      active.run = run;
+      active.settled = run.done
+        .then(
+          (r) => this.settle({ ...item, runId: run.runId }, outcomeOf(r)),
+          (e) => this.settle({ ...item, runId: run.runId }, { error: String(e) }),
+        )
+        .catch((e) => this.d.logger.error("bot settle failed", { botId, runId: run.runId, error: String(e) }))
+        .finally(() => {
+          this.active.delete(botId);
+          this.kick(botId);
+        });
+      return { itemId: item.id, runId: run.runId };
+    } catch (e) {
+      // モデルが見つからないなど、開始できなかった場合
+      this.active.delete(botId);
+      await this.settle(item, { error: (e as Error).message });
+      this.kick(botId);
+      return { itemId: item.id, error: e as Error };
+    }
+  }
+
+  /** steer した入力が会話に入った */
+  private async consume(inboxId: string, active: ActiveRun): Promise<UserInput | undefined> {
+    const item = await this.d.stores.inbox.get(inboxId);
+    if (!item || item.status !== "queued") return undefined;
+    const { images, ...rest } = item;
+    await this.save([{ ...rest, status: "done", runId: active.run?.runId }]);
+    return { text: item.text, images };
+  }
+
+  /** 結果を記録し、必要なら送信元に返信する（同じトランザクション） */
+  private async settle(item: InboxItem, result: { text?: string; error?: string }): Promise<void> {
+    const { images: _drop, ...rest } = item;
+    const done: InboxItem = { ...rest, status: result.error ? "failed" : "done", ...(result.error ? { error: result.error } : {}) };
+    const to = item.author.type === "agent" && item.expectsReply ? await this.d.stores.agents.get(item.author.agentId) : null;
+    if (to?.kind !== "bot") return this.save([done]);
+
+    const self = await this.d.stores.agents.get(item.agentId);
+    const body = result.error ? `依頼を処理できませんでした: ${result.error}` : result.text || "（本文のない応答でした）";
+    const reply: InboxItem = {
+      id: this.d.ids.next("inb"),
+      agentId: to.id,
+      author: { type: "agent", agentId: item.agentId, name: self?.name ?? item.agentId, reply: true },
+      text: body.length > MAX_MESSAGE_CHARS ? `${body.slice(0, MAX_MESSAGE_CHARS)}\n（長いため以降を省略）` : body,
+      status: "queued",
+      expectsReply: false, // 返信への返信はしない
+      chainId: item.chainId,
+      createdAt: this.now(),
+    };
+    await this.save([done, reply]);
+    this.kick(to.id);
+  }
+
+  /** lock の中で呼ぶ。止めてから、記録が済むまで待つ */
+  private async stopAndSettle(botId: string): Promise<void> {
+    const a = this.active.get(botId);
+    if (!a?.run) return;
+    this.d.runs.abort(a.run.sessionId);
+    await a.settled;
+  }
+
+  private async save(items: InboxItem[]): Promise<void> {
+    await this.d.stores.inbox.save(items);
+    for (const { images: _omit, ...item } of items) this.d.hub.publish({ agentId: item.agentId, event: { type: "inbox.updated", item } });
+  }
+
+  private now(): string {
+    return this.d.clock.now().toISOString();
+  }
+
+  // ── Bot 間の送信 ───────────────────────────────────────
+
+  private async messagingExtras(bot: AgentProfile, current: InboxItem): Promise<SpecExtras> {
+    if (!canMessage(bot)) return {};
+    const peers = (await this.listBots()).filter((b) => b.id !== bot.id && canMessage(b));
+    if (!peers.length) return {};
+    const roster = peers.map((p) => `- ${p.id}: ${p.name}${p.description ? ` — ${p.description}` : ""}`).join("\n");
+    return {
+      tools: [this.messageTool(bot, current)],
+      prompt: [
+        `あなたは「${bot.name}」(id: ${bot.id}) です。message_agent ツールで、次の Bot にメッセージを送れます。`,
+        roster,
+        "相手にあなたの会話は見えません。必要な背景は本文に含めてください。",
+        "ほかの Bot から依頼を受けたターンでは、あなたの最終回答がそのまま相手に届きます。",
+      ].join("\n"),
+    };
+  }
+
+  private messageTool(bot: AgentProfile, current: InboxItem): ToolSpec {
+    return {
+      name: "message_agent",
+      label: "Bot にメッセージ",
+      description:
+        "ほかの Bot にメッセージを送る。非同期なので結果はすぐには返らない。返信は後で新しいメッセージとして届くので、待たずにこのターンを終えること。",
+      inputSchema: {
+        type: "object",
+        properties: {
+          target: { type: "string", description: "宛先の Bot の id" },
+          message: { type: "string", description: `相手に伝える本文（${MAX_MESSAGE_CHARS} 文字まで）` },
+          expects_reply: { type: "boolean", description: "false なら通知だけで、返信を受け取らない。省略時は true" },
+        },
+        required: ["target", "message"],
+      },
+      execute: async (args) => {
+        const a = args as { target: string; message: string; expects_reply?: boolean };
+        try {
+          const to = await this.sendLock.run("send", () => this.sendToBot(bot, current, a.target, a.message, a.expects_reply ?? true));
+          return text(
+            a.expects_reply === false ? `${to.name} に送信しました。返信は届きません。` : `${to.name} に送信しました。返信は後で届くので、待たずにこのターンを終えてください。`,
+          );
+        } catch (e) {
+          if (e instanceof KarakuriError) return { ...text(`送信していません: ${e.message}`), isError: true };
+          throw e;
+        }
+      },
+    };
+  }
+
+  private async sendToBot(from: AgentProfile, current: InboxItem, target: string, message: string, expectsReply: boolean): Promise<AgentProfile> {
+    const body = message.trim();
+    if (!body) throw invalid("本文が空です");
+    if (body.length > MAX_MESSAGE_CHARS) throw invalid(`本文が長すぎます（${MAX_MESSAGE_CHARS} 文字まで）`);
+
+    const want = target.trim().replace(/^@/, "").toLowerCase();
+    const bots = (await this.listBots()).filter(canMessage);
+    const byId = bots.filter((b) => b.id.toLowerCase() === want);
+    const hits = byId.length ? byId : bots.filter((b) => b.name.toLowerCase() === want);
+    const to = hits[0];
+    if (!to) throw invalid(`'${target}' という宛先はありません`);
+    if (hits.length > 1) throw invalid(`'${target}' に当てはまる Bot が複数あります。id で指定してください`);
+    if (to.id === from.id) throw invalid("自分自身には送れません");
+    if (current.expectsReply && current.author.type === "agent" && current.author.agentId === to.id) {
+      throw invalid("この相手にはあなたの最終回答がそのまま届きます。伝えたいことは最終回答に書いてください");
+    }
+
+    // 発端そのもの（ユーザーのメッセージ）は数えない
+    const chain = (await this.d.stores.inbox.listByChain(current.chainId)).filter((i) => i.author.type === "agent");
+    if (chain.length >= MAX_CHAIN_MESSAGES) {
+      throw invalid(`Bot 同士のやりとりが上限（${MAX_CHAIN_MESSAGES} 件）に達しました。再試行せず、今の状況をまとめて終えてください`);
+    }
+    if (chain.some((i) => i.agentId === to.id && i.author.type === "agent" && i.author.agentId === from.id && !i.author.reply && i.text === body)) {
+      throw invalid("同じ相手に同じ内容をすでに送っています");
+    }
+
+    const author: MessageAuthor = { type: "agent", agentId: from.id, name: from.name, reply: false };
+    await this.save([
+      { id: this.d.ids.next("inb"), agentId: to.id, author, text: body, status: "queued", expectsReply, chainId: current.chainId, createdAt: this.now() },
+    ]);
+    this.kick(to.id);
+    return to;
+  }
+}
+
+const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });
+
+function outcomeOf(r: { messages: ChatMessage[]; events: RunEvent[] }): { text?: string; error?: string } {
+  const end = r.events.at(-1);
+  if (end?.type === "run.failed") return { error: end.aborted ? "ユーザーが中断しました" : end.error };
+  const last = r.messages.filter((m) => m.role === "assistant").at(-1);
+  return { text: last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").trim() };
+}

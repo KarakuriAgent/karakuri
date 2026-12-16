@@ -161,30 +161,35 @@ export class ConfigService {
     return a;
   }
 
-  async putAgent(input: AgentInput): Promise<AgentProfile> {
+  /** kind は作成時に決まり、後から変えられない。最初の 1 体がチャット用、以後は Bot になる */
+  async putAgent(input: AgentInput, opts: { kind?: "bot" } = {}): Promise<AgentProfile> {
     await this.getModel(input.modelId);
-    const agent = await this.stores.agents.upsert({ ...input });
-    const settings = await this.stores.settings.get();
-    if (!settings.defaultAgentId) await this.stores.settings.update({ defaultAgentId: agent.id });
-    return agent;
+    const prev = await this.stores.agents.get(input.id);
+    if (opts.kind && prev && prev.kind !== opts.kind) throw conflict(`'${input.id}' はチャット用エージェントの ID です`);
+    const kind = prev?.kind ?? opts.kind ?? ((await this.getChatAgent()) ? "bot" : "chat");
+    return this.stores.agents.upsert({
+      ...input,
+      kind,
+      description: input.description ?? prev?.description,
+      messaging: input.messaging ?? prev?.messaging ?? true,
+    });
   }
 
-  async deleteAgent(id: string): Promise<void> {
-    const sessions = await this.stores.sessions.listByAgent(id);
-    if (sessions.length) throw conflict(`agent '${id}' のセッションが ${sessions.length} 件あります。先に削除するか別のエージェントへ移してください`);
-    if (!(await this.stores.agents.delete(id))) throw notFound("agent", id);
-    const settings = await this.stores.settings.get();
-    if (settings.defaultAgentId === id) await this.stores.settings.update({ defaultAgentId: undefined });
+  async getChatAgent(): Promise<AgentProfile | undefined> {
+    return (await this.stores.agents.list()).find((a) => a.kind === "chat");
   }
 
   // ── settings ───────────────────────────────────────────
 
-  getSettings(): Promise<Settings> {
-    return this.stores.settings.get();
+  async getSettings(): Promise<Settings> {
+    const chat = await this.getChatAgent();
+    return { ...(await this.stores.settings.get()), ...(chat ? { defaultAgentId: chat.id } : {}) };
   }
 
   async updateSettings(patch: Pick<Settings, "defaultAgentId">): Promise<Settings> {
-    if (patch.defaultAgentId) await this.getAgent(patch.defaultAgentId);
-    return this.stores.settings.update(patch);
+    if (patch.defaultAgentId && patch.defaultAgentId !== (await this.getChatAgent())?.id) {
+      throw invalid("チャット用エージェントは 1 体で固定です。モデルやプロンプトを変えるには、そのエージェントを編集してください");
+    }
+    return this.getSettings();
   }
 }

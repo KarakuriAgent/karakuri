@@ -58,6 +58,9 @@ export type ModelInput = z.infer<typeof modelInputSchema>;
 export const agentInputSchema = z.object({
   id,
   name: z.string().min(1),
+  // 省略時は今の値を保つ
+  description: z.string().max(1000).optional(),
+  messaging: z.boolean().optional(),
   modelId: id,
   thinkingLevel: thinkingLevelSchema.default("off"),
   systemPrompt: z.string().default(""),
@@ -83,6 +86,11 @@ export const sessionCreateSchema = z.object({
 export const sessionUpdateSchema = z.object({
   agentId: id.optional(),
   title: z.string().max(200).optional(),
+});
+
+export const messagePageSchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  before: z.string().min(1).optional(),
 });
 
 export const userInputSchema = z.object({

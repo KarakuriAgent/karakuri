@@ -22,6 +22,12 @@ export interface SpecBuilderDeps {
   env?: Record<string, string | undefined>;
 }
 
+/** 呼び出し側が実行ごとに足すもの（Bot 間の送信など、設定の割り当てに依らないもの） */
+export interface SpecExtras {
+  tools?: ToolSpec[];
+  prompt?: string;
+}
+
 /**
  * AgentProfile と各種設定から、エンジンに渡す ResolvedAgentSpec を組み立てる。
  * 実行のたびに解決するので、設定変更は次のメッセージから反映される。
@@ -29,7 +35,7 @@ export interface SpecBuilderDeps {
 export class AgentSpecBuilder {
   constructor(private readonly deps: SpecBuilderDeps) {}
 
-  async resolve(agent: AgentProfile, sessionId: string): Promise<ResolvedAgentSpec> {
+  async resolve(agent: AgentProfile, sessionId: string, extras: SpecExtras = {}): Promise<ResolvedAgentSpec> {
     const { stores } = this.deps;
     const model = await stores.models.get(agent.modelId);
     if (!model) throw notFound("model", agent.modelId);
@@ -43,27 +49,28 @@ export class AgentSpecBuilder {
       model,
       provider,
       getApiKey: makeApiKeyResolver(provider, stores.secrets, this.deps.env ?? process.env),
-      systemPrompt: await this.buildSystemPrompt(agent, ctx),
+      systemPrompt: await this.buildSystemPrompt(agent, ctx, extras.prompt),
       thinkingLevel: model.reasoning ? agent.thinkingLevel : "off",
       params: agent.params ?? {},
-      tools: await this.collectTools(agent, ctx),
+      tools: await this.collectTools(agent, ctx, extras.tools),
       hooks: await this.collectHooks(ctx),
     };
   }
 
-  private async buildSystemPrompt(agent: AgentProfile, ctx: ResolveContext): Promise<string> {
+  private async buildSystemPrompt(agent: AgentProfile, ctx: ResolveContext, extra?: string): Promise<string> {
     const sections = [agent.systemPrompt.trim()];
     for (const c of this.deps.promptContributors ?? []) {
       const s = await c.contribute(ctx);
       if (s?.trim()) sections.push(s.trim());
     }
+    if (extra) sections.push(extra);
     return sections.filter(Boolean).join("\n\n");
   }
 
-  private async collectTools(agent: AgentProfile, ctx: ResolveContext): Promise<ToolSpec[]> {
+  private async collectTools(agent: AgentProfile, ctx: ResolveContext, extra: ToolSpec[] = []): Promise<ToolSpec[]> {
     const providers = new Map((this.deps.toolProviders ?? []).map((p) => [p.id, p]));
-    const tools: ToolSpec[] = [];
-    const seen = new Set<string>();
+    const tools: ToolSpec[] = [...extra];
+    const seen = new Set<string>(extra.map((t) => t.name));
     for (const binding of agent.tools) {
       const p = providers.get(binding.providerId);
       if (!p) throw invalid(`ツールプロバイダー '${binding.providerId}' は登録されていません`);

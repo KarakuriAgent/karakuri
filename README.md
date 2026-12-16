@@ -98,7 +98,7 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | POST | `/auth/logout` | ログアウト |
 | GET | `/auth/me` | ログイン中のユーザー（未ログインなら 401） |
 | GET | `/v1/me` | 認証されたユーザー |
-| GET/PUT | `/v1/settings` | `defaultAgentId` |
+| GET/PUT | `/v1/settings` | `defaultAgentId` はチャット用エージェントの ID（変更不可） |
 | GET | `/v1/catalog/providers`、`/v1/catalog/providers/:catalog/models` | pi-ai の組み込みカタログ |
 | GET/POST | `/v1/providers` | |
 | POST | `/v1/providers/from-catalog` | `{"catalog":"anthropic"}` で kind / baseUrl / apiKeyEnv を自動で埋める |
@@ -108,9 +108,17 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | POST | `/v1/providers/:id/test?model=` | 疎通テスト |
 | GET/POST | `/v1/models` | ID は `provider/modelId` |
 | GET/PUT/DELETE | `/v1/models/:id` | |
-| GET/POST | `/v1/agents` | |
-| GET/PUT/DELETE | `/v1/agents/:id` | |
-| GET/POST | `/v1/sessions` | `{"agentId"?}`（省略時は defaultAgentId） |
+| GET/POST | `/v1/agents` | チャット用と Bot の両方。最初の 1 体がチャット用（`kind: "chat"`）、以後は Bot になる |
+| GET/PUT/DELETE | `/v1/agents/:id` | チャット用は削除できない（409） |
+| GET/POST | `/v1/bots` | Bot だけ。`description`（ほかの Bot に見せる役割）、`messaging`（Bot 間の送受信。既定は true） |
+| GET/PUT/DELETE | `/v1/bots/:id` | 削除すると会話も消える |
+| GET | `/v1/bots/:id/chat` | Bot Chat（なければ作る）。`activeRunId` と、順番待ちの `pending` を含む |
+| GET | `/v1/bots/:id/chat/messages?limit=&before=` | 履歴。`{messages, hasMore}`。`before` はメッセージ ID |
+| POST | `/v1/bots/:id/chat/messages` | `{"text","images"?}`。すぐ 202 で `{inboxId, status, runId?}` を返す |
+| POST | `/v1/bots/:id/chat/abort` | 今の実行だけを止める。順番待ちのものは続けて実行される |
+| POST | `/v1/bots/:id/chat/reset` | 会話を最初からにする |
+| GET | `/v1/events` | 全チャット共通の SSE |
+| GET/POST | `/v1/sessions` | 話題ごとのチャット。相手は常にチャット用エージェント |
 | GET/PATCH/DELETE | `/v1/sessions/:id` | GET は `activeRunId` を含む |
 | GET | `/v1/sessions/:id/messages` | 履歴 |
 | POST | `/v1/sessions/:id/messages` | `{"text","images"?}`。`Accept: text/event-stream` で SSE、それ以外は完了後に JSON |
@@ -121,9 +129,26 @@ SSE のイベント：`run.started` / `message.started` / `text.delta` / `thinki
 
 実行は HTTP 接続から独立している。SSE が切れても実行は最後まで走り、結果は保存される。同じセッションで同時に実行できるのは 1 本までで、2 本目は 409 `busy` になる。
 
+### チャットと Bot
+
+| | チャット（`/v1/sessions`） | Bot（`/v1/bots`） |
+|---|---|---|
+| エージェント | 1 体で固定 | 何体でも |
+| 会話 | 話題ごとに何本でも | Bot ごとに 1 本を続ける |
+| 実行中の送信 | 409 `busy` | 受け付ける |
+| ほかとのやりとり | なし | `message_agent` ツールで Bot 同士 |
+
+- Bot に届いたものは、受信箱（`inbox`）に保存してから順に実行する。ユーザーのメッセージが先
+- 送信の `status`：`started`（実行を開始）/ `steering`（実行中の会話に追加。入ると `message.injected`）/ `queued`（順番待ち）。`steering` でも、会話に入る前に実行が終われば次の実行に回る
+- `message_agent` は非同期。相手の最終回答が送信元の会話に届き、送信元がもう一度動く。互いの履歴は見えない
+- 1 つのユーザーメッセージから生まれる Bot 間のメッセージは、返信も含めて 20 件まで。同じ相手への同じ依頼は断り、返信への自動返信はしない
+- サーバーの再起動で中断した実行は、やり直さずに失敗として送信元に伝える。順番待ちのものは再開する
+- `/v1/events` のデータは `{agentId, sessionId?, event}`。リプレイはしないので、`ready` を受け取ってから `/chat` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつく
+- 会話の圧縮はまだない。長く続けるとモデルのコンテキスト長を超えるので、それまでは `reset` で始め直す
+
 ### 例：Claude を追加する
 
-設定画面からの手順：プロバイダー → 追加 → カタログから「anthropic」を選んで API キーを入力 → モデル → 追加。pi-ai 0.73.1 のカタログには Claude 5 系がまだ入っていないので、モデルは手で登録する（例：`claude-sonnet-5-5`、コンテキスト長 200000、推論と画像入力にチェック）→ エージェント → 作成。
+設定画面からの手順：プロバイダー → 追加 → カタログから「anthropic」を選んで API キーを入力 → モデル → 追加。pi-ai 0.73.1 のカタログには Claude 5 系がまだ入っていないので、モデルは手で登録する（例：`claude-sonnet-5-5`、コンテキスト長 200000、推論と画像入力にチェック）→ エージェント → 作成（2 体目以降は Bot になる）。
 
 ## テスト
 

@@ -13,10 +13,13 @@ const { logger } = c;
 
 c.auth.startPurge();
 await c.seeder.run(cfg.localProviders);
+await c.bots.start();
 
 const app = createApp({
   config: c.config,
   chat: c.chat,
+  bots: c.bots,
+  hub: c.hub,
   logger,
   auth: c.auth,
   webDir: cfg.webDir,

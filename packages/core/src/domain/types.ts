@@ -48,10 +48,21 @@ export interface ToolBinding {
   exclude?: string[];
 }
 
+/**
+ * chat: /v1/sessions で使うチャット用。常に 1 体だけ
+ * bot:  継続する 1 本の会話（Bot Chat）を持ち、ほかの Bot とやりとりできる
+ */
+export type AgentKind = "chat" | "bot";
+
 /** エージェント定義 */
 export interface AgentProfile {
   id: string;
+  kind: AgentKind;
   name: string;
+  /** ほかの Bot に見せる役割の説明 */
+  description?: string;
+  /** ほかの Bot との送受信（既定は有効。kind が bot のときだけ意味を持つ） */
+  messaging?: boolean;
   modelId: string;
   thinkingLevel: ThinkingLevel;
   systemPrompt: string;
@@ -61,6 +72,7 @@ export interface AgentProfile {
 }
 
 export interface Settings {
+  /** チャット用エージェントの ID（保存はせず、読み出し時に埋める） */
   defaultAgentId?: string;
   /** 自動登録済みのローカルプロバイダー（削除後に再登録しないため） */
   seededProviders?: string[];
@@ -68,6 +80,8 @@ export interface Settings {
 
 export interface Session {
   id: string;
+  /** bot は Bot Chat（Bot ごとに 1 本だけ） */
+  kind: AgentKind;
   agentId: string;
   title?: string;
   createdAt: string;
@@ -92,10 +106,17 @@ export interface Usage {
   costUsd: number;
 }
 
+/** role: "user" のメッセージを書いた相手 */
+export type MessageAuthor =
+  | { type: "user" }
+  | { type: "agent"; agentId: string; name: string; /** 依頼への返信か */ reply: boolean };
+
 export interface ChatMessage {
   id: string;
   sessionId: string;
   role: "user" | "assistant" | "tool";
+  /** 省略時はユーザー */
+  author?: MessageAuthor;
   parts: Part[];
   meta: {
     runId?: string;
@@ -114,10 +135,32 @@ export interface UserInput {
   images?: { mimeType: string; data: string }[];
 }
 
+// ── 受信箱（Bot Chat に届いたメッセージ） ───────────────────
+
+export interface InboxItem {
+  id: string;
+  /** 宛先の Bot */
+  agentId: string;
+  author: MessageAuthor;
+  text: string;
+  /** 処理が終わったら捨てる（本体は ChatMessage 側に残る） */
+  images?: { mimeType: string; data: string }[];
+  status: "queued" | "running" | "done" | "failed";
+  /** 最終回答を送信元の Bot に返すか */
+  expectsReply: boolean;
+  /** 発端になったメッセージの ID。Bot 同士のやりとりの総数をこの単位で制限する */
+  chainId: string;
+  runId?: string;
+  error?: string;
+  createdAt: string;
+}
+
 // ── 実行イベント ────────────────────────────────────────────
 
 export type RunEvent =
   | { type: "run.started"; runId: string; sessionId: string; userMessage: ChatMessage }
+  /** 実行中に届いた追加のメッセージが会話に入った */
+  | { type: "message.injected"; runId: string; inboxId: string; message: ChatMessage }
   | { type: "message.started"; runId: string; messageId: string; role: "assistant" }
   | { type: "text.delta"; runId: string; messageId: string; delta: string }
   | { type: "thinking.delta"; runId: string; messageId: string; delta: string }
@@ -129,6 +172,12 @@ export type RunEvent =
   | { type: "run.failed"; runId: string; error: string; aborted?: boolean };
 
 export type RunEventType = RunEvent["type"];
+
+/** 全チャット共通のイベント（GET /v1/events） */
+export type ServerEvent =
+  | { sessionId: string; agentId: string; event: RunEvent }
+  | { agentId: string; event: { type: "inbox.updated"; item: InboxItem } }
+  | { agentId: string; event: { type: "chat.reset"; sessionId: string } };
 
 export const emptyUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, costUsd: 0 });
 

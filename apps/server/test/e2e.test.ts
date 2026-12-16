@@ -27,7 +27,7 @@ const cfg: ServerConfig = {
 function setup(fetchFn?: typeof fetch) {
   const authSessions = new MemoryAuthSessionStore();
   const c = createContainer(cfg, { stores: createMemoryStores(), authSessions, logger: silent, catalog: new PiModelCatalog(fetchFn) });
-  const app = createApp({ config: c.config, chat: c.chat, logger: silent, auth: c.auth, version: "test" });
+  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
   // ログイン済みのセッションを直接作る（OIDC のフローは oidc.test.ts で確認）
   const login = authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
@@ -233,11 +233,15 @@ describe("model discovery & local seeding", () => {
     expect((await call("GET", "/v1/agents")).json[0].id).toBe("default");
 
     // 削除したら再登録しない
-    await call("DELETE", "/v1/agents/default");
+    // チャット用エージェントは消せないので、別のモデルに向けてから削除する
+    expect((await call("DELETE", "/v1/agents/default")).status).toBe(409);
+    await call("POST", "/v1/providers", { id: "other", kind: "x", baseUrl: "http://other.invalid" });
+    await call("POST", "/v1/models", { providerId: "other", modelId: "m", contextWindow: 1000, maxTokens: 100 });
+    expect((await call("PUT", "/v1/agents/default", { name: "Default", modelId: "other/m" })).json.kind).toBe("chat");
     await call("DELETE", "/v1/models/omlx/Qwen4-35B-A3B-UD-Q4_K_M");
     await call("DELETE", "/v1/providers/omlx");
     await seeder.run(candidates);
-    expect((await call("GET", "/v1/providers")).json).toEqual([]);
+    expect((await call("GET", "/v1/providers")).json.map((p: any) => p.id)).toEqual(["other"]);
   });
 
   it("creates providers from the pi-ai catalog", async () => {

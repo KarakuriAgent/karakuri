@@ -2,11 +2,14 @@
 import { createHmac } from "node:crypto";
 import {
   AgentSpecBuilder,
+  BotService,
   ChatService,
   ConfigService,
   consoleLogger,
+  EventHub,
   LocalProviderSeeder,
   randomIds,
+  RunExecutor,
   RunRegistry,
   systemClock,
   type AgentEngine,
@@ -30,6 +33,8 @@ export interface Container {
   catalog: ModelCatalog;
   config: ConfigService;
   chat: ChatService;
+  bots: BotService;
+  hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
 }
@@ -61,7 +66,12 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     promptContributors: o.promptContributors ?? [],
     hookProviders: o.hookProviders ?? [],
   });
-  const chat = new ChatService({ stores, engine, specBuilder, runs: new RunRegistry(), ids: randomIds, clock: systemClock, logger });
+  const hub = new EventHub();
+  const runs = new RunRegistry(hub);
+  const common = { stores, runs, ids: randomIds, clock: systemClock, logger };
+  const executor = new RunExecutor({ ...common, engine, specBuilder });
+  const chat = new ChatService({ ...common, executor });
+  const bots = new BotService({ ...common, executor, hub });
   const seeder = new LocalProviderSeeder(stores, config, logger);
 
   const auth = new OidcAuth(
@@ -75,5 +85,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, hub, seeder, auth };
 }

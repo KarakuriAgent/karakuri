@@ -4,6 +4,7 @@
 import type {
   AgentProfile,
   ChatMessage,
+  InboxItem,
   ModelConfig,
   ProviderConfig,
   RunEvent,
@@ -30,12 +31,21 @@ export interface RunRequest {
   input: UserInput;
 }
 
+/** steer で渡した入力が会話に入ったことの通知。core が保存して message.injected にする */
+export interface InputConsumedEvent {
+  type: "input.consumed";
+  inputId: string;
+}
+
 export interface RunHandle {
   /** 実行イベント（run.started は core が出すので、エンジンは message.* / tool.* だけ流す） */
-  events: AsyncIterable<RunEvent>;
+  events: AsyncIterable<RunEvent | InputConsumedEvent>;
   abort(): void;
-  /** 実行中に割り込む（v3 で API 化） */
-  steer?(input: UserInput): void;
+  /**
+   * 実行中の会話に追加する。会話に入った時点で input.consumed を流すこと。
+   * 入る前に実行が終わった場合は何も流さない（core が次の実行に回す）。
+   */
+  steer?(inputId: string, input: UserInput): void;
   done: Promise<RunResult>;
 }
 
@@ -153,9 +163,21 @@ export interface SessionRepo extends Repository<Session> {
   listByAgent(agentId: string): Promise<Session[]>;
 }
 
+export interface InboxRepo {
+  /** まとめて 1 トランザクションで保存する */
+  save(items: InboxItem[]): Promise<void>;
+  get(id: string): Promise<InboxItem | null>;
+  /** 未処理・処理中のもの（届いた順） */
+  listOpen(agentId?: string): Promise<InboxItem[]>;
+  listByChain(chainId: string): Promise<InboxItem[]>;
+  deleteByAgent(agentId: string): Promise<void>;
+}
+
 export interface MessageRepo {
   append(messages: ChatMessage[]): Promise<void>;
   listBySession(sessionId: string): Promise<ChatMessage[]>;
+  /** 新しい方から limit 件（返す並びは古い順）。before はその ID より前。before が無ければ null */
+  page(sessionId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean } | null>;
   deleteBySession(sessionId: string): Promise<void>;
 }
 
@@ -177,6 +199,7 @@ export interface Stores {
   agents: AgentRepo;
   sessions: SessionRepo;
   messages: MessageRepo;
+  inbox: InboxRepo;
   settings: SettingsRepo;
   secrets: SecretStore;
 }

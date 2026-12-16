@@ -8,6 +8,7 @@ import {
   agentInputSchema,
   discoverSchema,
   KarakuriError,
+  messagePageSchema,
   modelInputSchema,
   providerFromCatalogSchema,
   providerInputSchema,
@@ -16,16 +17,22 @@ import {
   sessionUpdateSchema,
   settingsInputSchema,
   userInputSchema,
+  type BotService,
   type ChatService,
   type ConfigService,
+  type EventHub,
   type Logger,
   type RunChannel,
+  type RunEvent,
+  type ServerEvent,
 } from "@karakuri/core";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
 
 export interface AppDeps {
   config: ConfigService;
   chat: ChatService;
+  bots: BotService;
+  hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
   /** ビルド済み Web クライアント（存在すれば配信する） */
@@ -132,9 +139,35 @@ export function createApp(d: AppDeps) {
     return c.json(await d.config.putAgent({ ...b, id: c.req.param("id") }));
   });
   app.delete("/v1/agents/:id", async (c) => {
-    await d.config.deleteAgent(c.req.param("id"));
+    await d.bots.deleteBot(c.req.param("id")); // チャット用エージェントなら 409
     return c.body(null, 204);
   });
+
+  // ── bots（Bot ごとに 1 本の会話を続ける） ────────────
+  app.get("/v1/bots", async (c) => c.json(await d.bots.listBots()));
+  app.post("/v1/bots", async (c) => c.json(await d.config.putAgent(await body(c, agentInputSchema), { kind: "bot" }), 201));
+  app.get("/v1/bots/:id", async (c) => c.json(await d.bots.getBot(c.req.param("id"))));
+  app.put("/v1/bots/:id", async (c) => {
+    const b = await body(c, agentInputSchema.omit({ id: true }));
+    return c.json(await d.config.putAgent({ ...b, id: c.req.param("id") }, { kind: "bot" }));
+  });
+  app.delete("/v1/bots/:id", async (c) => {
+    await d.bots.getBot(c.req.param("id"));
+    await d.bots.deleteBot(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.get("/v1/bots/:id/chat", async (c) => c.json(await d.bots.getChat(c.req.param("id"))));
+  app.get("/v1/bots/:id/chat/messages", async (c) => c.json(await d.bots.listMessages(c.req.param("id"), messagePageSchema.parse(c.req.query()))));
+  /** 受け付けたらすぐ返す。進み具合は /v1/events か /v1/runs/:runId/events で受け取る */
+  app.post("/v1/bots/:id/chat/messages", async (c) => c.json(await d.bots.send(c.req.param("id"), await body(c, userInputSchema)), 202));
+  app.post("/v1/bots/:id/chat/abort", async (c) => c.json(await d.bots.abort(c.req.param("id"))));
+  app.post("/v1/bots/:id/chat/reset", async (c) => {
+    await d.bots.reset(c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  /** 全チャット共通のイベント。リプレイはしないので、ready を受け取ってから状態を読み直す */
+  app.get("/v1/events", (c) => sse(c, (signal) => hubEvents(d.hub, signal)));
 
   // ── sessions ─────────────────────────────────────────
   app.get("/v1/sessions", async (c) => c.json(await d.chat.listSessions()));
@@ -155,7 +188,7 @@ export function createApp(d: AppDeps) {
     const input = await body(c, userInputSchema);
     const run = await d.chat.send(c.req.param("id"), input);
     const wantsStream = c.req.query("stream") === "1" || (c.req.header("accept") ?? "").includes("text/event-stream");
-    if (wantsStream) return sse(c, run.channel);
+    if (wantsStream) return sse(c, (signal) => runEvents(run.channel, signal));
     const { messages, events } = await run.done;
     const terminal = events.at(-1);
     return c.json({
@@ -173,7 +206,7 @@ export function createApp(d: AppDeps) {
   app.get("/v1/runs/:runId/events", async (c) => {
     const ch = d.chat.getRun(c.req.param("runId"));
     if (!ch) throw new KarakuriError("not_found", `run '${c.req.param("runId")}' は見つからないか、保持期間を過ぎています`);
-    return sse(c, ch);
+    return sse(c, (signal) => runEvents(ch, signal));
   });
 
   app.all("/v1/*", (c) => c.json({ error: { code: "not_found", message: "API がありません" } }, 404));
@@ -203,7 +236,19 @@ function mountWeb(app: Hono<{ Variables: AuthVariables }>, webDir: string, auth:
   });
 }
 
-function sse(c: Context, channel: RunChannel) {
+type SseItem = { type: string; data: unknown };
+
+async function* runEvents(channel: RunChannel, signal: AbortSignal): AsyncGenerator<SseItem> {
+  for await (const e of channel.subscribe(signal) as AsyncIterable<RunEvent>) yield { type: e.type, data: e };
+}
+
+async function* hubEvents(hub: EventHub, signal: AbortSignal): AsyncGenerator<SseItem> {
+  const events: AsyncIterable<ServerEvent> = hub.subscribe(signal); // ready より先に購読を始める
+  yield { type: "ready", data: {} };
+  for await (const e of events) yield { type: e.event.type, data: e };
+}
+
+function sse(c: Context, source: (signal: AbortSignal) => AsyncIterable<SseItem>) {
   // Cloudflare などのプロキシでバッファされないように
   c.header("Cache-Control", "no-cache, no-transform");
   c.header("X-Accel-Buffering", "no");
@@ -213,10 +258,11 @@ function sse(c: Context, channel: RunChannel) {
     const keepalive = setInterval(() => void stream.write(": keepalive\n\n").catch(() => {}), 15_000);
     try {
       let seq = 0;
-      for await (const e of channel.subscribe(ac.signal)) {
-        await stream.writeSSE({ event: e.type, data: JSON.stringify(e), id: String(seq++) });
+      for await (const e of source(ac.signal)) {
+        await stream.writeSSE({ event: e.type, data: JSON.stringify(e.data), id: String(seq++) });
       }
     } finally {
+      ac.abort();
       clearInterval(keepalive);
     }
   });

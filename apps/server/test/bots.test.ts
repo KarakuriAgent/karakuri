@@ -1,0 +1,336 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fauxAssistantMessage, fauxText, fauxToolCall, registerFauxProvider, type FauxProviderRegistration } from "@mariozechner/pi-ai";
+import { MAX_CHAIN_MESSAGES, type Stores } from "@karakuri/core";
+import { createMemoryStores } from "@karakuri/store-memory";
+import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
+import { createApp } from "../src/app.js";
+import { createContainer } from "../src/container.js";
+import { SESSION_COOKIE } from "../src/auth/oidc.js";
+import { MemoryAuthSessionStore } from "../src/auth/sessions.js";
+import type { ServerConfig } from "../src/config.js";
+
+const ORIGIN = "http://karakuri.test";
+const silent = { debug() {}, info() {}, warn() {}, error() {} };
+const cfg: ServerConfig = {
+  host: "127.0.0.1",
+  port: 0,
+  dataDir: "/nonexistent",
+  dbPath: ":memory:",
+  logLevel: "error",
+  secretKey: Buffer.alloc(32),
+  publicUrls: [ORIGIN],
+  oidc: { issuer: "http://idp.invalid", clientId: "x", scopes: "openid email", allowedEmails: ["me@example.com"], sessionTtlMs: 3600_000, allowInsecure: true },
+  webDir: "/nonexistent",
+  localProviders: [],
+};
+
+function setup(stores: Stores) {
+  const authSessions = new MemoryAuthSessionStore();
+  const c = createContainer(cfg, { stores, authSessions, logger: silent });
+  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+  const login = authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
+  const request = async (method: string, path: string, body?: unknown) =>
+    app.request(path, {
+      method,
+      headers: { cookie: `${SESSION_COOKIE}=${(await login).token}`, origin: ORIGIN, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await request(method, path, body);
+    const t = await res.text();
+    return { status: res.status, json: (t ? JSON.parse(t) : undefined) as any };
+  };
+  return { c, call, request };
+}
+
+const textOf = (m: any): string =>
+  typeof m.content === "string" ? m.content : m.content.map((p: any) => p.text ?? "").join("");
+
+describe.each([
+  ["memory", () => createMemoryStores()],
+  ["sqlite", () => createSqliteStores(openDatabase(":memory:"), Buffer.alloc(32))],
+])("bots (%s)", (_name, makeStores) => {
+  let faux: FauxProviderRegistration;
+  let t: ReturnType<typeof setup>;
+
+  beforeEach(async () => {
+    faux = registerFauxProvider({ api: "faux-bots", provider: "faux", models: [{ id: "faux-1" }], tokensPerSecond: 100000 });
+    t = setup(makeStores());
+    await t.call("POST", "/v1/providers", { id: "faux", kind: "faux-bots", baseUrl: "http://faux.invalid" });
+    await t.call("POST", "/v1/models", { providerId: "faux", modelId: "faux-1", contextWindow: 8000, maxTokens: 1000 });
+    for (const id of ["chat", "alice", "bob"]) {
+      expect((await t.call("POST", "/v1/agents", { id, name: id.toUpperCase(), modelId: "faux/faux-1", description: `${id} の役割` })).status).toBe(201);
+    }
+  });
+  afterEach(() => faux.unregister());
+
+  const history = async (bot: string) => (await t.call("GET", `/v1/bots/${bot}/chat/messages`)).json.messages as any[];
+  const summary = async (bot: string) =>
+    (await history(bot)).map((m) => `${m.role}:${m.author?.type === "agent" ? `${m.author.agentId}:` : ""}${m.parts.map((p: any) => p.text ?? p.type).join("|")}`);
+  const idle = (...bots: string[]) =>
+    vi.waitFor(async () => {
+      expect(await t.c.stores.inbox.listOpen()).toEqual([]);
+      for (const b of bots) expect((await t.call("GET", `/v1/bots/${b}/chat`)).json.activeRunId).toBeNull();
+    });
+  const gate = () => {
+    let open!: () => void;
+    const wait = new Promise<void>((r) => (open = r));
+    return { open, wait };
+  };
+  const sendTo = (target: string, message: string, extra = {}) => fauxToolCall("message_agent", { target, message, ...extra });
+
+  it("keeps exactly one chat agent; everything else is a bot", async () => {
+    expect((await t.call("GET", "/v1/agents")).json.map((a: any) => [a.id, a.kind])).toEqual([["alice", "bot"], ["bob", "bot"], ["chat", "chat"]]);
+    expect((await t.call("GET", "/v1/bots")).json.map((a: any) => a.id)).toEqual(["alice", "bob"]);
+    expect((await t.call("GET", "/v1/settings")).json.defaultAgentId).toBe("chat");
+    expect((await t.call("PUT", "/v1/settings", { defaultAgentId: "alice" })).status).toBe(400);
+    expect((await t.call("DELETE", "/v1/agents/chat")).status).toBe(409);
+    expect((await t.call("PUT", "/v1/bots/chat", { name: "x", modelId: "faux/faux-1" })).status).toBe(409);
+    expect((await t.call("GET", "/v1/bots/chat/chat")).status).toBe(404);
+    // 説明を知らないクライアントが更新しても消えない
+    expect((await t.call("PUT", "/v1/agents/alice", { name: "A", modelId: "faux/faux-1" })).json).toMatchObject({ kind: "bot", description: "alice の役割" });
+
+    expect((await t.call("POST", "/v1/sessions", { agentId: "alice" })).status).toBe(400);
+    const s = (await t.call("POST", "/v1/sessions", {})).json;
+    expect(s.agentId).toBe("chat");
+    expect((await t.call("PATCH", `/v1/sessions/${s.id}`, { agentId: "bob" })).status).toBe(400);
+  });
+
+  it("continues one chat per bot, separate from sessions", async () => {
+    faux.setResponses([
+      fauxAssistantMessage("1"),
+      (ctx) => {
+        expect(ctx.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+        return fauxAssistantMessage("2");
+      },
+    ]);
+    const [a, b] = await Promise.all([t.call("GET", "/v1/bots/alice/chat"), t.call("GET", "/v1/bots/alice/chat")]);
+    expect(a.json.id).toBe(b.json.id);
+    const r = await t.call("POST", "/v1/bots/alice/chat/messages", { text: "a" });
+    expect(r.status).toBe(202);
+    expect(r.json).toMatchObject({ status: "started", runId: expect.any(String) });
+    await idle("alice");
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "b" });
+    await idle("alice");
+    expect(await summary("alice")).toEqual(["user:a", "assistant:1", "user:b", "assistant:2"]);
+
+    expect((await t.call("GET", "/v1/sessions")).json).toEqual([]);
+    expect((await t.call("GET", `/v1/sessions/${a.json.id}`)).status).toBe(404);
+
+    const p1 = (await t.call("GET", "/v1/bots/alice/chat/messages?limit=3")).json;
+    expect([p1.messages.length, p1.hasMore]).toEqual([3, true]);
+    const p2 = (await t.call("GET", `/v1/bots/alice/chat/messages?limit=3&before=${p1.messages[0].id}`)).json;
+    expect([p2.messages.length, p2.hasMore]).toEqual([1, false]);
+    expect((await t.call("GET", "/v1/bots/alice/chat/messages?before=nope")).status).toBe(400);
+    expect((await t.call("GET", "/v1/bots/alice/chat/messages?limit=0")).status).toBe(400);
+  });
+
+  it("delivers a request to another bot and wakes the sender with the reply", async () => {
+    faux.setResponses([
+      (ctx) => {
+        expect(ctx.systemPrompt).toContain("bob の役割");
+        expect(ctx.tools?.map((x) => x.name)).toEqual(["message_agent"]);
+        return fauxAssistantMessage([sendTo("bob", "調べて")], { stopReason: "toolUse" });
+      },
+      // 以降は alice の続きと bob の実行が並行するので、内容で判定する
+      ...Array.from({ length: 3 }, () => (ctx: any) => {
+        const last = textOf(ctx.messages.at(-1));
+        if (last.includes("(id: alice) からのメッセージ")) return fauxAssistantMessage("調査結果");
+        if (last.includes("(id: bob) からの返信")) return fauxAssistantMessage("ユーザーへの報告");
+        return fauxAssistantMessage("依頼しました");
+      }),
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "bob に聞いて" });
+    await idle("alice", "bob");
+    expect(await summary("bob")).toEqual(["user:alice:調べて", "assistant:調査結果"]);
+    expect((await summary("alice")).slice(-3)).toEqual(["assistant:依頼しました", "user:bob:調査結果", "assistant:ユーザーへの報告"]);
+  });
+
+  it("reports a failed request back to the sender", async () => {
+    faux.setResponses([
+      fauxAssistantMessage([sendTo("bob", "x")], { stopReason: "toolUse" }),
+      ...Array.from({ length: 3 }, () => (ctx: any) =>
+        textOf(ctx.messages.at(-1)).includes("(id: alice) からのメッセージ")
+          ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "boom" })
+          : fauxAssistantMessage("ok"),
+      ),
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "go" });
+    await idle("alice", "bob");
+    expect(await summary("alice")).toContain("user:bob:依頼を処理できませんでした: boom");
+  });
+
+  it("injects a user message into the running turn", async () => {
+    const g = gate();
+    faux.setResponses([
+      async () => {
+        await g.wait;
+        return fauxAssistantMessage("途中");
+      },
+      (ctx) => {
+        expect(textOf(ctx.messages.at(-1))).toBe("追加");
+        return fauxAssistantMessage("反映");
+      },
+    ]);
+    const first = await t.call("POST", "/v1/bots/alice/chat/messages", { text: "開始" });
+    const second = await t.call("POST", "/v1/bots/alice/chat/messages", { text: "追加" });
+    expect(second.json).toMatchObject({ status: "steering", runId: first.json.runId });
+    expect((await t.call("GET", "/v1/bots/alice/chat")).json.pending.map((i: any) => i.text)).toEqual(["追加"]);
+    g.open();
+    await idle("alice");
+    expect(await summary("alice")).toEqual(["user:開始", "assistant:途中", "user:追加", "assistant:反映"]);
+  });
+
+  it("does not lose a message that missed the running turn", async () => {
+    const g = gate();
+    faux.setResponses([
+      async () => {
+        await g.wait;
+        return fauxAssistantMessage("", { stopReason: "error", errorMessage: "boom" });
+      },
+      fauxAssistantMessage("次の実行"),
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "1" });
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "2" });
+    g.open();
+    await idle("alice");
+    expect((await summary("alice")).slice(-2)).toEqual(["user:2", "assistant:次の実行"]);
+  });
+
+  it("stops endless bot-to-bot exchanges and duplicate sends", async () => {
+    let n = 0;
+    faux.setResponses(
+      Array.from({ length: 200 }, () => (ctx: any) => {
+        const last = ctx.messages.at(-1);
+        if (last.role === "toolResult") return fauxAssistantMessage("終わり");
+        const me = ctx.systemPrompt.includes("(id: alice) です") ? "bob" : "alice";
+        return fauxAssistantMessage([sendTo(me, `ping ${n++}`, { expects_reply: false })], { stopReason: "toolUse" });
+      }),
+    );
+    const { json } = await t.call("POST", "/v1/bots/alice/chat/messages", { text: "始めて" });
+    await idle("alice", "bob");
+    const chain = await t.c.stores.inbox.listByChain(json.inboxId);
+    expect(chain.filter((i) => i.author.type === "agent")).toHaveLength(MAX_CHAIN_MESSAGES);
+
+    faux.setResponses([
+      fauxAssistantMessage([sendTo("bob", "同じ", { expects_reply: false }), sendTo("bob", "同じ", { expects_reply: false })], { stopReason: "toolUse" }),
+      fauxAssistantMessage("ok"),
+      fauxAssistantMessage("ok"),
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "二重" });
+    await idle("alice", "bob");
+    expect((await summary("bob")).filter((m) => m === "user:alice:同じ")).toHaveLength(1);
+  });
+
+  it("offers no messaging when it is turned off", async () => {
+    await t.call("PUT", "/v1/bots/bob", { name: "BOB", modelId: "faux/faux-1", messaging: false });
+    faux.setResponses([
+      (ctx) => {
+        expect(ctx.tools ?? []).toEqual([]);
+        return fauxAssistantMessage([fauxText("ok")]);
+      },
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "x" });
+    await idle("alice");
+    expect(await summary("alice")).toEqual(["user:x", "assistant:ok"]);
+  });
+
+  it("resets and deletes while running", async () => {
+    const g = gate();
+    const hang = async () => {
+      await g.wait;
+      return fauxAssistantMessage("遅い");
+    };
+    faux.setResponses([hang, hang]);
+    const chat = (await t.call("GET", "/v1/bots/alice/chat")).json;
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "1" });
+    const reset = t.call("POST", "/v1/bots/alice/chat/reset");
+    setTimeout(g.open, 10);
+    expect((await reset).status).toBe(204);
+    expect(await history("alice")).toEqual([]);
+    expect((await t.call("GET", "/v1/bots/alice/chat")).json.id).toBe(chat.id);
+
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "2" });
+    expect((await t.call("DELETE", "/v1/bots/alice")).status).toBe(204);
+    expect((await t.call("GET", "/v1/bots/alice")).status).toBe(404);
+    expect(await t.c.stores.sessions.get(chat.id)).toBeNull();
+    expect(await t.c.stores.messages.listBySession(chat.id)).toEqual([]);
+    expect(await t.c.stores.inbox.listOpen()).toEqual([]);
+  });
+
+  it("recovers the inbox after a restart without re-running interrupted work", async () => {
+    const base = { agentId: "bob", text: "x", expectsReply: true, author: { type: "agent", agentId: "alice", name: "ALICE", reply: false }, createdAt: "2026-01-01T00:00:00Z" } as const;
+    await t.c.stores.inbox.save([
+      { ...base, id: "i1", chainId: "i1", text: "中断された", status: "running" },
+      { ...base, id: "i2", chainId: "i2", text: "待っていた", status: "queued", expectsReply: false },
+    ]);
+    faux.setResponses([fauxAssistantMessage("ok"), fauxAssistantMessage("ok")]);
+    await t.c.bots.start();
+    await idle("alice", "bob");
+    expect(await summary("bob")).toEqual(["user:alice:待っていた", "assistant:ok"]);
+    expect((await summary("alice"))[0]).toContain("サーバーの再起動で中断");
+  });
+
+  it("returns start failures to the caller and stays usable", async () => {
+    const bob = (await t.c.stores.agents.get("bob"))!;
+    await t.c.stores.agents.upsert({ ...bob, modelId: "missing" });
+    expect((await t.call("POST", "/v1/bots/bob/chat/messages", { text: "x" })).status).toBe(404);
+    await t.c.stores.agents.upsert(bob);
+    faux.setResponses([fauxAssistantMessage("ok")]);
+    expect((await t.call("POST", "/v1/bots/bob/chat/messages", { text: "y" })).json.status).toBe("started");
+    await idle("bob");
+  });
+
+  it("streams events of every chat", async () => {
+    faux.setResponses([fauxAssistantMessage("ok")]);
+    const reader = (await t.request("GET", "/v1/events")).body!.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const until = async (s: string) => {
+      while (!buf.includes(s)) buf += dec.decode((await reader.read()).value, { stream: true });
+    };
+    await until("event: ready");
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "x" });
+    await until("event: run.completed");
+    expect(buf).toContain("event: inbox.updated");
+    const data = [...buf.matchAll(/^data: (.+)$/gm)].map((m) => JSON.parse(m[1]!)).find((e) => e.event?.type === "run.completed");
+    expect(data.agentId).toBe("alice");
+    await reader.cancel();
+  });
+});
+
+describe("sqlite migration", () => {
+  it("splits existing agents into one chat agent and bots, keeping history", () => {
+    const dir = mkdtempSync(join(tmpdir(), "karakuri-"));
+    try {
+      const path = join(dir, "v1.db");
+      const old = new DatabaseSync(path);
+      old.exec(`
+        CREATE TABLE providers (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+        CREATE TABLE models (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+        CREATE TABLE agents (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+        CREATE TABLE sessions (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, updated_at TEXT NOT NULL, doc TEXT NOT NULL);
+        CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL, doc TEXT NOT NULL);
+        CREATE TABLE settings (key TEXT PRIMARY KEY, doc TEXT NOT NULL);
+        INSERT INTO agents VALUES ('a', '{"id":"a"}'), ('b', '{"id":"b"}');
+        INSERT INTO settings VALUES ('global', '{"defaultAgentId":"b","seededProviders":["omlx"]}');
+        INSERT INTO sessions VALUES ('s1', 'a', 't', '{"id":"s1","agentId":"a"}'), ('s2', 'b', 't', '{"id":"s2","agentId":"b"}');
+        INSERT INTO messages(id, session_id, doc) VALUES ('m1', 's1', '{}');
+        PRAGMA user_version = 1;`);
+      old.close();
+      const db = openDatabase(path);
+      const docs = (table: string) => (db.prepare(`SELECT doc FROM ${table} ORDER BY 1`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
+      expect(docs("agents")).toEqual([{ id: "a", kind: "bot" }, { id: "b", kind: "chat" }]);
+      expect(docs("sessions")).toEqual([{ id: "s1", agentId: "b", kind: "chat" }, { id: "s2", agentId: "b", kind: "chat" }]);
+      expect(docs("settings")).toEqual([{ seededProviders: ["omlx"] }]);
+      expect(docs("messages")).toHaveLength(1);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

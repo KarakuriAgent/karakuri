@@ -8,6 +8,7 @@ import {
   type AgentEngine,
   type ChatMessage,
   type IdGenerator,
+  type InputConsumedEvent,
   type RunEvent,
   type RunHandle,
   type RunRequest,
@@ -37,7 +38,7 @@ export class PiAgentEngine implements AgentEngine {
 
   start(req: RunRequest): RunHandle {
     const { spec, runId, sessionId } = req;
-    const queue = new AsyncQueue<RunEvent>();
+    const queue = new AsyncQueue<RunEvent | InputConsumedEvent>();
     const params = spec.params;
     const baseStream = this.baseStream;
 
@@ -71,6 +72,8 @@ export class PiAgentEngine implements AgentEngine {
         : undefined,
     });
 
+    // pi は steer したオブジェクトをそのまま通知してくるので、同一性で対応付ける
+    const steered = new Map<AgentMessage, string>();
     const produced: ChatMessage[] = [];
     let usage = emptyUsage();
     let currentAssistantId: string | undefined;
@@ -95,7 +98,14 @@ export class PiAgentEngine implements AgentEngine {
         }
         case "message_end": {
           const role = (e.message as Message).role;
-          if (role === "user") break;
+          if (role === "user") {
+            const inputId = steered.get(e.message);
+            if (inputId) {
+              steered.delete(e.message);
+              queue.push({ type: "input.consumed", inputId });
+            }
+            break;
+          }
           const id = role === "assistant" ? (currentAssistantId ?? this.ids.next("msg")) : this.ids.next("msg");
           if (role === "assistant") currentAssistantId = undefined;
           const chat = toChat(e.message, id);
@@ -139,7 +149,15 @@ export class PiAgentEngine implements AgentEngine {
     return {
       events: queue,
       abort: () => agent.abort(),
-      steer: (input) => agent.steer({ role: "user", content: input.text, timestamp: Date.now() }),
+      steer: (inputId, input) => {
+        const message: AgentMessage = {
+          role: "user",
+          content: [{ type: "text", text: input.text }, ...(input.images ?? []).map((i) => ({ type: "image" as const, mimeType: i.mimeType, data: i.data }))],
+          timestamp: Date.now(),
+        };
+        steered.set(message, inputId);
+        agent.steer(message);
+      },
       done,
     };
   }

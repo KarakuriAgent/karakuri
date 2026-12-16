@@ -3,6 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   AgentProfile,
   ChatMessage,
+  InboxItem,
+  InboxRepo,
   MessageRepo,
   ModelConfig,
   ProviderConfig,
@@ -26,6 +28,24 @@ const MIGRATIONS: string[] = [
   CREATE INDEX messages_session ON messages(session_id, seq);
   CREATE TABLE settings  (key TEXT PRIMARY KEY, doc TEXT NOT NULL);
   CREATE TABLE secrets   (ref TEXT PRIMARY KEY, iv BLOB NOT NULL, tag BLOB NOT NULL, data BLOB NOT NULL);
+  `,
+  // チャット用エージェント（1 体）と Bot を分ける。既定のエージェントをチャット用にし、残りは Bot にする
+  `
+  UPDATE agents SET doc = json_set(doc, '$.kind', 'bot');
+  UPDATE agents SET doc = json_set(doc, '$.kind', 'chat') WHERE id = COALESCE(
+    (SELECT id FROM agents WHERE id = (SELECT json_extract(doc, '$.defaultAgentId') FROM settings WHERE key = 'global')),
+    (SELECT MIN(id) FROM agents));
+  CREATE UNIQUE INDEX agents_chat ON agents(json_extract(doc, '$.kind')) WHERE json_extract(doc, '$.kind') = 'chat';
+  UPDATE settings SET doc = json_remove(doc, '$.defaultAgentId') WHERE key = 'global';
+
+  ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat';
+  UPDATE sessions SET agent_id = COALESCE((SELECT id FROM agents WHERE json_extract(doc, '$.kind') = 'chat'), agent_id);
+  UPDATE sessions SET doc = json_set(doc, '$.kind', 'chat', '$.agentId', agent_id);
+  CREATE UNIQUE INDEX sessions_bot ON sessions(agent_id) WHERE kind = 'bot';
+
+  CREATE TABLE inbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, agent_id TEXT NOT NULL, chain_id TEXT NOT NULL, status TEXT NOT NULL, doc TEXT NOT NULL);
+  CREATE INDEX inbox_agent ON inbox(agent_id, status, seq);
+  CREATE INDEX inbox_chain ON inbox(chain_id, seq);
   `,
 ];
 
@@ -85,9 +105,9 @@ class SqliteSessionRepo implements SessionRepo {
   async upsert(s: Session): Promise<Session> {
     this.db
       .prepare(
-        "INSERT INTO sessions(id, agent_id, updated_at, doc) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET agent_id = excluded.agent_id, updated_at = excluded.updated_at, doc = excluded.doc",
+        "INSERT INTO sessions(id, kind, agent_id, updated_at, doc) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET agent_id = excluded.agent_id, updated_at = excluded.updated_at, doc = excluded.doc",
       )
-      .run(s.id, s.agentId, s.updatedAt, JSON.stringify(s));
+      .run(s.id, s.kind, s.agentId, s.updatedAt, JSON.stringify(s));
     return s;
   }
   async delete(id: string): Promise<boolean> {
@@ -111,8 +131,57 @@ class SqliteMessageRepo implements MessageRepo {
   async listBySession(sessionId: string): Promise<ChatMessage[]> {
     return (this.db.prepare("SELECT doc FROM messages WHERE session_id = ? ORDER BY seq").all(sessionId) as { doc: string }[]).map((r) => JSON.parse(r.doc));
   }
+  async page(sessionId: string, q: { limit: number; before?: string }) {
+    let before = Number.MAX_SAFE_INTEGER;
+    if (q.before) {
+      const r = this.db.prepare("SELECT seq FROM messages WHERE id = ? AND session_id = ?").get(q.before, sessionId) as { seq: number } | undefined;
+      if (!r) return null;
+      before = r.seq;
+    }
+    const rows = this.db
+      .prepare("SELECT doc FROM messages WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?")
+      .all(sessionId, before, q.limit + 1) as { doc: string }[];
+    return { messages: rows.slice(0, q.limit).reverse().map((r) => JSON.parse(r.doc) as ChatMessage), hasMore: rows.length > q.limit };
+  }
   async deleteBySession(sessionId: string): Promise<void> {
     this.db.prepare("DELETE FROM messages WHERE session_id = ?").run(sessionId);
+  }
+}
+
+class SqliteInboxRepo implements InboxRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  private parse(rows: unknown[]): InboxItem[] {
+    return (rows as { doc: string }[]).map((r) => JSON.parse(r.doc));
+  }
+  async save(items: InboxItem[]): Promise<void> {
+    const stmt = this.db.prepare(
+      "INSERT INTO inbox(id, agent_id, chain_id, status, doc) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, doc = excluded.doc",
+    );
+    this.db.exec("BEGIN");
+    try {
+      for (const i of items) stmt.run(i.id, i.agentId, i.chainId, i.status, JSON.stringify(i));
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  async get(id: string): Promise<InboxItem | null> {
+    return this.parse(this.db.prepare("SELECT doc FROM inbox WHERE id = ?").all(id))[0] ?? null;
+  }
+  async listOpen(agentId?: string): Promise<InboxItem[]> {
+    const open = "status IN ('queued', 'running')";
+    return this.parse(
+      agentId === undefined
+        ? this.db.prepare(`SELECT doc FROM inbox WHERE ${open} ORDER BY seq`).all()
+        : this.db.prepare(`SELECT doc FROM inbox WHERE agent_id = ? AND ${open} ORDER BY seq`).all(agentId),
+    );
+  }
+  async listByChain(chainId: string): Promise<InboxItem[]> {
+    return this.parse(this.db.prepare("SELECT doc FROM inbox WHERE chain_id = ? ORDER BY seq").all(chainId));
+  }
+  async deleteByAgent(agentId: string): Promise<void> {
+    this.db.prepare("DELETE FROM inbox WHERE agent_id = ?").run(agentId);
   }
 }
 
@@ -170,6 +239,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     agents: new DocRepo<AgentProfile>(db, "agents"),
     sessions: new SqliteSessionRepo(db),
     messages: new SqliteMessageRepo(db),
+    inbox: new SqliteInboxRepo(db),
     settings: new SqliteSettingsRepo(db),
     secrets: new SqliteSecretStore(db, secretKey),
   };

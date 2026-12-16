@@ -1,4 +1,4 @@
-import type { ChatMessage, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores } from "@karakuri/core";
+import type { ChatMessage, InboxItem, InboxRepo, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores } from "@karakuri/core";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -41,8 +41,39 @@ class MemoryMessageRepo implements MessageRepo {
   async listBySession(sessionId: string) {
     return this.items.filter((m) => m.sessionId === sessionId).map(clone);
   }
+  async page(sessionId: string, q: { limit: number; before?: string }) {
+    let all = await this.listBySession(sessionId);
+    if (q.before) {
+      const i = all.findIndex((m) => m.id === q.before);
+      if (i < 0) return null;
+      all = all.slice(0, i);
+    }
+    return { messages: all.slice(-q.limit), hasMore: all.length > q.limit };
+  }
   async deleteBySession(sessionId: string) {
     for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i]!.sessionId === sessionId) this.items.splice(i, 1);
+  }
+}
+
+class MemoryInboxRepo implements InboxRepo {
+  private readonly items = new Map<string, InboxItem>();
+  async save(items: InboxItem[]) {
+    for (const i of items) this.items.set(i.id, clone(i));
+  }
+  async get(id: string) {
+    const v = this.items.get(id);
+    return v ? clone(v) : null;
+  }
+  async listOpen(agentId?: string) {
+    return [...this.items.values()]
+      .filter((i) => (i.status === "queued" || i.status === "running") && (agentId === undefined || i.agentId === agentId))
+      .map(clone);
+  }
+  async listByChain(chainId: string) {
+    return [...this.items.values()].filter((i) => i.chainId === chainId).map(clone);
+  }
+  async deleteByAgent(agentId: string) {
+    for (const i of [...this.items.values()]) if (i.agentId === agentId) this.items.delete(i.id);
   }
 }
 
@@ -82,6 +113,7 @@ export function createMemoryStores(): Stores {
     agents: new MemoryRepo(),
     sessions: new MemorySessionRepo(),
     messages: new MemoryMessageRepo(),
+    inbox: new MemoryInboxRepo(),
     settings: new MemorySettingsRepo(),
     secrets: new MemorySecretStore(),
   };

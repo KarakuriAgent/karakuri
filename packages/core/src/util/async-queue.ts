@@ -4,6 +4,11 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   private waiters: ((r: IteratorResult<T>) => void)[] = [];
   private closed = false;
 
+  /** 未読の件数 */
+  get size(): number {
+    return this.buffer.length;
+  }
+
   push(value: T): void {
     if (this.closed) return;
     const w = this.waiters.shift();

@@ -1,5 +1,6 @@
 import { busy } from "../domain/errors.js";
-import { isTerminalEvent, type RunEvent } from "../domain/types.js";
+import { isTerminalEvent, type RunEvent, type UserInput } from "../domain/types.js";
+import type { EventHub } from "./event-hub.js";
 import type { RunHandle } from "../ports/index.js";
 
 /**
@@ -16,6 +17,7 @@ export class RunChannel {
   constructor(
     readonly runId: string,
     readonly sessionId: string,
+    private readonly onPublish?: (e: RunEvent) => void,
   ) {}
 
   get isFinished() {
@@ -26,6 +28,7 @@ export class RunChannel {
     if (this.finished) return;
     this.events.push(e);
     for (const l of this.listeners) l(e);
+    this.onPublish?.(e);
     if (isTerminalEvent(e)) {
       this.finished = true;
       this.finishedAt = Date.now();
@@ -69,13 +72,16 @@ export class RunRegistry {
   private readonly bySession = new Map<string, ActiveRun>();
   private readonly byRun = new Map<string, ActiveRun>();
 
-  constructor(private readonly retainMs = 5 * 60_000) {}
+  constructor(
+    private readonly hub?: EventHub,
+    private readonly retainMs = 5 * 60_000,
+  ) {}
 
-  acquire(sessionId: string, runId: string): RunChannel {
+  acquire(sessionId: string, agentId: string, runId: string): RunChannel {
     this.gc();
     const cur = this.bySession.get(sessionId);
     if (cur && !cur.channel.isFinished) throw busy(`セッション '${sessionId}' は実行中です（run ${cur.channel.runId}）`);
-    const run: ActiveRun = { channel: new RunChannel(runId, sessionId) };
+    const run: ActiveRun = { channel: new RunChannel(runId, sessionId, (event) => this.hub?.publish({ sessionId, agentId, event })) };
     this.bySession.set(sessionId, run);
     this.byRun.set(runId, run);
     return run.channel;
@@ -98,6 +104,14 @@ export class RunRegistry {
   activeRunOf(sessionId: string): RunChannel | undefined {
     const cur = this.bySession.get(sessionId);
     return cur && !cur.channel.isFinished ? cur.channel : undefined;
+  }
+
+  /** 実行中の会話に追加する。できなければ false */
+  steer(sessionId: string, inputId: string, input: UserInput): boolean {
+    const cur = this.bySession.get(sessionId);
+    if (!cur || cur.channel.isFinished || !cur.handle?.steer) return false;
+    cur.handle.steer(inputId, input);
+    return true;
   }
 
   abort(sessionId: string): boolean {

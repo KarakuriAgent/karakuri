@@ -41,7 +41,7 @@ function setup() {
     localProviders: [],
   };
   const c = createContainer(cfg, { stores: createMemoryStores(), authSessions: new MemoryAuthSessionStore(), logger: silent });
-  return createApp({ config: c.config, chat: c.chat, logger: silent, auth: c.auth, version: "test" });
+  return createApp({ config: c.config, chat: c.chat, bots: c.bots, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
 }
 
 const cookiesOf = (res: Response) =>
