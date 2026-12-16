@@ -115,3 +115,4 @@ pnpm start
 - [docs/tools.md](docs/tools.md) — 道具（ツール）の設計
 - [docs/tool-approval.md](docs/tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
 - [docs/web-tools.md](docs/web-tools.md) — Web 検索とページの読み取りの設計
+- [docs/command-execution.md](docs/command-execution.md) — コマンド実行の設計（未実装）
