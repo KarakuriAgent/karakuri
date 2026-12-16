@@ -1,6 +1,6 @@
 # 設計：コマンド実行
 
-状態：設計のみ（未実装）。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
+状態：土台とコマンドの実行（4・5・7 章）は実装済み。裏での実行（6 章）、承認カードの拡張、設定の画面は未実装。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
 
 [MXC](https://github.com/microsoft/mxc) 1.2.0 の囲いは、実機（macOS 27.2、Node.js 26）で確かめた。結果は [10 章](#10-実機で確かめたこと)。
 
@@ -39,14 +39,14 @@ Bot がこの Mac でコマンドを実行できるようにする。モデル�
 | `command_stop` | `job_id` | 許可 |
 
 - `cwd` は作業フォルダからの相対。省略すると作業フォルダ。触れない場所なら実行前にエラーにする
-- 結果には、出力・終了コード・かかった時間を入れる。終了コードが 0 以外でも道具の失敗（`isError`）にはしない。`grep` の「見つからない」も 1 を返すため
-- stdout と stderr は、届いた順に 1 つにまとめる。メモリーに残すのは先頭 20 万字と末尾 80 万字まで
+- 結果には、出力と、最後に終了コード・かかった時間を入れる。終了コードが 0 以外でも道具の失敗（`isError`）にはしない。`grep` の「見つからない」も 1 を返すため
+- stdout と stderr は、届いた順に 1 つにまとめる。メモリーに残すのは先頭 20 万字と末尾 79 万字まで（合わせて、保存できる全文の上限 100 万字に収める）
 - Bot には、使えるフォルダ・ネットの有無・渡している環境変数の名前を、システムプロンプトで伝える（`PromptContributor`）。値は伝えない
 - `ToolDriver.timeoutMs` は 630 秒にし、実際の制限時間は道具の側で守る
 
 ## 4. Bot ごとの設定
 
-`ToolBinding` に `settings` を足す。形は `ToolDriver.parseBinding` で検査する。#13（ファイルの読み書き）でも同じ仕組みを使う。
+`ToolBinding` に `settings` を足す。形は `ToolDriver.binding.parse` で検査する。#13（ファイルの読み書き）でも同じ仕組みを使う。
 
 ```ts
 interface CommandSettings {
@@ -60,11 +60,12 @@ interface CommandSettings {
     | { prefix: string[]; action: ToolAction }
     | { exact: string; cwd: string; action: ToolAction }     // 同じ場所での、まったく同じコマンド
   )[];
+  disabledSafe: string[];                    // 読むだけの定番（7 章）のうち、許可から外したもの
 }
 ```
 
-- 秘密の値は `SecretStore` の `agent:<Bot の ID>:env:<名前>` に置く。API では返さず、Bot を消すと一緒に消す
-- フォルダは絶対パスで、保存するときに実在を確かめる（既定の作業フォルダは作る）。`/` とホーム全体は断る
+- 秘密の値は `SecretStore` の `agent:<Bot の ID>:env:<名前>` に置く。API では保存済みかどうかだけを返し（`/v1/agents/:id/tool-secrets`）、Bot や項目を消すと一緒に消す
+- フォルダは絶対パスで、保存するときに実在を確かめ、リンクはたどった先にする（既定の作業フォルダは作る）。実行するときに別の場所へのリンクに替わっていたら、実行しない。`/` とホーム全体は断る
 - `PATH`、`HOME`、`TMPDIR`、`DYLD_*` は `env` に書けない
 - 設定は呼ばれるたびに読む。動いている処理には、始めたときの設定が効き続ける
 - `settings` を省略した更新では、今の値を保つ（`policies` と同じ）
@@ -75,15 +76,15 @@ interface CommandSettings {
 interface CommandSandbox {
   /** 使えなければ理由を投げる。道具の一覧を取るときに呼ぶ */
   check(): Promise<void>;
-  start(p: SandboxSpec): Promise<SandboxProcess>;
+  start(p: SandboxSpec, onOutput: (chunk: string, stream: "stdout" | "stderr") => void): Promise<SandboxProcess>;
+  close(): Promise<void>;                    // 動いているものをすべて止める
 }
 interface SandboxSpec {
   command: string; cwd: string; env: Record<string, string>;
   readPaths: string[]; writePaths: string[]; denyPaths: string[];
-  network: boolean; timeoutMs?: number;
+  network: boolean; timeoutMs: number;
 }
 interface SandboxProcess {
-  onOutput(fn: (chunk: string) => void): void;
   done: Promise<{ exitCode: number; timedOut: boolean }>;
   kill(): void;                              // 子プロセスもまとめて止める
 }
@@ -191,8 +192,8 @@ Bot に渡した秘密の値が出力にあれば、`[秘密: 名前]` に置き
 `ToolDriver` に口を足し、`ToolGate` が決まりの結果と合わせる。
 
 ```ts
-/** only: コマンドの全体が、見つかった種類と登録したコマンドだけでできている */
-assess?(tool: string, args: unknown, settings: unknown): { found: { action: ToolAction; reason: string }[]; only: boolean };
+/** atLeast: 少なくともこの厳しさにする。allow: 全体が許可したものだけでできている */
+assess?(tool: string, args: unknown, settings: Record<string, unknown>): { atLeast?: ToolAction; allow?: boolean; reasons?: string[] } | undefined;
 ```
 
 - **読み解けないコマンドは、それだけでは承認に回さない。** 「分からないときは一番厳しく」という [#2 の原則](tool-approval.md#2-決めたこと)の例外。`$VAR` や `eval` のたびに承認を求めると、確かめずに押すようになる。囲いがあるので、被害は許可した範囲に収まる

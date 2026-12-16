@@ -15,6 +15,7 @@
     "@karakuri/store-memory": "workspace:*",
     "@karakuri/store-sqlite": "workspace:*",
     "@karakuri/tools-basic": "workspace:*",
+    "@karakuri/tools-command": "workspace:*",
     "@karakuri/tools-web": "workspace:*",
     "hono": "^4.13.27",
     "jose": "^6.3.1",

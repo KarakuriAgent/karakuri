@@ -1,5 +1,7 @@
 // Composition root: ここだけが具体的な実装を知っている
 import { createHmac } from "node:crypto";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   AgentSpecBuilder,
   ApprovalJudge,
@@ -28,6 +30,7 @@ import {
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools } from "@karakuri/tools-basic";
+import { commandPrompt, commandTools } from "@karakuri/tools-command";
 import { webTools } from "@karakuri/tools-web";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
@@ -62,6 +65,12 @@ export interface ContainerOverrides {
   hookProviders?: HookProvider[];
 }
 
+/** コマンドから常に隠す場所。ソースも、書き換えられると次の起動で囲いの外のコードとして動くため */
+function protectedPaths(cfg: ServerConfig): string[] {
+  const db = cfg.dbPath === ":memory:" ? [] : ["", "-wal", "-shm", "-journal"].map((x) => resolve(cfg.dbPath + x));
+  return [resolve(cfg.dataDir), ...db, fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, "")];
+}
+
 export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): Container {
   const logger = o.logger ?? consoleLogger(cfg.logLevel);
   const db = o.stores && o.authSessions ? undefined : openDatabase(cfg.dbPath);
@@ -72,7 +81,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
 
   const tools = new ToolService({
     stores,
-    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools()],
+    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), commandTools({ protectedPaths: protectedPaths(cfg) })],
     clock: systemClock,
     logger,
   });
@@ -89,7 +98,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
     tools,
     gate,
-    promptContributors: o.promptContributors ?? [],
+    promptContributors: o.promptContributors ?? [commandPrompt(stores)],
     hookProviders: o.hookProviders ?? [],
   });
   const executor = new RunExecutor({ ...common, engine, specBuilder });

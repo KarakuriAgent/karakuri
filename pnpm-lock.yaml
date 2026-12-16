@@ -199,6 +199,9 @@ importers:
       '@karakuri/tools-basic':
         specifier: workspace:*
         version: link:../../packages/tools-basic
+      '@karakuri/tools-command':
+        specifier: workspace:*
+        version: link:../../packages/tools-command
       '@karakuri/tools-web':
         specifier: workspace:*
         version: link:../../packages/tools-web
