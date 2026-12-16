@@ -125,4 +125,4 @@ pnpm start
 - [docs/web-tools.md](docs/web-tools.md) — Web 検索とページの読み取りの設計
 - [docs/command-execution.md](docs/command-execution.md) — コマンド実行の設計
 - [docs/skills.md](docs/skills.md) — スキル（手順書）の設計
-- [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（作成中。今は URL のサーバーの道具とリソースまで）
+- [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（作成中。今は道具とリソースまで。OAuth はまだ）

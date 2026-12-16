@@ -36,7 +36,7 @@ apps/
 | `AgentEngine` | `PiAgentEngine`（1 実行ごとに `Agent` を作り、状態を持たない） | 別エンジン |
 | `ModelCatalog` | `PiModelCatalog`（`pi-ai` のカタログ + `/models` の探索） | |
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
-| `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`）、`mcpHttpTools`（`packages/tools-mcp`） | Home Assistant など |
+| `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`）、`mcpHttpTools`・`mcpCommandTools`（`packages/tools-mcp`） | Home Assistant など |
 | `CommandSandbox`（コマンドの囲い） | `MxcSandbox`（macOS の Seatbelt。専用の子プロセスで動かす） | VM、Linux など |
 | `SkillStore`（スキルの置き場所） | `FsSkillStore`（`packages/skills-fs`。`~/.karakuri/skills` のフォルダ） | |
 | `PromptContributor` | なし | 長期記憶など |
@@ -53,4 +53,4 @@ apps/
 - [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
 - [docs/command-execution.md](command-execution.md) — コマンド実行の設計
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
-- [docs/mcp.md](mcp.md) — MCP 接続の設計（作成中。今は URL のサーバーの道具とリソースまで）
+- [docs/mcp.md](mcp.md) — MCP 接続の設計（作成中。今は道具とリソースまで。OAuth はまだ）

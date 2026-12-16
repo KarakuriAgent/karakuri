@@ -70,6 +70,8 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 
 種類 `mcp-http`（作成中）の `config` は、`{"url":"...","auth":"none"}` か `{"url":"...","auth":"token","header"?}`（値は `secrets/token`）です。`header` を省略すると `Authorization: Bearer` で送ります。トークンを使うときは https が必要です（localhost を除く）。
 
+種類 `mcp-command`（作成中）の `config` は `{"server":"名前"}` です。名前は `~/.karakuri/mcp.json` の `mcpServers` に書いたもので、`/v1/tool-kinds` の `options` で返します。コマンドの内容は API からは登録も取得もできません。
+
 ### スキル（手順書）
 
 | メソッド | パス | 説明 |

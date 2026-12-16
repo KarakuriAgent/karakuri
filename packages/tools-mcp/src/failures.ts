@@ -25,6 +25,9 @@ const notSent = (e: unknown) => [...causes(e)].some((x) => typeof x.code === "st
 /** サーバーが理由を付けて断ったもの。接続は生きている */
 export const isRefusal = (e: unknown): e is ProtocolError => e instanceof ProtocolError;
 
+/** まだ答えられない種類の頼みごとをされた */
+export class NeedsInput extends Error {}
+
 const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 const AUTH = (name: string) => `「${name}」が認証を受け付けませんでした。操作は実行されていません。設定の「道具」で認証を確かめるよう、ユーザーに伝えてください`;
@@ -53,7 +56,7 @@ export function checkFailure(e: unknown): string {
 /** 呼び出しを送るところか、その後で失敗した */
 export function callFailure(name: string, e: unknown): ToolResult {
   if (isRefusal(e)) return fail(`「${name}」がエラーを返しました（${e.code}）。${externalText(e.message)}`);
-  if (e instanceof SdkError && e.code === SdkErrorCode.UnsupportedResultType) return fail(`「${name}」が途中で追加の入力を求めましたが、まだ対応していません。操作は完了していません`);
+  if (e instanceof NeedsInput) return fail(`「${name}」が途中で追加の入力を求めましたが、まだ対応していません。操作は完了していません`);
   const status = httpStatus(e);
   if (status === 401) return fail(AUTH(name));
   if (status === 403) return fail(SCOPE);

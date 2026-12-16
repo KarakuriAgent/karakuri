@@ -1,4 +1,5 @@
-import { Client, type ClientOptions, SdkHttpError, SSEClientTransport, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
+import { Client, type ClientOptions, type Root, SdkHttpError, SSEClientTransport, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
+import { StdioClientTransport, type StdioServerParameters } from "@modelcontextprotocol/client/stdio";
 import { httpStatus } from "./failures.js";
 
 /** 結果の形は確かめない。実行は済んでいるので、失敗に見せるとやり直しを招く */
@@ -17,62 +18,77 @@ export interface HttpTarget {
 export interface Connection {
   client: Client;
   close(): Promise<void>;
+  /** サーバーに伝える作業場所 */
+  readonly roots?: Root[];
   /** 古い仕様で、サーバーがセッションを覚えている */
   readonly session: boolean;
 }
 
-const newClient = () =>
-  new Client(
+async function start(transport: Transport, o: { timeout: number; probeMs?: number; roots?: Root[] }): Promise<Connection> {
+  const { roots } = o;
+  const client = new Client(
     { name: "karakuri", version: "0.1.0" },
-    { versionNegotiation: { mode: "auto" }, inputRequired: { autoFulfill: false }, jsonSchemaValidator: acceptAll, logger: quiet },
+    {
+      versionNegotiation: { mode: "auto", ...(o.probeMs ? { probe: { timeoutMs: o.probeMs } } : {}) },
+      inputRequired: { autoFulfill: false },
+      jsonSchemaValidator: acceptAll,
+      logger: quiet,
+      ...(roots ? { capabilities: { roots: {} } } : {}),
+    },
   );
-
-/** つなぐだけで、覚えておかない */
-export async function openConnection(target: HttpTarget): Promise<Connection> {
-  const url = new URL(target.url);
-  const requestInit = { headers: target.headers };
-  const start = async (transport: Transport) => {
-    const client = newClient();
-    try {
-      await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
-      return {
-        client,
-        get session() {
-          return !!transport.sessionId;
-        },
-        close: async () => {
-          // 古い仕様のサーバーに、覚えているものを捨てさせる
-          if (transport instanceof StreamableHTTPClientTransport && transport.sessionId) {
-            await Promise.race([transport.terminateSession().catch(() => {}), new Promise((r) => setTimeout(r, 2_000).unref())]);
-          }
-          await client.close().catch(() => {});
-        },
-      };
-    } catch (e) {
-      await client.close().catch(() => {});
-      throw e;
-    }
-  };
+  if (roots) client.setRequestHandler("roots/list", () => ({ roots }));
   try {
-    return await start(new StreamableHTTPClientTransport(url, { requestInit }));
+    await client.connect(transport, { timeout: o.timeout });
+  } catch (e) {
+    await client.close().catch(() => {});
+    throw e;
+  }
+  return {
+    client,
+    ...(roots ? { roots } : {}),
+    get session() {
+      return !!transport.sessionId;
+    },
+    close: async () => {
+      // 古い仕様のサーバーに、覚えているものを捨てさせる
+      if (transport instanceof StreamableHTTPClientTransport && transport.sessionId) {
+        await Promise.race([transport.terminateSession().catch(() => {}), new Promise((r) => setTimeout(r, 2_000).unref())]);
+      }
+      await client.close().catch(() => {});
+    },
+  };
+}
+
+export async function openHttp(target: HttpTarget): Promise<Connection> {
+  const url = new URL(target.url);
+  const o = { requestInit: { headers: target.headers } };
+  try {
+    return await start(new StreamableHTTPClientTransport(url, o), { timeout: CONNECT_TIMEOUT_MS });
   } catch (e) {
     const status = httpStatus(e);
     if (status !== 400 && status !== 404 && status !== 405) throw e;
     // 古い方式しか話せないサーバー。こちらもだめなら、最初の理由を伝える
-    return start(new SSEClientTransport(url, { requestInit })).catch(() => {
+    return start(new SSEClientTransport(url, o), { timeout: CONNECT_TIMEOUT_MS }).catch(() => {
       throw e;
     });
   }
 }
 
+/** 新しい仕様かを確かめる間だけ、もう 1 つ起動する（SDK の動き）。npx の初回は遅いので長めに待つ */
+export const openCommand = (p: StdioServerParameters, roots: Root[], onStderr: (chunk: string) => void): Promise<Connection> => {
+  const transport = new StdioClientTransport({ ...p, stderr: "pipe" });
+  transport.stderr?.on("data", (c: Buffer) => onStderr(c.toString("utf8")));
+  return start(transport, { timeout: 40_000, probeMs: 15_000, roots });
+};
+
 /** 提供元ごとに 1 本。使うときにつなぎ、切れたら次の呼び出しでつなぎ直す */
 export class Connections {
   private readonly live = new Map<string, Promise<Connection>>();
 
-  get(id: string, target: () => Promise<HttpTarget>): Promise<Connection> {
+  get(id: string, open: () => Promise<Connection>): Promise<Connection> {
     const cur = this.live.get(id);
     if (cur) return cur;
-    const next = target().then(openConnection);
+    const next = open();
     this.live.set(id, next);
     const forget = () => {
       if (this.live.get(id) === next) this.live.delete(id);

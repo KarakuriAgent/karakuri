@@ -33,7 +33,7 @@ import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools } from "@karakuri/tools-basic";
 import { commandTools } from "@karakuri/tools-command";
-import { mcpHttpTools } from "@karakuri/tools-mcp";
+import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
 import { webTools } from "@karakuri/tools-web";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
@@ -72,8 +72,8 @@ export interface ContainerOverrides {
 /** コマンドから常に隠す場所。ソースも、書き換えられると次の起動で囲いの外のコードとして動くため */
 function protectedPaths(cfg: ServerConfig): string[] {
   const db = cfg.dbPath === ":memory:" ? [] : ["", "-wal", "-shm", "-journal"].map((x) => resolve(cfg.dbPath + x));
-  // スキルを選んだ Bot では、dataDir は skills を除く中身に分かれる。鍵は、まだなくても必ず入れる
-  return [resolve(cfg.dataDir), resolve(cfg.dataDir, "master.key"), ...db, fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, "")];
+  // スキルを選んだ Bot では、dataDir は skills を除く中身に分かれる。鍵と mcp.json（起動するコマンドを決める）は、まだなくても必ず入れる
+  return [resolve(cfg.dataDir), resolve(cfg.dataDir, "master.key"), resolve(cfg.dataDir, "mcp.json"), ...db, fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, "")];
 }
 
 export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): Container {
@@ -89,7 +89,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const tools = new ToolService({
     stores,
     skills,
-    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), mcpHttpTools(), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
+    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), mcpHttpTools(), mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
     clock: systemClock,
     logger,
   });
