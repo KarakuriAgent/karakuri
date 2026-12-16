@@ -2,6 +2,7 @@ import { conflict, invalid, notFound, upstream } from "../domain/errors.js";
 import type { AgentInput, ModelInput, ProviderInput } from "../domain/schemas.js";
 import type { AgentProfile, ModelConfig, ProviderConfig, Settings } from "../domain/types.js";
 import type { ModelCatalog, Stores } from "../ports/index.js";
+import { defaultTimezone } from "./message-format.js";
 import { makeApiKeyResolver, providerSecretRef } from "./spec-builder.js";
 
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
@@ -139,8 +140,22 @@ export class ConfigService {
   async putModel(input: ModelInput, idOverride?: string): Promise<ModelConfig> {
     await this.getProvider(input.providerId);
     const id = idOverride ?? input.id ?? modelInternalId(input.providerId, input.modelId);
-    const model: ModelConfig = { ...input, id };
-    return this.stores.models.upsert(model);
+    const { thinking: wanted, ...rest } = input;
+    const thinking = wanted === undefined ? (await this.stores.models.get(id))?.thinking : (wanted ?? undefined);
+    return this.stores.models.upsert({ ...rest, id, ...(thinking ? { thinking, reasoning: true } : {}) });
+  }
+
+  /** 思考の切り替え方を調べて、見つかれば保存する */
+  async detectThinking(id: string) {
+    const model = await this.getModel(id);
+    const provider = await this.getProvider(model.providerId);
+    if (provider.kind !== "openai-completions") throw invalid("思考の切り替え方の判定は、OpenAI 互換（openai-completions）のモデルだけに使えます");
+    if (model.compat?.thinkingFormat) throw invalid("compat.thinkingFormat が設定されているモデルです。判定するには先に消してください");
+    const apiKey = await makeApiKeyResolver(provider, this.stores.secrets, this.env)();
+    const r = await this.catalog.detectThinking(provider, model, apiKey);
+    if (!r.thinking && r.tried.every((t) => t.error)) throw upstream(`モデルの応答を得られませんでした: ${r.tried[0]?.error}`);
+    if (r.thinking) await this.stores.models.upsert({ ...(await this.getModel(id)), thinking: r.thinking, reasoning: true });
+    return r;
   }
 
   async deleteModel(id: string): Promise<void> {
@@ -183,13 +198,14 @@ export class ConfigService {
 
   async getSettings(): Promise<Settings> {
     const chat = await this.getChatAgent();
-    return { ...(await this.stores.settings.get()), ...(chat ? { defaultAgentId: chat.id } : {}) };
+    return { timezone: defaultTimezone(), ...(await this.stores.settings.get()), ...(chat ? { defaultAgentId: chat.id } : {}) };
   }
 
-  async updateSettings(patch: Pick<Settings, "defaultAgentId">): Promise<Settings> {
+  async updateSettings(patch: Pick<Settings, "defaultAgentId" | "timezone">): Promise<Settings> {
     if (patch.defaultAgentId && patch.defaultAgentId !== (await this.getChatAgent())?.id) {
       throw invalid("チャット用エージェントは 1 体で固定です。モデルやプロンプトを変えるには、そのエージェントを編集してください");
     }
+    if (patch.timezone) await this.stores.settings.update({ timezone: patch.timezone });
     return this.getSettings();
   }
 }

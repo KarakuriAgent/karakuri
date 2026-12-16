@@ -28,12 +28,12 @@ export class RunChannel {
     if (this.finished) return;
     this.events.push(e);
     for (const l of this.listeners) l(e);
-    this.onPublish?.(e);
     if (isTerminalEvent(e)) {
       this.finished = true;
       this.finishedAt = Date.now();
       this.listeners.clear();
     }
+    this.onPublish?.(e);
   }
 
   /** 過去分をリプレイしてから、終端イベントまでライブで流す */
@@ -62,15 +62,19 @@ export class RunChannel {
   }
 }
 
+/** 実行中の操作。準備中は中断だけできる */
+export type RunControl = Pick<RunHandle, "abort" | "steer">;
+
 interface ActiveRun {
   channel: RunChannel;
-  handle?: RunHandle;
+  handle?: RunControl;
 }
 
 /** 実行中の run を管理する。セッションごとに同時実行は 1 本まで */
 export class RunRegistry {
   private readonly bySession = new Map<string, ActiveRun>();
   private readonly byRun = new Map<string, ActiveRun>();
+  private readonly idleWaiters = new Set<() => void>();
 
   constructor(
     private readonly hub?: EventHub,
@@ -81,13 +85,18 @@ export class RunRegistry {
     this.gc();
     const cur = this.bySession.get(sessionId);
     if (cur && !cur.channel.isFinished) throw busy(`セッション '${sessionId}' は実行中です（run ${cur.channel.runId}）`);
-    const run: ActiveRun = { channel: new RunChannel(runId, sessionId, (event) => this.hub?.publish({ sessionId, agentId, event })) };
+    const run: ActiveRun = {
+      channel: new RunChannel(runId, sessionId, (event) => {
+        this.hub?.publish({ sessionId, agentId, event });
+        if (isTerminalEvent(event)) this.notifyIdle();
+      }),
+    };
     this.bySession.set(sessionId, run);
     this.byRun.set(runId, run);
     return run.channel;
   }
 
-  attach(runId: string, handle: RunHandle): void {
+  attach(runId: string, handle: RunControl): void {
     const run = this.byRun.get(runId);
     if (run) run.handle = handle;
   }
@@ -119,6 +128,29 @@ export class RunRegistry {
     if (!cur || cur.channel.isFinished || !cur.handle) return false;
     cur.handle.abort();
     return true;
+  }
+
+  /** どのチャットも実行中でなくなるまで待つ（signal で打ち切れる） */
+  async whenIdle(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted && this.isBusy()) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          this.idleWaiters.delete(done);
+          signal.removeEventListener("abort", done);
+          resolve();
+        };
+        this.idleWaiters.add(done);
+        signal.addEventListener("abort", done);
+      });
+    }
+  }
+
+  private isBusy(): boolean {
+    return [...this.bySession.values()].some((r) => !r.channel.isFinished);
+  }
+
+  private notifyIdle(): void {
+    if (!this.isBusy()) for (const w of [...this.idleWaiters]) w();
   }
 
   /** 終了済みチャネルを保持期間後に捨てる */

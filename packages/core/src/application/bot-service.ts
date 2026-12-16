@@ -1,9 +1,12 @@
-import { conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
+import { busy, conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
 import type { AgentProfile, ChatMessage, InboxItem, MessageAuthor, RunEvent, Session, UserInput } from "../domain/types.js";
-import type { Clock, IdGenerator, Logger, Stores, ToolResult, ToolSpec } from "../ports/index.js";
+import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
+import { planContext } from "./context-window.js";
 import type { EventHub } from "./event-hub.js";
-import type { RunExecutor, StartedRun } from "./run-executor.js";
+import { forModel } from "./message-format.js";
+import type { MemoryService } from "./memory-service.js";
+import type { PreparedRun, RunExecutor, StartedRun } from "./run-executor.js";
 import type { RunRegistry } from "./run-registry.js";
 import type { SpecExtras } from "./spec-builder.js";
 
@@ -13,7 +16,9 @@ const MAX_MESSAGE_CHARS = 16_000;
 
 export interface BotServiceDeps {
   stores: Stores;
+  engine: AgentEngine;
   executor: RunExecutor;
+  memory: MemoryService;
   runs: RunRegistry;
   hub: EventHub;
   ids: IdGenerator;
@@ -47,6 +52,10 @@ export class BotService {
   /** 送信可否の判定から保存までを直列化する（並列のツール呼び出しで上限を超えないように） */
   private readonly sendLock = new KeyedLock();
   private readonly active = new Map<string, ActiveRun>();
+  /** 返信の後に裏で動く記憶の更新。実行中とは扱わず、新しい実行が始まるときに中断する */
+  private readonly maintenance = new Map<string, AbortController>();
+  /** 裏の更新は、全体で同時に 1 つだけ */
+  private readonly background = new KeyedLock();
 
   constructor(private readonly d: BotServiceDeps) {}
 
@@ -77,6 +86,7 @@ export class BotService {
     if (!a) throw notFound("agent", id);
     if (a.kind === "chat") throw conflict("チャット用エージェントは削除できません");
     await this.lock.run(id, async () => {
+      this.cancelMaintenance(id);
       await this.stopAndSettle(id);
       await this.d.stores.agents.delete(id);
       for (const item of await this.d.stores.inbox.listOpen(id)) await this.settle(item, { error: "宛先の Bot が削除されました" });
@@ -86,6 +96,7 @@ export class BotService {
         await this.d.stores.sessions.delete(chat.id);
       }
       await this.d.stores.inbox.deleteByAgent(id);
+      await this.d.memory.deleteAll(id);
     });
   }
 
@@ -125,7 +136,7 @@ export class BotService {
       await this.save([item]);
 
       // 会話に入る前に実行が終わったら queued のまま残り、次の実行になる
-      if (this.d.runs.steer(chat.id, id, input)) return { inboxId: id, status: "steering", runId: this.d.runs.activeRunOf(chat.id)?.runId };
+      if (await this.d.executor.steer(chat.id, id, input, item.createdAt)) return { inboxId: id, status: "steering", runId: this.d.runs.activeRunOf(chat.id)?.runId };
 
       const started = await this.startNext(botId);
       if (started?.itemId !== id) return { inboxId: id, status: "queued" };
@@ -143,12 +154,28 @@ export class BotService {
     return { aborted: this.d.runs.abort(chat.id), runId };
   }
 
-  /** 会話を最初からにする。Bot の設定と順番待ちのメッセージは残る */
+  /** すぐに記憶を更新して、会話を切り詰める。返信後の自動更新と同じく裏で動く */
+  async refreshMemory(botId: string): Promise<void> {
+    await this.lock.run(botId, async () => {
+      const bot = await this.getBot(botId);
+      if (this.active.has(botId)) throw busy(`Bot '${botId}' は実行中です`);
+      const chat = await this.ensureChat(botId);
+      if (!(await this.prepare(bot, chat.id)).history.length) throw invalid("会話がまだありません");
+      this.cancelMaintenance(botId);
+      this.maintain(botId, "manual");
+    });
+  }
+
+  /** 会話を最初からにする。今やっていることの記憶も外れる。Bot の設定と順番待ちのメッセージは残る */
   async reset(botId: string): Promise<void> {
     await this.lock.run(botId, async () => {
       const chat = await this.ensureChat(botId);
+      this.cancelMaintenance(botId);
       await this.stopAndSettle(botId);
       await this.d.stores.messages.deleteBySession(chat.id);
+      const { context: _old, ...rest } = (await this.findChat(botId)) ?? chat;
+      await this.d.stores.sessions.upsert({ ...rest, updatedAt: this.now() });
+      await this.d.memory.clear(botId);
       this.d.hub.publish({ agentId: botId, event: { type: "chat.reset", sessionId: chat.id } });
     });
     this.kick(botId);
@@ -169,10 +196,13 @@ export class BotService {
 
   // ── 実行 ───────────────────────────────────────────────
 
-  /** 待たずに次の実行を始める */
+  /** 待たずに次の実行を始める。なければ、必要に応じて記憶を更新する */
   private kick(botId: string): void {
     this.lock
       .run(botId, () => this.startNext(botId))
+      .then((started) => {
+        if (!started) this.maintain(botId, "auto");
+      })
       .catch((e) => this.d.logger.error("bot dispatch failed", { botId, error: String(e) }));
   }
 
@@ -187,6 +217,7 @@ export class BotService {
     const chat = await this.ensureChat(botId);
     const item: InboxItem = { ...next, status: "running" };
     const active: ActiveRun = { item };
+    this.cancelMaintenance(botId); // 返信を優先する。更新は次の返信の後にやり直す
     this.active.set(botId, active);
     try {
       await this.save([item]);
@@ -195,7 +226,14 @@ export class BotService {
         agent: bot,
         input: { text: item.text, images: item.images },
         author: item.author,
-        extras: await this.messagingExtras(bot, item),
+        receivedAt: item.createdAt,
+        extras: () => this.extras(bot, item),
+        fit: {
+          needed: (p, text) => planContext({ ...p, context: p.session.context }, text).hard,
+          run: async (signal, prepare) => {
+            await this.d.memory.updateFromChat({ agentId: botId, trigger: "forced", prepare, signal, commit: (apply) => apply() });
+          },
+        },
         onInputConsumed: (id) => this.consume(id, active),
       });
       active.run = run;
@@ -220,12 +258,12 @@ export class BotService {
   }
 
   /** steer した入力が会話に入った */
-  private async consume(inboxId: string, active: ActiveRun): Promise<UserInput | undefined> {
+  private async consume(inboxId: string, active: ActiveRun): Promise<{ input: UserInput; receivedAt: string } | undefined> {
     const item = await this.d.stores.inbox.get(inboxId);
     if (!item || item.status !== "queued") return undefined;
     const { images, ...rest } = item;
     await this.save([{ ...rest, status: "done", runId: active.run?.runId }]);
-    return { text: item.text, images };
+    return { input: { text: item.text, images }, receivedAt: item.createdAt };
   }
 
   /** 結果を記録し、必要なら送信元に返信する（同じトランザクション） */
@@ -268,9 +306,77 @@ export class BotService {
     return this.d.clock.now().toISOString();
   }
 
+  // ── 記憶 ───────────────────────────────────────────────
+
+  /** 普段の返信でも記憶の更新でも、まったく同じプロンプトになるようにする（キャッシュを使うため） */
+  private async extras(bot: AgentProfile, current?: InboxItem): Promise<SpecExtras> {
+    const messaging = await this.messagingExtras(bot, current);
+    const memory = await this.d.memory.prompt(bot.id);
+    return { ...messaging, prompt: [messaging.prompt, memory].filter(Boolean).join("\n\n") };
+  }
+
+  private prepare(bot: AgentProfile, sessionId: string): Promise<PreparedRun> {
+    return this.d.executor.prepare({ sessionId, agent: bot, extras: () => this.extras(bot) });
+  }
+
+  private cancelMaintenance(botId: string): void {
+    this.maintenance.get(botId)?.abort();
+    this.maintenance.delete(botId);
+  }
+
+  /** 会話が長くなっていれば（manual なら必ず）、裏で記憶を更新して切り詰める */
+  private maintain(botId: string, trigger: "auto" | "manual"): void {
+    if (this.active.has(botId) || this.maintenance.has(botId)) return;
+    const ac = new AbortController();
+    const { signal } = ac;
+    this.maintenance.set(botId, ac);
+    this.background
+      .run("memory", async () => {
+        await this.d.runs.whenIdle(signal);
+        if (signal.aborted) return;
+        const bot = await this.d.stores.agents.get(botId);
+        const chat = await this.findChat(botId);
+        if (bot?.kind !== "bot" || !chat) return;
+        if (trigger === "auto") {
+          const p = await this.prepare(bot, chat.id);
+          if (!planContext({ ...p, context: p.session.context }).soft) return;
+        }
+        const result = await this.d.memory.updateFromChat({
+          agentId: botId,
+          trigger,
+          signal,
+          prepare: () => this.prepare(bot, chat.id),
+          // ロックの中で確かめるので、実行の開始と重ならない
+          commit: (apply) => this.lock.run(botId, async () => (signal.aborted || this.active.has(botId) ? false : apply())),
+        });
+        if (result === "applied") await this.warmUp(await this.prepare(bot, chat.id), signal);
+      })
+      .catch((e) => this.d.logger.error("memory maintenance failed", { botId, error: String(e) }))
+      .finally(() => {
+        if (this.maintenance.get(botId) === ac) this.maintenance.delete(botId);
+      });
+  }
+
+  /** 切り詰めた後の会話を先に読み込ませ、次の返信を待たせない。料金のかからないローカルのモデルだけ */
+  private async warmUp(p: PreparedRun, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !isLoopback(p.spec.provider.baseUrl)) return;
+    const handle = this.d.engine.start({
+      runId: this.d.ids.next("wrm"),
+      sessionId: p.session.id,
+      spec: { ...p.spec, params: { ...p.spec.params, maxTokens: 1 }, hooks: {} },
+      history: p.history.map((m) => forModel(m, p.timezone)),
+      input: { text: "<message" },
+    });
+    const onAbort = () => handle.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    await handle.done; // 失敗しても、次の返信で読み込まれるだけ
+    signal.removeEventListener("abort", onAbort);
+  }
+
   // ── Bot 間の送信 ───────────────────────────────────────
 
-  private async messagingExtras(bot: AgentProfile, current: InboxItem): Promise<SpecExtras> {
+  private async messagingExtras(bot: AgentProfile, current?: InboxItem): Promise<SpecExtras> {
     if (!canMessage(bot)) return {};
     const peers = (await this.listBots()).filter((b) => b.id !== bot.id && canMessage(b));
     if (!peers.length) return {};
@@ -286,7 +392,7 @@ export class BotService {
     };
   }
 
-  private messageTool(bot: AgentProfile, current: InboxItem): ToolSpec {
+  private messageTool(bot: AgentProfile, current?: InboxItem): ToolSpec {
     return {
       name: "message_agent",
       label: "Bot にメッセージ",
@@ -304,6 +410,7 @@ export class BotService {
       execute: async (args) => {
         const a = args as { target: string; message: string; expects_reply?: boolean };
         try {
+          if (!current) throw invalid("今は送信できません");
           const to = await this.sendLock.run("send", () => this.sendToBot(bot, current, a.target, a.message, a.expects_reply ?? true));
           return text(
             a.expects_reply === false ? `${to.name} に送信しました。返信は届きません。` : `${to.name} に送信しました。返信は後で届くので、待たずにこのターンを終えてください。`,
@@ -339,15 +446,23 @@ export class BotService {
       throw invalid(`Bot 同士のやりとりが上限（${MAX_CHAIN_MESSAGES} 件）に達しました。再試行せず、今の状況をまとめて終えてください`);
     }
     if (chain.some((i) => i.agentId === to.id && i.author.type === "agent" && i.author.agentId === from.id && !i.author.reply && i.text === body)) {
-      throw invalid("同じ相手に同じ内容をすでに送っています");
+      throw invalid("同じ内容は送信済みです。もう一度送る必要はありません。返信は後で届くので、ツールを使わずにこのターンを終えてください");
     }
 
-    const author: MessageAuthor = { type: "agent", agentId: from.id, name: from.name, reply: false };
+    const author: MessageAuthor = { type: "agent", agentId: from.id, name: from.name, reply: false, expectsReply };
     await this.save([
       { id: this.d.ids.next("inb"), agentId: to.id, author, text: body, status: "queued", expectsReply, chainId: current.chainId, createdAt: this.now() },
     ]);
     this.kick(to.id);
     return to;
+  }
+}
+
+function isLoopback(url: string): boolean {
+  try {
+    return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(url).hostname);
+  } catch {
+    return false;
   }
 }
 

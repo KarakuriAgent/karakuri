@@ -8,6 +8,7 @@ import {
   consoleLogger,
   EventHub,
   LocalProviderSeeder,
+  MemoryService,
   randomIds,
   RunExecutor,
   RunRegistry,
@@ -34,6 +35,7 @@ export interface Container {
   config: ConfigService;
   chat: ChatService;
   bots: BotService;
+  memory: MemoryService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
@@ -70,8 +72,9 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const runs = new RunRegistry(hub);
   const common = { stores, runs, ids: randomIds, clock: systemClock, logger };
   const executor = new RunExecutor({ ...common, engine, specBuilder });
+  const memory = new MemoryService({ ...common, engine, hub });
   const chat = new ChatService({ ...common, executor });
-  const bots = new BotService({ ...common, executor, hub });
+  const bots = new BotService({ ...common, engine, executor, memory, hub });
   const seeder = new LocalProviderSeeder(stores, config, logger);
 
   const auth = new OidcAuth(
@@ -85,5 +88,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, hub, seeder, auth };
 }

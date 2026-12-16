@@ -1,4 +1,6 @@
-import type { ChatMessage, InboxItem, InboxRepo, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores } from "@karakuri/core";
+import type { ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores } from "@karakuri/core";
+
+import { MAX_MEMORY_REVISIONS } from "@karakuri/core";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -77,6 +79,35 @@ class MemoryInboxRepo implements InboxRepo {
   }
 }
 
+class MemoryBotMemoryRepo implements BotMemoryRepo {
+  private readonly items = new Map<string, MemoryItem>();
+  private revisions: MemoryRevision[] = [];
+  constructor(private readonly sessions: SessionRepo) {}
+  async listItems(agentId: string, status?: MemoryItem["status"]) {
+    return [...this.items.values()].filter((i) => i.agentId === agentId && (!status || i.status === status)).map(clone);
+  }
+  async listRevisions(agentId: string) {
+    return this.revisions.filter((r) => r.agentId === agentId).map(clone).reverse();
+  }
+  async apply(c: Parameters<BotMemoryRepo["apply"]>[0]) {
+    for (const i of c.items) this.items.set(i.id, clone(i));
+    if (c.revision) {
+      this.revisions.push(clone(c.revision));
+      const keep = new Set(this.revisions.filter((r) => r.agentId === c.agentId).slice(-MAX_MEMORY_REVISIONS));
+      this.revisions = this.revisions.filter((r) => r.agentId !== c.agentId || keep.has(r));
+    }
+    if (c.context) {
+      const { sessionId, ...context } = c.context;
+      const s = await this.sessions.get(sessionId);
+      if (s) await this.sessions.upsert({ ...s, context });
+    }
+  }
+  async deleteByAgent(agentId: string) {
+    for (const i of [...this.items.values()]) if (i.agentId === agentId) this.items.delete(i.id);
+    this.revisions = this.revisions.filter((r) => r.agentId !== agentId);
+  }
+}
+
 class MemorySettingsRepo implements SettingsRepo {
   private value: Settings = {};
   async get() {
@@ -107,11 +138,13 @@ class MemorySecretStore implements SecretStore {
 }
 
 export function createMemoryStores(): Stores {
+  const sessions = new MemorySessionRepo();
   return {
     providers: new MemoryRepo(),
     models: new MemoryRepo(),
     agents: new MemoryRepo(),
-    sessions: new MemorySessionRepo(),
+    sessions,
+    memory: new MemoryBotMemoryRepo(sessions),
     messages: new MemoryMessageRepo(),
     inbox: new MemoryInboxRepo(),
     settings: new MemorySettingsRepo(),

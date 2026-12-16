@@ -27,7 +27,7 @@ const cfg: ServerConfig = {
 function setup(fetchFn?: typeof fetch) {
   const authSessions = new MemoryAuthSessionStore();
   const c = createContainer(cfg, { stores: createMemoryStores(), authSessions, logger: silent, catalog: new PiModelCatalog(fetchFn) });
-  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
   // ログイン済みのセッションを直接作る（OIDC のフローは oidc.test.ts で確認）
   const login = authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
@@ -89,7 +89,7 @@ describe("karakuri API (faux provider)", () => {
 
     faux.setResponses([
       (ctx) => {
-        expect(ctx.systemPrompt).toBe("be nice");
+        expect(ctx.systemPrompt).toMatch(/^be nice\n\n# メッセージの形式/);
         return fauxAssistantMessage([fauxThinking("hmm"), fauxText("こんにちは！")]);
       },
       (ctx) => {

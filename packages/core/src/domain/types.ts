@@ -4,6 +4,18 @@
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
+/**
+ * 思考の切り替え方（OpenAI 互換サーバー用）
+ * effort: reasoning_effort / toggle: enable_thinking / template: chat_template_kwargs.enable_thinking
+ */
+export type ThinkingControl = "effort" | "toggle" | "template";
+
+export interface ThinkingConfig {
+  control: ThinkingControl;
+  /** effort のときだけ。レベルごとに送る値。null は非対応。省略したレベルはその名前のまま送る（off は "none"） */
+  levels?: Partial<Record<ThinkingLevel, string | null>>;
+}
+
 /** LLM の接続先 */
 export interface ProviderConfig {
   id: string;
@@ -18,7 +30,7 @@ export interface ProviderConfig {
   apiKeyEnv?: string;
   headers?: Record<string, string>;
   /** discover で登録するモデルの既定値（ローカルサーバー向け） */
-  modelDefaults?: Partial<Pick<ModelConfig, "contextWindow" | "maxTokens" | "reasoning" | "input" | "compat">>;
+  modelDefaults?: Partial<Pick<ModelConfig, "contextWindow" | "maxTokens" | "reasoning" | "input" | "compat" | "thinking">>;
   /** 起動時の自動登録で作られたもの */
   autoSeeded?: boolean;
 }
@@ -34,6 +46,8 @@ export interface ModelConfig {
   contextWindow: number;
   maxTokens: number;
   reasoning: boolean;
+  /** 思考のオン・オフと強さの伝え方。あれば reasoning は常に true */
+  thinking?: ThinkingConfig;
   input: ("text" | "image")[];
   /** エンジン固有の互換設定（pi-ai の compat にそのまま渡す） */
   compat?: Record<string, unknown>;
@@ -76,6 +90,8 @@ export interface Settings {
   defaultAgentId?: string;
   /** 自動登録済みのローカルプロバイダー（削除後に再登録しないため） */
   seededProviders?: string[];
+  /** モデルに渡す日時のタイムゾーン（IANA 名）。既定はサーバーのもの */
+  timezone?: string;
 }
 
 export interface Session {
@@ -84,6 +100,8 @@ export interface Session {
   kind: AgentKind;
   agentId: string;
   title?: string;
+  /** Bot Chat だけ。モデルに渡す会話の先頭（それより前も DB には残る） */
+  context?: { startMessageId: string; trimmedAt: string };
   createdAt: string;
   updatedAt: string;
 }
@@ -109,7 +127,7 @@ export interface Usage {
 /** role: "user" のメッセージを書いた相手 */
 export type MessageAuthor =
   | { type: "user" }
-  | { type: "agent"; agentId: string; name: string; /** 依頼への返信か */ reply: boolean };
+  | { type: "agent"; agentId: string; name: string; /** 依頼への返信か */ reply: boolean; /** 返信を待っているか */ expectsReply?: boolean };
 
 export interface ChatMessage {
   id: string;
@@ -128,6 +146,8 @@ export interface ChatMessage {
   /** エンジン固有の元データ。同じエンジンなら完全に復元できるよう保持する */
   native?: { engine: string; payload: unknown };
   createdAt: string;
+  /** karakuri が受け取った日時。順番待ちなどで createdAt とずれる。省略時は createdAt */
+  receivedAt?: string;
 }
 
 export interface UserInput {
@@ -155,6 +175,57 @@ export interface InboxItem {
   createdAt: string;
 }
 
+// ── 中期記憶（Bot が今やっていること） ─────────────────────
+
+export interface MemoryItem {
+  id: string;
+  agentId: string;
+  text: string;
+  /** 日付だけなら YYYY-MM-DD、時刻があれば時差つきの YYYY-MM-DDTHH:mm+09:00 */
+  due?: string;
+  /** 根拠の引用。ユーザーが足した項目では空 */
+  quote: string;
+  sourceMessageId?: string;
+  status: "active" | "archived";
+  archivedReason?: "done" | "stale" | "overflow" | "user" | "reset" | "restored";
+  /** ユーザーが最後に編集した日時 */
+  editedAt?: string;
+  /** 最後に根拠が確認できた日時 */
+  confirmedAt: string;
+  /** 続けて話題に出なかった更新の回数 */
+  missedUpdates: number;
+  createdAt: string;
+}
+
+export interface MemoryOp {
+  op: "add" | "update" | "remove";
+  id?: string;
+  text?: string;
+  due?: string | null;
+  quote: string;
+}
+
+export interface RejectedMemoryOp {
+  /** モデルが出したまま */
+  op: unknown;
+  reason: string;
+}
+
+/** 記憶の更新の記録 */
+export interface MemoryRevision {
+  id: string;
+  agentId: string;
+  trigger: "auto" | "forced" | "manual" | "restore";
+  status: "applied" | "failed";
+  error?: string;
+  accepted: MemoryOp[];
+  rejected: RejectedMemoryOp[];
+  /** 更新前の項目（restore で戻す先） */
+  before: MemoryItem[];
+  durationMs: number;
+  createdAt: string;
+}
+
 // ── 実行イベント ────────────────────────────────────────────
 
 export type RunEvent =
@@ -177,7 +248,10 @@ export type RunEventType = RunEvent["type"];
 export type ServerEvent =
   | { sessionId: string; agentId: string; event: RunEvent }
   | { agentId: string; event: { type: "inbox.updated"; item: InboxItem } }
-  | { agentId: string; event: { type: "chat.reset"; sessionId: string } };
+  | { agentId: string; event: { type: "chat.reset"; sessionId: string } }
+  | { agentId: string; event: { type: "memory.updating" } }
+  | { agentId: string; event: { type: "memory.updated"; revisionId?: string } }
+  | { agentId: string; event: { type: "memory.failed"; error: string } };
 
 export const emptyUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, costUsd: 0 });
 

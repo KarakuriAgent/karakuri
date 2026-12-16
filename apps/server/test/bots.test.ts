@@ -31,7 +31,7 @@ const cfg: ServerConfig = {
 function setup(stores: Stores) {
   const authSessions = new MemoryAuthSessionStore();
   const c = createContainer(cfg, { stores, authSessions, logger: silent });
-  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
   const login = authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
   const request = async (method: string, path: string, body?: unknown) =>
     app.request(path, {
@@ -139,8 +139,8 @@ describe.each([
       // 以降は alice の続きと bob の実行が並行するので、内容で判定する
       ...Array.from({ length: 3 }, () => (ctx: any) => {
         const last = textOf(ctx.messages.at(-1));
-        if (last.includes("(id: alice) からのメッセージ")) return fauxAssistantMessage("調査結果");
-        if (last.includes("(id: bob) からの返信")) return fauxAssistantMessage("ユーザーへの報告");
+        if (last.includes('id="alice" name="ALICE" kind="request"')) return fauxAssistantMessage("調査結果");
+        if (last.includes('id="bob" name="BOB" kind="reply"')) return fauxAssistantMessage("ユーザーへの報告");
         return fauxAssistantMessage("依頼しました");
       }),
     ]);
@@ -154,7 +154,7 @@ describe.each([
     faux.setResponses([
       fauxAssistantMessage([sendTo("bob", "x")], { stopReason: "toolUse" }),
       ...Array.from({ length: 3 }, () => (ctx: any) =>
-        textOf(ctx.messages.at(-1)).includes("(id: alice) からのメッセージ")
+        textOf(ctx.messages.at(-1)).includes('id="alice"')
           ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "boom" })
           : fauxAssistantMessage("ok"),
       ),
@@ -172,7 +172,7 @@ describe.each([
         return fauxAssistantMessage("途中");
       },
       (ctx) => {
-        expect(textOf(ctx.messages.at(-1))).toBe("追加");
+        expect(textOf(ctx.messages.at(-1))).toMatch(/^<message from="user" at="[^"]+">\n追加\n<\/message>$/);
         return fauxAssistantMessage("反映");
       },
     ]);

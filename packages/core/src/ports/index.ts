@@ -5,11 +5,15 @@ import type {
   AgentProfile,
   ChatMessage,
   InboxItem,
+  MemoryItem,
+  MemoryRevision,
   ModelConfig,
   ProviderConfig,
   RunEvent,
   Session,
   Settings,
+  ThinkingConfig,
+  ThinkingControl,
   ThinkingLevel,
   Usage,
   UserInput,
@@ -142,6 +146,15 @@ export interface ModelCatalog {
   listModels(catalog: string): Omit<ModelConfig, "id" | "providerId">[];
   /** プロバイダーへ問い合わせてモデル候補を得る（OpenAI 互換の /models など） */
   discover(provider: ProviderConfig, apiKey: string | undefined): Promise<Omit<ModelConfig, "id" | "providerId">[]>;
+  /**
+   * 思考を実際に切り替えられる方式を調べる（短い補完を数回）。
+   * thinking は見つかった方式。どれも効かなければ null
+   */
+  detectThinking(
+    provider: ProviderConfig,
+    model: ModelConfig,
+    apiKey: string | undefined,
+  ): Promise<{ thinking: ThinkingConfig | null; tried: { control: ThinkingControl; off?: boolean; on?: boolean; error?: string }[] }>;
   /** 疎通テスト（短い補完を 1 回） */
   ping(provider: ProviderConfig, model: ModelConfig, apiKey: string | undefined): Promise<{ ok: boolean; latencyMs: number; text?: string; error?: string }>;
 }
@@ -173,6 +186,23 @@ export interface InboxRepo {
   deleteByAgent(agentId: string): Promise<void>;
 }
 
+export interface MemoryRepo {
+  /** 作られた順 */
+  listItems(agentId: string, status?: MemoryItem["status"]): Promise<MemoryItem[]>;
+  /** 新しい順 */
+  listRevisions(agentId: string): Promise<MemoryRevision[]>;
+  /** 項目・履歴・会話の切り詰めを、1 つのトランザクションで保存する。履歴は新しい 50 件だけ残す */
+  apply(change: {
+    agentId: string;
+    items: MemoryItem[];
+    revision?: MemoryRevision;
+    context?: { sessionId: string; startMessageId: string; trimmedAt: string };
+  }): Promise<void>;
+  deleteByAgent(agentId: string): Promise<void>;
+}
+
+export const MAX_MEMORY_REVISIONS = 50;
+
 export interface MessageRepo {
   append(messages: ChatMessage[]): Promise<void>;
   listBySession(sessionId: string): Promise<ChatMessage[]>;
@@ -200,6 +230,7 @@ export interface Stores {
   sessions: SessionRepo;
   messages: MessageRepo;
   inbox: InboxRepo;
+  memory: MemoryRepo;
   settings: SettingsRepo;
   secrets: SecretStore;
 }

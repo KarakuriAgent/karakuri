@@ -8,6 +8,9 @@ import {
   agentInputSchema,
   discoverSchema,
   KarakuriError,
+  memoryCreateSchema,
+  memoryQuerySchema,
+  memoryUpdateSchema,
   messagePageSchema,
   modelInputSchema,
   providerFromCatalogSchema,
@@ -22,6 +25,7 @@ import {
   type ConfigService,
   type EventHub,
   type Logger,
+  type MemoryService,
   type RunChannel,
   type RunEvent,
   type ServerEvent,
@@ -32,6 +36,7 @@ export interface AppDeps {
   config: ConfigService;
   chat: ChatService;
   bots: BotService;
+  memory: MemoryService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -120,6 +125,7 @@ export function createApp(d: AppDeps) {
   // ── models（ID に / を含むのでワイルドカードで受ける） ──
   app.get("/v1/models", async (c) => c.json(await d.config.listModels()));
   app.post("/v1/models", async (c) => c.json(await d.config.putModel(await body(c, modelInputSchema)), 201));
+  app.post("/v1/models/:id{.+}/detect-thinking", async (c) => c.json(await d.config.detectThinking(c.req.param("id"))));
   app.get("/v1/models/:id{.+}", async (c) => c.json(await d.config.getModel(c.req.param("id"))));
   app.put("/v1/models/:id{.+}", async (c) => {
     const b = await body(c, modelInputSchema.omit({ id: true }));
@@ -163,6 +169,22 @@ export function createApp(d: AppDeps) {
   app.post("/v1/bots/:id/chat/abort", async (c) => c.json(await d.bots.abort(c.req.param("id"))));
   app.post("/v1/bots/:id/chat/reset", async (c) => {
     await d.bots.reset(c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  // ── bots の中期記憶（今やっていること） ──────────────
+  const botId = async (c: Context) => (await d.bots.getBot(c.req.param("id")!)).id;
+  app.get("/v1/bots/:id/memory", async (c) => c.json(await d.memory.list(await botId(c), memoryQuerySchema.parse(c.req.query()).status ?? "active")));
+  app.post("/v1/bots/:id/memory", async (c) => c.json(await d.memory.add(await botId(c), await body(c, memoryCreateSchema)), 201));
+  app.post("/v1/bots/:id/memory/refresh", async (c) => {
+    await d.bots.refreshMemory(await botId(c));
+    return c.json({ status: "started" }, 202);
+  });
+  app.get("/v1/bots/:id/memory/revisions", async (c) => c.json(await d.memory.listRevisions(await botId(c))));
+  app.post("/v1/bots/:id/memory/revisions/:rev/restore", async (c) => c.json(await d.memory.restore(await botId(c), c.req.param("rev"))));
+  app.patch("/v1/bots/:id/memory/:item", async (c) => c.json(await d.memory.update(await botId(c), c.req.param("item"), await body(c, memoryUpdateSchema))));
+  app.delete("/v1/bots/:id/memory/:item", async (c) => {
+    await d.memory.remove(await botId(c), c.req.param("item"));
     return c.body(null, 204);
   });
 

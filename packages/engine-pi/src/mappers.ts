@@ -11,7 +11,7 @@ import type {
   Usage as PiUsage,
   UserMessage,
 } from "@mariozechner/pi-ai";
-import type { ChatMessage, ModelConfig, Part, ProviderConfig, ToolResult, ToolSpec, Usage } from "@karakuri/core";
+import type { ChatMessage, ModelConfig, Part, ProviderConfig, ThinkingConfig, ToolResult, ToolSpec, Usage } from "@karakuri/core";
 
 export const ENGINE_ID = "pi";
 
@@ -25,13 +25,26 @@ export function toPiModel(model: ModelConfig, provider: ProviderConfig): Model<s
     // カタログ由来なら pi 側のプロバイダー名を使う（環境変数のフォールバックや互換判定に効く）
     provider: provider.catalog ?? provider.id,
     baseUrl: provider.baseUrl,
-    reasoning: model.reasoning,
+    reasoning: model.reasoning || !!model.thinking,
     input: model.input,
     cost: model.cost ?? zeroCost,
     contextWindow: model.contextWindow,
     maxTokens: model.maxTokens,
     ...(provider.headers ? { headers: provider.headers } : {}),
-    ...(model.compat ? { compat: model.compat as never } : {}),
+    ...(model.thinking?.control === "effort" ? { thinkingLevelMap: { off: "none", ...model.thinking.levels } } : {}),
+    ...(model.thinking || model.compat ? { compat: { ...thinkingCompat(model.thinking), ...model.compat } as never } : {}),
+  };
+}
+
+const THINKING_FORMAT = { effort: "openai", toggle: "qwen", template: "qwen-chat-template" } as const;
+
+function thinkingCompat(t: ThinkingConfig | undefined) {
+  if (!t) return {};
+  return {
+    thinkingFormat: THINKING_FORMAT[t.control],
+    supportsReasoningEffort: t.control === "effort",
+    // pi は推論対応モデルのシステムプロンプトを developer で送るが、ローカルのモデルは対応していないことが多い
+    supportsDeveloperRole: false,
   };
 }
 

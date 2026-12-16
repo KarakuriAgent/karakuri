@@ -1,5 +1,8 @@
+import { notFound } from "../domain/errors.js";
 import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type RunEvent, type Session, type UserInput } from "../domain/types.js";
-import type { AgentEngine, Clock, IdGenerator, Logger, RunHandle, Stores } from "../ports/index.js";
+import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores } from "../ports/index.js";
+import { visibleHistory } from "./context-window.js";
+import { defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage } from "./message-format.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
 import type { AgentSpecBuilder, SpecExtras } from "./spec-builder.js";
 
@@ -21,26 +24,56 @@ export interface StartedRun {
   done: Promise<{ messages: ChatMessage[]; events: RunEvent[] }>;
 }
 
+/** 1 回の実行で、モデルが応答できる回数 */
+const MAX_TURNS = 50;
+/** まったく同じツール呼び出しが、この回数失敗したら止める */
+const MAX_SAME_FAILURES = 3;
+
+/** ツールの呼び出しを繰り返して終わらない実行を見つける。止めるべきなら理由を返す */
+function loopGuard(): (e: RunEvent) => string | undefined {
+  const calls = new Map<string, string>();
+  const failures = new Map<string, number>();
+  let turns = 0;
+  return (e) => {
+    if (e.type === "tool.started") calls.set(e.callId, JSON.stringify([e.name, e.args]));
+    if (e.type === "tool.completed" && e.isError) {
+      const key = calls.get(e.callId) ?? e.callId;
+      const n = (failures.get(key) ?? 0) + 1;
+      failures.set(key, n);
+      if (n >= MAX_SAME_FAILURES) return `同じツール呼び出しが ${n} 回失敗したため、実行を止めました`;
+    }
+    if (e.type === "message.completed" && e.message.role === "assistant" && ++turns >= MAX_TURNS && e.message.meta.stopReason === "toolUse") {
+      return `応答が ${MAX_TURNS} 回に達したため、実行を止めました`;
+    }
+    return undefined;
+  };
+}
+
+/** モデルに渡す直前の状態 */
+export interface PreparedRun {
+  session: Session;
+  spec: ResolvedAgentSpec;
+  /** 切り詰めた後の会話（保存されたままの形） */
+  history: ChatMessage[];
+  timezone: string;
+}
+
 export interface RunStartRequest {
   session: Session;
   agent: AgentProfile;
   input: UserInput;
   author?: MessageAuthor;
-  extras?: SpecExtras;
+  /** 届いた日時。省略時は今 */
+  receivedAt?: string;
+  extras?: () => Promise<SpecExtras>;
+  /** 会話が長すぎるとき、モデルに渡す前に縮める。run の後に組み立て直す */
+  fit?: {
+    needed(p: PreparedRun, inputText: string): boolean;
+    run(signal: AbortSignal, prepare: () => Promise<PreparedRun>): Promise<void>;
+  };
   /** steer した入力が会話に入ったとき。戻り値を履歴に保存する */
-  onInputConsumed?(inputId: string): Promise<UserInput | undefined>;
+  onInputConsumed?(inputId: string): Promise<{ input: UserInput; receivedAt: string } | undefined>;
 }
-
-/** ほかの Bot からのメッセージは、誰からのものかをモデルに伝える */
-export function textForModel(text: string, author?: MessageAuthor): string {
-  if (author?.type !== "agent") return text;
-  return `[Bot「${author.name}」(id: ${author.agentId}) からの${author.reply ? "返信" : "メッセージ"}]\n${text}`;
-}
-
-const forModel = (m: ChatMessage): ChatMessage =>
-  m.role === "user" && m.author?.type === "agent"
-    ? { ...m, parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: textForModel(p.text, m.author) } : p)) }
-    : m;
 
 /**
  * 1 回の実行を開始し、結果を保存する。チャットと Bot Chat の共通部分。
@@ -49,18 +82,41 @@ const forModel = (m: ChatMessage): ChatMessage =>
 export class RunExecutor {
   constructor(private readonly d: RunExecutorDeps) {}
 
+  /** excludeRunId の実行が保存したメッセージは含めない */
+  async prepare(req: Pick<RunStartRequest, "agent" | "extras"> & { sessionId: string }, excludeRunId?: string): Promise<PreparedRun> {
+    const { stores, specBuilder } = this.d;
+    const session = await stores.sessions.get(req.sessionId);
+    if (!session) throw notFound("session", req.sessionId);
+    const extras = await req.extras?.();
+    const spec = await specBuilder.resolve(req.agent, session.id, {
+      ...extras,
+      prompt: [MESSAGE_FORMAT_GUIDE, extras?.prompt].filter(Boolean).join("\n\n"),
+    });
+    const all = await stores.messages.listBySession(session.id);
+    const history = visibleHistory(excludeRunId ? all.filter((m) => m.meta.runId !== excludeRunId) : all, session.context);
+    return { session, spec, history, timezone: await this.timezone() };
+  }
+
+  /** 実行中の会話に追加する。できなければ false */
+  async steer(sessionId: string, inputId: string, input: UserInput, receivedAt: string): Promise<boolean> {
+    const text = renderMessage({ text: input.text, receivedAt }, await this.timezone());
+    return this.d.runs.steer(sessionId, inputId, { ...input, text });
+  }
+
+  private async timezone(): Promise<string> {
+    return (await this.d.stores.settings.get()).timezone ?? defaultTimezone();
+  }
+
   async start(req: RunStartRequest): Promise<StartedRun> {
-    const { stores, engine, specBuilder, runs, ids, logger } = this.d;
+    const { stores, runs, ids, logger } = this.d;
     const { session, agent, input } = req;
     const sessionId = session.id;
     const runId = ids.next("run");
     const channel = runs.acquire(sessionId, agent.id, runId); // 実行中なら busy を投げる
 
     try {
-      const spec = await specBuilder.resolve(agent, sessionId, req.extras);
-      const history = (await stores.messages.listBySession(sessionId)).map(forModel);
-
-      const userMessage = this.userMessage(sessionId, runId, input, req.author);
+      const prepared = await this.prepare({ ...req, sessionId });
+      const userMessage = this.userMessage(sessionId, runId, input, req.author, req.receivedAt);
       await stores.messages.append([userMessage]);
       await stores.sessions.upsert({
         ...session,
@@ -68,11 +124,9 @@ export class RunExecutor {
         updatedAt: userMessage.createdAt,
       });
 
-      const handle = engine.start({ runId, sessionId, spec, history, input: { ...input, text: textForModel(input.text, req.author) } });
-      runs.attach(runId, handle);
       channel.publish({ type: "run.started", runId, sessionId, userMessage });
 
-      const done = this.pump(channel, handle, req).finally(() => runs.release(sessionId, runId));
+      const done = this.pump(channel, prepared, userMessage, req).finally(() => runs.release(sessionId, runId));
       done.catch((e) => logger.error("run pump failed", { runId, error: String(e) }));
       return { runId, sessionId, channel, done };
     } catch (e) {
@@ -83,7 +137,8 @@ export class RunExecutor {
     }
   }
 
-  private userMessage(sessionId: string, runId: string, input: UserInput, author?: MessageAuthor): ChatMessage {
+  private userMessage(sessionId: string, runId: string, input: UserInput, author?: MessageAuthor, receivedAt?: string): ChatMessage {
+    const now = this.d.clock.now().toISOString();
     return {
       id: this.d.ids.next("msg"),
       sessionId,
@@ -91,11 +146,31 @@ export class RunExecutor {
       ...(author ? { author } : {}),
       parts: [{ type: "text", text: input.text }, ...(input.images ?? []).map((i) => ({ type: "image" as const, ...i }))],
       meta: { runId },
-      createdAt: this.d.clock.now().toISOString(),
+      createdAt: now,
+      receivedAt: receivedAt ?? now,
     };
   }
 
-  private async pump(channel: RunChannel, handle: RunHandle, req: RunStartRequest) {
+  /** エンジンを動かす。縮めている間に中断されたら undefined */
+  private async launch(runId: string, prepared: PreparedRun, userMessage: ChatMessage, req: RunStartRequest): Promise<RunHandle | undefined> {
+    const { runs, engine } = this.d;
+    const sessionId = prepared.session.id;
+    let p = prepared;
+    if (req.fit?.needed(p, req.input.text)) {
+      const ac = new AbortController();
+      runs.attach(runId, { abort: () => ac.abort() });
+      const again = () => this.prepare({ ...req, sessionId }, runId);
+      await req.fit.run(ac.signal, again);
+      if (!ac.signal.aborted) p = await again();
+      if (ac.signal.aborted) return undefined;
+    }
+    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt! }, p.timezone);
+    const handle = engine.start({ runId, sessionId, spec: p.spec, history: p.history.map((m) => forModel(m, p.timezone)), input: { ...req.input, text } });
+    runs.attach(runId, handle);
+    return handle;
+  }
+
+  private async pump(channel: RunChannel, prepared: PreparedRun, userMessage: ChatMessage, req: RunStartRequest) {
     const { stores, clock, logger } = this.d;
     const runId = channel.runId;
     const sessionId = channel.sessionId;
@@ -107,11 +182,18 @@ export class RunExecutor {
       channel.publish(e);
     };
     try {
+      const handle = await this.launch(runId, prepared, userMessage, req);
+      if (!handle) {
+        emit({ type: "run.failed", runId, error: "aborted", aborted: true });
+        return { messages: saved, events };
+      }
+      const guard = loopGuard();
+      let stopped: string | undefined;
       for await (const e of handle.events) {
         if (e.type === "input.consumed") {
-          const input = await req.onInputConsumed?.(e.inputId);
-          if (!input) continue;
-          const message = this.userMessage(sessionId, runId, input, { type: "user" });
+          const consumed = await req.onInputConsumed?.(e.inputId);
+          if (!consumed) continue;
+          const message = this.userMessage(sessionId, runId, consumed.input, { type: "user" }, consumed.receivedAt);
           await stores.messages.append([message]);
           emit({ type: "message.injected", runId, inboxId: e.inputId, message });
           continue;
@@ -122,6 +204,10 @@ export class RunExecutor {
           if (e.message.meta.usage) usage = addUsage(usage, e.message.meta.usage);
         }
         emit(e);
+        if (!stopped && (stopped = guard(e))) {
+          logger.warn("run stopped", { runId, reason: stopped });
+          handle.abort();
+        }
       }
       const result = await handle.done;
       // イベントで届かなかったメッセージがあれば保存（エンジン実装の保険）
@@ -131,7 +217,9 @@ export class RunExecutor {
         saved.push(...missing);
       }
       emit(
-        result.error || result.aborted
+        stopped
+          ? { type: "run.failed", runId, error: stopped }
+          : result.error || result.aborted
           ? { type: "run.failed", runId, error: result.error ?? "aborted", aborted: result.aborted }
           : { type: "run.completed", runId, usage: result.usage ?? usage },
       );

@@ -5,6 +5,9 @@ import type {
   ChatMessage,
   InboxItem,
   InboxRepo,
+  MemoryItem,
+  MemoryRepo,
+  MemoryRevision,
   MessageRepo,
   ModelConfig,
   ProviderConfig,
@@ -16,6 +19,7 @@ import type {
   SettingsRepo,
   Stores,
 } from "@karakuri/core";
+import { MAX_MEMORY_REVISIONS } from "@karakuri/core";
 
 const MIGRATIONS: string[] = [
   `
@@ -46,6 +50,13 @@ const MIGRATIONS: string[] = [
   CREATE TABLE inbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, agent_id TEXT NOT NULL, chain_id TEXT NOT NULL, status TEXT NOT NULL, doc TEXT NOT NULL);
   CREATE INDEX inbox_agent ON inbox(agent_id, status, seq);
   CREATE INDEX inbox_chain ON inbox(chain_id, seq);
+  `,
+  // 中期記憶
+  `
+  CREATE TABLE memory_items (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, agent_id TEXT NOT NULL, status TEXT NOT NULL, doc TEXT NOT NULL);
+  CREATE INDEX memory_items_agent ON memory_items(agent_id, status, seq);
+  CREATE TABLE memory_revisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, agent_id TEXT NOT NULL, doc TEXT NOT NULL);
+  CREATE INDEX memory_revisions_agent ON memory_revisions(agent_id, seq);
   `,
 ];
 
@@ -185,6 +196,46 @@ class SqliteInboxRepo implements InboxRepo {
   }
 }
 
+class SqliteMemoryRepo implements MemoryRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  async listItems(agentId: string, status?: MemoryItem["status"]): Promise<MemoryItem[]> {
+    const rows = status
+      ? this.db.prepare("SELECT doc FROM memory_items WHERE agent_id = ? AND status = ? ORDER BY seq").all(agentId, status)
+      : this.db.prepare("SELECT doc FROM memory_items WHERE agent_id = ? ORDER BY seq").all(agentId);
+    return (rows as { doc: string }[]).map((r) => JSON.parse(r.doc));
+  }
+  async listRevisions(agentId: string): Promise<MemoryRevision[]> {
+    return (this.db.prepare("SELECT doc FROM memory_revisions WHERE agent_id = ? ORDER BY seq DESC").all(agentId) as { doc: string }[]).map((r) => JSON.parse(r.doc));
+  }
+  async apply(c: Parameters<MemoryRepo["apply"]>[0]): Promise<void> {
+    this.db.exec("BEGIN");
+    try {
+      const item = this.db.prepare(
+        "INSERT INTO memory_items(id, agent_id, status, doc) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, doc = excluded.doc",
+      );
+      for (const i of c.items) item.run(i.id, i.agentId, i.status, JSON.stringify(i));
+      if (c.revision) {
+        this.db.prepare("INSERT INTO memory_revisions(id, agent_id, doc) VALUES (?, ?, ?)").run(c.revision.id, c.agentId, JSON.stringify(c.revision));
+        this.db
+          .prepare("DELETE FROM memory_revisions WHERE agent_id = ? AND seq NOT IN (SELECT seq FROM memory_revisions WHERE agent_id = ? ORDER BY seq DESC LIMIT ?)")
+          .run(c.agentId, c.agentId, MAX_MEMORY_REVISIONS);
+      }
+      if (c.context) {
+        const { sessionId, ...context } = c.context;
+        this.db.prepare("UPDATE sessions SET doc = json_set(doc, '$.context', json(?)) WHERE id = ?").run(JSON.stringify(context), sessionId);
+      }
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  async deleteByAgent(agentId: string): Promise<void> {
+    this.db.prepare("DELETE FROM memory_items WHERE agent_id = ?").run(agentId);
+    this.db.prepare("DELETE FROM memory_revisions WHERE agent_id = ?").run(agentId);
+  }
+}
+
 class SqliteSettingsRepo implements SettingsRepo {
   constructor(private readonly db: DatabaseSync) {}
   async get(): Promise<Settings> {
@@ -240,6 +291,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     sessions: new SqliteSessionRepo(db),
     messages: new SqliteMessageRepo(db),
     inbox: new SqliteInboxRepo(db),
+    memory: new SqliteMemoryRepo(db),
     settings: new SqliteSettingsRepo(db),
     secrets: new SqliteSecretStore(db, secretKey),
   };

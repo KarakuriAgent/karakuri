@@ -1,5 +1,5 @@
 import { completeSimple, findEnvKeys, getModels, getProviders, type KnownProvider } from "@mariozechner/pi-ai";
-import type { CatalogProvider, ModelCatalog, ModelConfig, ProviderConfig } from "@karakuri/core";
+import type { CatalogProvider, ModelCatalog, ModelConfig, ProviderConfig, ThinkingControl } from "@karakuri/core";
 import { fromPiModel, toPiModel } from "./mappers.js";
 
 /**
@@ -53,11 +53,38 @@ export class PiModelCatalog implements ModelCatalog {
         name: m.name ?? m.id,
         contextWindow: d.contextWindow,
         maxTokens: d.maxTokens,
-        reasoning: d.reasoning,
+        reasoning: d.reasoning || !!d.thinking,
+        ...(d.thinking ? { thinking: d.thinking } : {}),
         input: d.input,
         ...(d.compat ? { compat: d.compat } : {}),
       }),
     );
+  }
+
+  async detectThinking(provider: ProviderConfig, model: ModelConfig, apiKey: string | undefined) {
+    const tried: { control: ThinkingControl; off?: boolean; on?: boolean; error?: string }[] = [];
+    for (const control of ["effort", "toggle", "template"] as const) {
+      const pi = toPiModel({ ...model, thinking: { control } }, provider);
+      /** 実際の送信経路を通し、思考が返ってきたかを見る */
+      const thinks = async (reasoning?: "high") => {
+        const msg = await completeSimple(
+          pi,
+          { messages: [{ role: "user", content: "17×23は？ 答えだけを書いてください。", timestamp: Date.now() }] },
+          { apiKey, maxTokens: Math.min(model.maxTokens, 2048), signal: AbortSignal.timeout(120_000), ...(reasoning ? { reasoning } : {}) },
+        );
+        if (msg.stopReason === "error" || msg.stopReason === "aborted") throw new Error(msg.errorMessage ?? msg.stopReason);
+        return msg.content.some((c) => c.type === "thinking" && c.thinking.trim() !== "");
+      };
+      try {
+        const off = await thinks();
+        const on = await thinks("high");
+        tried.push({ control, off, on });
+        if (!off && on) return { thinking: { control }, tried };
+      } catch (e) {
+        tried.push({ control, error: (e as Error).message });
+      }
+    }
+    return { thinking: null, tried };
   }
 
   async ping(provider: ProviderConfig, model: ModelConfig, apiKey: string | undefined) {

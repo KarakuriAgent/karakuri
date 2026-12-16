@@ -19,6 +19,7 @@ const app = createApp({
   config: c.config,
   chat: c.chat,
   bots: c.bots,
+  memory: c.memory,
   hub: c.hub,
   logger,
   auth: c.auth,

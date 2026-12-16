@@ -98,7 +98,7 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | POST | `/auth/logout` | ログアウト |
 | GET | `/auth/me` | ログイン中のユーザー（未ログインなら 401） |
 | GET | `/v1/me` | 認証されたユーザー |
-| GET/PUT | `/v1/settings` | `defaultAgentId` はチャット用エージェントの ID（変更不可） |
+| GET/PUT | `/v1/settings` | `defaultAgentId` はチャット用エージェントの ID（変更不可）。`timezone`（例：`Asia/Tokyo`。既定はサーバーと同じ） |
 | GET | `/v1/catalog/providers`、`/v1/catalog/providers/:catalog/models` | pi-ai の組み込みカタログ |
 | GET/POST | `/v1/providers` | |
 | POST | `/v1/providers/from-catalog` | `{"catalog":"anthropic"}` で kind / baseUrl / apiKeyEnv を自動で埋める |
@@ -107,7 +107,8 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | POST | `/v1/providers/:id/discover` | 候補の一覧。`{"register":"all"}` か `{"register":["id",...]}` で登録 |
 | POST | `/v1/providers/:id/test?model=` | 疎通テスト |
 | GET/POST | `/v1/models` | ID は `provider/modelId` |
-| GET/PUT/DELETE | `/v1/models/:id` | |
+| GET/PUT/DELETE | `/v1/models/:id` | `thinking` は、省略すると今の値を残し、`null` で消す |
+| POST | `/v1/models/:id/detect-thinking` | 思考のオン・オフを切り替える方法を実際に試し、見つかれば保存する |
 | GET/POST | `/v1/agents` | チャット用と Bot の両方。最初の 1 体がチャット用（`kind: "chat"`）、以後は Bot になる |
 | GET/PUT/DELETE | `/v1/agents/:id` | チャット用は削除できない（409） |
 | GET/POST | `/v1/bots` | Bot だけ。`description`（ほかの Bot に見せる役割）、`messaging`（Bot 間の送受信。既定は true） |
@@ -116,7 +117,12 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | GET | `/v1/bots/:id/chat/messages?limit=&before=` | 履歴。`{messages, hasMore}`。`before` はメッセージ ID |
 | POST | `/v1/bots/:id/chat/messages` | `{"text","images"?}`。すぐ 202 で `{inboxId, status, runId?}` を返す |
 | POST | `/v1/bots/:id/chat/abort` | 今の実行だけを止める。順番待ちのものは続けて実行される |
-| POST | `/v1/bots/:id/chat/reset` | 会話を最初からにする |
+| POST | `/v1/bots/:id/chat/reset` | 会話を最初からにする。中期記憶も外れる |
+| GET/POST | `/v1/bots/:id/memory` | 中期記憶（今やっていること）。`?status=archived` で外れたもの。追加は `{"text","due"?}` |
+| PATCH/DELETE | `/v1/bots/:id/memory/:itemId` | 編集した項目は自動で書き換わらず、消した項目は同じ根拠から復活しない |
+| POST | `/v1/bots/:id/memory/refresh` | 今すぐ更新する（202。結果は `/v1/events`）。実行中なら 409 |
+| GET | `/v1/bots/:id/memory/revisions` | 更新の履歴。変更案と、却下した理由を含む |
+| POST | `/v1/bots/:id/memory/revisions/:revisionId/restore` | その更新の前の状態に戻す |
 | GET | `/v1/events` | 全チャット共通の SSE |
 | GET/POST | `/v1/sessions` | 話題ごとのチャット。相手は常にチャット用エージェント |
 | GET/PATCH/DELETE | `/v1/sessions/:id` | GET は `activeRunId` を含む |
@@ -144,7 +150,14 @@ SSE のイベント：`run.started` / `message.started` / `text.delta` / `thinki
 - 1 つのユーザーメッセージから生まれる Bot 間のメッセージは、返信も含めて 20 件まで。同じ相手への同じ依頼は断り、返信への自動返信はしない
 - サーバーの再起動で中断した実行は、やり直さずに失敗として送信元に伝える。順番待ちのものは再開する
 - `/v1/events` のデータは `{agentId, sessionId?, event}`。リプレイはしないので、`ready` を受け取ってから `/chat` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつく
-- 会話の圧縮はまだない。長く続けるとモデルのコンテキスト長を超えるので、それまでは `reset` で始め直す
+- モデルに渡すのは、直近 10〜20 やりとりと中期記憶だけ。履歴は DB にすべて残る。更新は返信の後に裏で行い、`memory.updating` / `memory.updated` / `memory.failed` を `/v1/events` に流す（[設計](docs/bot-memory.md)）
+- `/v1/sessions` のチャットは切り詰めない
+
+### モデルに渡すメッセージと思考
+
+- メッセージは、送信者と受信日時を付けて `<message from="user" at="…">…</message>` の形で渡す。DB と API の本文はそのまま
+- OpenAI 互換サーバーのモデルでは、`thinking.control` で思考の切り替え方を指定する（`effort` / `toggle` / `template`）。わからなければ `detect-thinking` で判定できる。新しく自動登録する omlx のモデルは `effort` になる。**登録済みのモデルは変えないので、一度判定が必要**
+- 同じツール呼び出しが 3 回失敗するか、応答が 50 回に達した実行は、止めて `run.failed` にする
 
 ### 例：Claude を追加する
 

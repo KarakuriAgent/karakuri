@@ -50,7 +50,7 @@ export const KNOWN_LOCAL_PROVIDERS: Record<string, LocalProviderCandidate> = {
     kind: "openai-completions",
     baseUrl: "http://127.0.0.1:8000/v1",
     apiKeyEnv: "OMLX_API_KEY",
-    modelDefaults: { contextWindow: 32768, maxTokens: 8192 },
+    modelDefaults: { contextWindow: 32768, maxTokens: 8192, thinking: { control: "effort" } },
   },
   ollama: {
     id: "ollama",

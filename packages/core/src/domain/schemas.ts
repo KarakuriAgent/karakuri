@@ -5,11 +5,17 @@ const id = z.string().min(1).max(200).regex(/^[A-Za-z0-9._:\/-]+$/, "使える�
 
 export const thinkingLevelSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]);
 
+export const thinkingConfigSchema = z.object({
+  control: z.enum(["effort", "toggle", "template"]),
+  levels: z.partialRecord(thinkingLevelSchema, z.string().min(1).nullable()).optional(),
+});
+
 const modelDefaultsSchema = z
   .object({
     contextWindow: z.number().int().positive(),
     maxTokens: z.number().int().positive(),
     reasoning: z.boolean(),
+    thinking: thinkingConfigSchema,
     input: z.array(z.enum(["text", "image"])),
     compat: z.record(z.string(), z.unknown()),
   })
@@ -47,6 +53,8 @@ export const modelInputSchema = z.object({
   contextWindow: z.number().int().positive(),
   maxTokens: z.number().int().positive(),
   reasoning: z.boolean().default(false),
+  // 省略時は今の値を保ち、null で消す
+  thinking: thinkingConfigSchema.nullable().optional(),
   input: z.array(z.enum(["text", "image"])).default(["text"]),
   compat: z.record(z.string(), z.unknown()).optional(),
   cost: z
@@ -76,6 +84,17 @@ export type AgentInput = z.infer<typeof agentInputSchema>;
 
 export const settingsInputSchema = z.object({
   defaultAgentId: id.optional(),
+  timezone: z
+    .string()
+    .refine((tz) => {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, "タイムゾーンは Asia/Tokyo のような名前で指定してください")
+    .optional(),
 });
 
 export const sessionCreateSchema = z.object({
@@ -87,6 +106,11 @@ export const sessionUpdateSchema = z.object({
   agentId: id.optional(),
   title: z.string().max(200).optional(),
 });
+
+const memoryText = z.string().trim().min(1).max(120);
+export const memoryCreateSchema = z.object({ text: memoryText, due: z.string().optional() });
+export const memoryUpdateSchema = z.object({ text: memoryText.optional(), due: z.string().nullable().optional() });
+export const memoryQuerySchema = z.object({ status: z.enum(["active", "archived"]).optional() });
 
 export const messagePageSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),

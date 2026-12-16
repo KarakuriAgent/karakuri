@@ -1,0 +1,67 @@
+// モデルに渡すメッセージの形式。タグへの変換はこのファイルだけで行う。
+// 同じデータからは必ず同じ文字列を作ること（変わると、そこから後ろのプロンプトキャッシュが無効になる）。
+import type { ChatMessage, MessageAuthor } from "../domain/types.js";
+
+export const defaultTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+export const MESSAGE_FORMAT_GUIDE = [
+  "# メッセージの形式",
+  "届くメッセージは <message> で囲まれています。from は送信者の種類（user はユーザー、bot はほかの Bot）、at は受信日時です。",
+  "返答は本文だけを書き、<message> は付けないでください。",
+].join("\n");
+
+/** ブロックとして使うタグ名。本文に現れたら無害化する */
+const BLOCK_TAGS = ["message"];
+const BLOCK_TAG_RE = new RegExp(`<(?=\\s*/?\\s*(?:${BLOCK_TAGS.join("|")})(?![\\w-]))`, "gi");
+
+const escapeBody = (s: string) => s.replace(BLOCK_TAG_RE, "&lt;");
+const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\s+/g, " ");
+
+export const weekday = (y: number, m: number, d: number) => "日月火水木金土"[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]!;
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** 2026-12-16T21:30:00+09:00（水） */
+export function formatTimestamp(iso: string, timezone: string): string {
+  let f = formatters.get(timezone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      timeZoneName: "longOffset",
+    });
+    formatters.set(timezone, f);
+  }
+  const p = Object.fromEntries(f.formatToParts(new Date(iso)).map((x) => [x.type, x.value])) as Record<string, string>;
+  const offset = p.timeZoneName!.replace("GMT", "") || "+00:00";
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}${offset}（${weekday(Number(p.year), Number(p.month), Number(p.day))}）`;
+}
+
+/** 値のない属性は書かない（後から属性を足しても、過去のメッセージの文字列を変えないため） */
+export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string }, timezone: string): string {
+  const a = m.author?.type === "agent" ? m.author : undefined;
+  const attrs: [string, string | undefined][] = [
+    ["from", a ? "bot" : "user"],
+    ["id", a?.agentId],
+    ["name", a?.name],
+    ["kind", a && (a.reply ? "reply" : a.expectsReply === false ? "notice" : "request")],
+    ["at", formatTimestamp(m.receivedAt, timezone)],
+  ];
+  const head = attrs.flatMap(([k, v]) => (v === undefined ? [] : [`${k}="${escapeAttr(v)}"`])).join(" ");
+  return `<message ${head}>\n${escapeBody(m.text)}\n</message>`;
+}
+
+/** 保存済みのメッセージを、モデルに渡す形にする（user 以外はそのまま） */
+export function forModel(m: ChatMessage, timezone: string): ChatMessage {
+  if (m.role !== "user") return m;
+  return {
+    ...m,
+    parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: renderMessage({ text: p.text, author: m.author, receivedAt: m.receivedAt ?? m.createdAt }, timezone) } : p)),
+  };
+}

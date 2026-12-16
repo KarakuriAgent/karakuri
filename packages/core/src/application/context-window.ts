@@ -1,0 +1,92 @@
+// モデルに渡す会話の範囲を決める（純粋関数のみ）
+import type { ChatMessage, Part, Session } from "../domain/types.js";
+import type { ResolvedAgentSpec } from "../ports/index.js";
+
+/** 1 やりとり = 1 回の実行。届いたメッセージから最終回答まで（ツール呼び出しと途中の追加も含む） */
+export const KEEP_EXCHANGES = 10;
+/** 返信の後に裏で切り詰める */
+const SOFT = { exchanges: 20, ratio: 0.6 };
+/** 次の返信の前に切り詰める */
+const HARD = { exchanges: 30, ratio: 0.8 };
+/** 残す会話がコンテキスト長に占める割合の上限 */
+const KEEP_RATIO = 0.3;
+const IMAGE_TOKENS = 1_500;
+
+/** おおよそのトークン数。ASCII は 4 文字、それ以外は 1 文字を 1 トークンとみなす（多めの見積もり） */
+export function estimateTokens(s: string): number {
+  let ascii = 0;
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) < 128) ascii++;
+  return Math.ceil(ascii / 4) + (s.length - ascii);
+}
+
+function partTokens(p: Part): number {
+  switch (p.type) {
+    case "text":
+    case "thinking":
+      return estimateTokens(p.text);
+    case "image":
+      return IMAGE_TOKENS;
+    case "toolCall":
+      return estimateTokens(p.name + JSON.stringify(p.args ?? {}));
+    case "toolResult":
+      return p.content.reduce((n, c) => n + partTokens(c), 0);
+  }
+}
+/** user のメッセージはタグの分だけ増える */
+const messageTokens = (m: ChatMessage) => m.parts.reduce((n, p) => n + partTokens(p), m.role === "user" ? 40 : 5);
+const sum = (ms: ChatMessage[]) => ms.reduce((n, m) => n + messageTokens(m), 0);
+
+/** 切り詰めた後の会話。先頭のメッセージが見つからなければ全部を返す */
+export function visibleHistory(history: ChatMessage[], context: Session["context"]): ChatMessage[] {
+  if (!context) return history;
+  const i = history.findIndex((m) => m.id === context.startMessageId);
+  return i < 0 ? history : history.slice(i);
+}
+
+export function splitExchanges(history: ChatMessage[]): ChatMessage[][] {
+  const out: ChatMessage[][] = [];
+  for (const m of history) {
+    const last = out.at(-1);
+    if (last && last[0]!.meta.runId === m.meta.runId) last.push(m);
+    else out.push([m]);
+  }
+  return out;
+}
+
+export interface ContextPlan {
+  /** 返信の後に切り詰める */
+  soft: boolean;
+  /** 返信の前に切り詰める */
+  hard: boolean;
+  /** 切り詰めた後の先頭。これ以上減らせなければ undefined */
+  startMessageId?: string;
+}
+
+export function planContext(p: { spec: ResolvedAgentSpec; history: ChatMessage[]; context: Session["context"] }, inputText = ""): ContextPlan {
+  const { spec, history, context } = p;
+  const window = spec.model.contextWindow;
+  const exchanges = splitExchanges(history);
+
+  const fixed = estimateTokens(spec.systemPrompt) + estimateTokens(JSON.stringify(spec.tools.map((t) => [t.name, t.description, t.inputSchema])));
+  // 直近の応答の実測値と見積もりの大きい方。切り詰める前の実測値は使わない
+  const i = history.findLastIndex((m) => m.role === "assistant" && !!m.meta.usage && (!context || m.createdAt > context.trimmedAt));
+  const measured = i < 0 ? 0 : history[i]!.meta.usage!.totalTokens + sum(history.slice(i + 1));
+  const tokens = Math.max(fixed + sum(history), measured) + estimateTokens(inputText);
+
+  let keep = 0;
+  let kept = 0;
+  for (const ex of [...exchanges].reverse()) {
+    const n = sum(ex);
+    if (keep >= KEEP_EXCHANGES || (keep >= 1 && kept + n > window * KEEP_RATIO)) break;
+    keep++;
+    kept += n;
+  }
+  // 見積もりより実測がずっと大きいときは、残せる計算でも半分にする
+  if (keep === exchanges.length && tokens > window * SOFT.ratio) keep = Math.floor(exchanges.length / 2);
+  if (keep === exchanges.length || keep === 0) return { soft: false, hard: false };
+  return {
+    soft: exchanges.length >= SOFT.exchanges || tokens > window * SOFT.ratio,
+    hard: exchanges.length >= HARD.exchanges || tokens > window * HARD.ratio,
+    startMessageId: exchanges[exchanges.length - keep]![0]!.id,
+  };
+}
