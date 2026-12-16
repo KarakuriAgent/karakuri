@@ -68,6 +68,8 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 
 種類 `web` の `config` は、`{"engine":"searxng","url":"..."}`・`{"engine":"brave"}`（キーは `secrets/braveApiKey`）・`{"engine":"none"}`（ページの読み取りだけ）のどれかです。
 
+種類 `mcp-http`（作成中）の `config` は、`{"url":"...","auth":"none"}` か `{"url":"...","auth":"token","header"?}`（値は `secrets/token`）です。`header` を省略すると `Authorization: Bearer` で送ります。トークンを使うときは https が必要です（localhost を除く）。
+
 ### スキル（手順書）
 
 | メソッド | パス | 説明 |
@@ -95,6 +97,8 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容、`summary` は AI の要約（できるまでは省略。失敗は `{"error"}`）、`remember` は登録できる候補 |
 | POST | `/v1/approvals/:id` | `{"decision":"approve"\|"deny","note"?,"remember"?}`。`note` は拒否の理由で、Bot に伝わる。`remember` は、候補（`approve` なら `remember.allow`、`deny` なら `remember.deny`）の番号で、その Bot の設定に登録する。登録した内容は `remembered`、できなかった理由は `rememberError` で返る。もう決まっているときや再起動の後は 409 |
 | POST | `/v1/approvals/:id` | `{"decision":"question","text"}`。実行せずに、会話で質問する。同じ実行のほかの承認待ちも見送る |
+
+`PUT /v1/tool-providers/:id` の `expose`（道具の名前の配列）で、Bot に見せる道具を絞れます。省略すると今の値を保ち、`null` ですべてに戻します。外した道具は、選んでいた Bot にも渡しません。外のサーバーの道具は、自動の取り直し（起動時など）で定義が変わっていても前のものを使い続け、名前を `changedTools` で返します。`refresh` を呼ぶと新しい定義になります。
 
 使う前の扱いは `policies` で決めます。`PUT /v1/tool-providers/:id` ならすべての Bot に共通、Bot の `tools` の中ならその Bot だけです。省略すると今の値を保ち、`{}` で空にします。
 

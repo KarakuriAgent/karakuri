@@ -6,7 +6,7 @@ import type { Clock, Logger, SkillAccess, Stores, ToolAssessment, ToolDriver, To
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
 
-const DISCOVER_TIMEOUT_MS = 15_000;
+const DEFAULT_DISCOVER_TIMEOUT_MS = 15_000;
 const MAX_NAME = 64;
 
 export const agentSecretRef = (agentId: string, name: string) => `agent:${agentId}:env:${name}`;
@@ -33,12 +33,41 @@ export interface ToolServiceDeps {
   skills?: { access(agent: AgentProfile): Promise<SkillAccess | undefined> };
 }
 
+/** 項目の順番によらない文字列 */
+const canonical = (v: unknown): string =>
+  JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+
+/**
+ * 取り直した一覧を、今のものに重ねる。道具の定義は会話より前に置かれ、1 文字でも変わるとキャッシュが消える。
+ * 中身が同じなら前のものをそのまま使い、keep なら、変わったもの・なくなったものも前のまま残して名前だけを返す。
+ */
+export function mergeTools(cur: ToolDefinition[], found: ToolDefinition[], keep: boolean): { tools: ToolDefinition[]; changed: string[] } {
+  const old = new Map(cur.map((t) => [t.name, t]));
+  const names = new Set(found.map((t) => t.name));
+  const changed: string[] = [];
+  const tools = found.map((t) => {
+    const o = old.get(t.name);
+    if (!o) return t;
+    if (canonical(o) === canonical(t)) return o;
+    if (!keep) return t;
+    changed.push(t.name);
+    return o;
+  });
+  const gone = keep ? cur.filter((t) => !names.has(t.name)) : [];
+  return { tools: [...tools, ...gone], changed: [...changed, ...gone.map((t) => t.name)] };
+}
+
+/** Bot に見せる道具か */
+export const isExposed = (p: Pick<ToolProviderConfig, "expose">, tool: string) => !p.expose || p.expose.includes(tool);
+
 /** 道具の提供元の管理と、Bot に渡す道具の組み立て */
 export class ToolService {
   private readonly drivers: Map<string, ToolDriver>;
   private readonly lock = new KeyedLock();
   /** 設定を変えるたびに進める。取得中に設定が変わったら、その結果は捨てる */
   private readonly epochs = new Map<string, number>();
+  /** ログアウトなどのたびに進める。その前に始まったトークンの更新に、書き戻させない */
+  private readonly loginEpochs = new Map<string, number>();
 
   constructor(private readonly d: ToolServiceDeps) {
     this.drivers = new Map(d.drivers.map((x) => [x.kind, x]));
@@ -52,7 +81,7 @@ export class ToolService {
   // ── 提供元 ─────────────────────────────────────────────
 
   async list(): Promise<ToolProviderView[]> {
-    return (await this.d.stores.toolProviders.list()).map((p) => this.view(p));
+    return Promise.all((await this.d.stores.toolProviders.list()).map((p) => this.view(p)));
   }
 
   async get(id: string): Promise<ToolProviderView> {
@@ -79,17 +108,21 @@ export class ToolService {
   }
 
   update(id: string, patch: ToolProviderUpdate): Promise<ToolProviderView> {
-    const { policies, ...rest } = patch;
-    if (policies && Object.values(rest).every((v) => v === undefined)) {
-      // 決まりは呼ばれるたびに読むので、つないだものは閉じない
-      return this.lock.run(id, async () => this.view(await this.d.stores.toolProviders.upsert({ ...(await this.load(id)), policies })));
+    const { policies, expose, ...rest } = patch;
+    const own = (p: ToolProviderConfig): ToolProviderConfig => {
+      const { expose: cur, ...q } = p;
+      const next = expose === undefined ? cur : (expose ?? undefined);
+      return { ...q, ...(policies ? { policies } : {}), ...(next ? { expose: [...new Set(next)] } : {}) };
+    };
+    if ((policies || expose !== undefined) && Object.values(rest).every((v) => v === undefined)) {
+      // 決まりと絞り込みは呼ばれるたびに読むので、つないだものは閉じない
+      return this.lock.run(id, async () => this.view(await this.d.stores.toolProviders.upsert(own(await this.load(id)))));
     }
     return this.change(id, async (p) => ({
-      ...p,
+      ...own(p),
       name: patch.name ?? p.name,
       enabled: patch.enabled ?? p.enabled,
       config: patch.config ? this.driver(p.kind).parseConfig(patch.config) : p.config,
-      ...(policies ? { policies } : {}),
     }));
   }
 
@@ -100,8 +133,9 @@ export class ToolService {
       const users = (await this.d.stores.agents.list()).filter((a) => a.tools.some((b) => b.providerId === id));
       if (users.length) throw conflict(`「${p.name}」の道具を使っている Bot があります: ${users.map((a) => a.name).join(", ")}。先に選択を外してください`);
       this.bump(id);
+      await this.revoke(id);
       await this.d.stores.toolProviders.delete(id);
-      for (const name of p.secrets) await this.d.stores.secrets.delete(toolSecretRef(id, name));
+      for (const name of [...p.secrets, ...(this.drivers.get(p.kind)?.internalSecrets ?? [])]) await this.d.stores.secrets.delete(toolSecretRef(id, name));
       await this.close(p);
     });
   }
@@ -122,8 +156,11 @@ export class ToolService {
     });
   }
 
-  /** 道具の一覧を取り直す。失敗したら理由だけを残し、前の一覧は消さない */
-  async refresh(id: string): Promise<ToolProviderView> {
+  /**
+   * 道具の一覧を取り直す。失敗したら理由だけを残し、前の一覧は消さない。
+   * auto はユーザーの操作によらないもの（起動時、サーバーからの知らせ）。外のサーバーの道具は、今の定義を変えない。
+   */
+  async refresh(id: string, o: { auto?: boolean } = {}): Promise<ToolProviderView> {
     const p = await this.load(id);
     const epoch = this.epochs.get(id);
     let tools: ToolDefinition[] | undefined;
@@ -132,13 +169,14 @@ export class ToolService {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const driver = this.driver(p.kind);
+      const ms = driver.discoverTimeoutMs ?? DEFAULT_DISCOVER_TIMEOUT_MS;
       const found = await Promise.race([
         driver.discover(this.runtime(p), ac.signal),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            reject(new Error(`${DISCOVER_TIMEOUT_MS / 1000} 秒以内に応答がありませんでした`));
+            reject(new Error(`${ms / 1000} 秒以内に応答がありませんでした`));
             ac.abort();
-          }, DISCOVER_TIMEOUT_MS);
+          }, ms);
         }),
       ]);
       tools = [...new Map(found.map((t) => [t.name, t])).values()];
@@ -152,8 +190,46 @@ export class ToolService {
       const cur = await this.load(id);
       if (this.epochs.get(id) !== epoch) return this.view(cur);
       const check = { at: this.d.clock.now().toISOString(), ...(error ? { error } : {}) };
-      return this.view(await this.d.stores.toolProviders.upsert({ ...cur, ...(tools ? { tools } : {}), check }));
+      if (!tools) return this.view(await this.d.stores.toolProviders.upsert({ ...cur, check }));
+      const { changedTools: _, ...rest } = cur;
+      const merged = mergeTools(cur.tools, tools, !!o.auto && !!this.drivers.get(cur.kind)?.remoteTools);
+      return this.view(await this.d.stores.toolProviders.upsert({ ...rest, tools: merged.tools, ...(merged.changed.length ? { changedTools: merged.changed } : {}), check }));
     });
+  }
+
+  // ── ログイン ───────────────────────────────────────────
+
+  /** 開く URL を返す */
+  async startLogin(id: string, o: { redirectUrl: string; userId: string }): Promise<{ url: string }> {
+    const p = await this.load(id);
+    return this.loginOf(p).start(this.runtime(p), o);
+  }
+
+  /** 認可サーバーから戻ってきた。つなぎ直して、道具の一覧も取り直す */
+  async finishLogin(params: URLSearchParams, userId: string): Promise<{ providerId: string }> {
+    for (const driver of this.d.drivers) {
+      const done = await driver.login?.finish(params, userId, async (id) => this.runtime(await this.load(id)));
+      if (!done) continue;
+      await this.change(done.providerId, async (p) => p);
+      await this.refresh(done.providerId, { auto: true });
+      return done;
+    }
+    throw invalid("ログインの手続きが見つかりません。もう一度、最初からやり直してください");
+  }
+
+  async logout(id: string): Promise<ToolProviderView> {
+    const login = this.loginOf(await this.load(id));
+    return this.change(id, async (p) => {
+      await this.revoke(id);
+      await login.logout(this.runtime(p));
+      return p;
+    });
+  }
+
+  private loginOf(p: ToolProviderConfig): NonNullable<ToolDriver["login"]> {
+    const login = this.driver(p.kind).login;
+    if (!login) throw invalid(`「${p.name}」にログインはありません`);
+    return login;
   }
 
   /** システムの道具がなければ登録し、あれば定義を今のものにする。無効にしてあるものは、そのままにする */
@@ -177,7 +253,7 @@ export class ToolService {
   /** サーバーの起動時に、有効な提供元の一覧を取り直す */
   async refreshAll(): Promise<void> {
     const all = (await this.d.stores.toolProviders.list()).filter((p) => p.enabled);
-    await Promise.all(all.map((p) => this.refresh(p.id).catch((e) => this.d.logger.warn("tool refresh failed", { providerId: p.id, error: String(e) }))));
+    await Promise.all(all.map((p) => this.refresh(p.id, { auto: true }).catch((e) => this.d.logger.warn("tool refresh failed", { providerId: p.id, error: String(e) }))));
   }
 
   async closeAll(): Promise<void> {
@@ -208,6 +284,7 @@ export class ToolService {
       }
       if (!p.enabled) continue;
       for (const name of binding.include) {
+        if (!isExposed(p, name)) continue;
         const def = p.tools.find((t) => t.name === name);
         const callName = toolCallName(p.id, name, driver.multiple);
         if (!def || specs.has(callName)) {
@@ -224,7 +301,7 @@ export class ToolService {
           execute: async (args, ctx) => {
             // 実行中に設定が変わることがあるので、呼ばれた時点のものを使う
             const now = await this.d.stores.toolProviders.get(p.id);
-            if (!now?.enabled || now.kind !== p.kind) throw invalid("この道具は今は使えません");
+            if (!now?.enabled || now.kind !== p.kind || !isExposed(now, name)) throw invalid("この道具は今は使えません");
             const bot = await this.d.stores.agents.get(agent.id);
             const skills = bot && (await this.d.skills?.access(bot));
             return driver.execute(this.runtime(now), name, args, {
@@ -366,8 +443,10 @@ export class ToolService {
 
   private change(id: string, fn: (p: ToolProviderConfig) => Promise<ToolProviderConfig>): Promise<ToolProviderView> {
     return this.lock.run(id, async () => {
-      const next = await fn(await this.load(id));
+      const cur = await this.load(id);
+      const next = await fn(cur);
       this.bump(id);
+      if (JSON.stringify(next.config) !== JSON.stringify(cur.config)) await this.revoke(id);
       await this.d.stores.toolProviders.upsert(next);
       await this.close(next);
       return this.view(next);
@@ -376,6 +455,12 @@ export class ToolService {
 
   private bump(id: string): void {
     this.epochs.set(id, (this.epochs.get(id) ?? 0) + 1);
+  }
+
+  /** これより前に渡した runtime からは、内部の秘密を書けなくする。書きかけのものは待つ */
+  private revoke(id: string): Promise<void> {
+    this.loginEpochs.set(id, (this.loginEpochs.get(id) ?? 0) + 1);
+    return this.lock.run(`secret:${id}`, async () => {});
   }
 
   private async close(p: ToolProviderConfig): Promise<void> {
@@ -387,14 +472,30 @@ export class ToolService {
   }
 
   private runtime(p: ToolProviderConfig): ToolProviderRuntime {
-    return { id: p.id, config: p.config, secret: (name) => this.d.stores.secrets.get(toolSecretRef(p.id, name)) };
+    const epoch = this.loginEpochs.get(p.id);
+    return {
+      id: p.id,
+      name: p.name,
+      config: p.config,
+      secret: (name) => this.d.stores.secrets.get(toolSecretRef(p.id, name)),
+      setInternalSecret: (name, value) =>
+        this.lock.run(`secret:${p.id}`, async () => {
+          if (!this.drivers.get(p.kind)?.internalSecrets?.includes(name)) throw new Error(`'${name}' は内部の秘密ではありません`);
+          if (this.loginEpochs.get(p.id) !== epoch) return false;
+          const ref = toolSecretRef(p.id, name);
+          await (value === undefined ? this.d.stores.secrets.delete(ref) : this.d.stores.secrets.set(ref, value));
+          return true;
+        }),
+    };
   }
 
-  private view(p: ToolProviderConfig): ToolProviderView {
+  private async view(p: ToolProviderConfig): Promise<ToolProviderView> {
     const driver = this.drivers.get(p.kind);
+    const login = await driver?.login?.status(this.runtime(p));
     return {
       ...p,
       system: !!driver?.system,
+      ...(login ? { login } : {}),
       ...(driver ? {} : { check: { at: p.check?.at ?? this.d.clock.now().toISOString(), error: `種類 '${p.kind}' には対応していません` } }),
       tools: p.tools.map((t) => ({
         ...t,

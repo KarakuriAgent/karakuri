@@ -128,14 +128,25 @@ export interface ToolProviderConfig {
   tools: ToolDefinition[];
   /** すべての Bot に共通の決まり（道具の名前ごと） */
   policies?: Record<string, ToolPolicy>;
+  /** サーバー側で変わったか、なくなった道具。ユーザーが更新するまで、前の定義を使い続ける */
+  changedTools?: string[];
+  /** Bot に見せる道具。省略はすべて */
+  expose?: string[];
   /** 最後に取得を試した結果 */
   check?: { at: string; error?: string };
+}
+
+/** まだ・済み・切れた */
+export interface ToolLogin {
+  state: "none" | "ok" | "required";
 }
 
 /** API で返す形 */
 export type ToolProviderView = Omit<ToolProviderConfig, "tools"> & {
   /** システムの道具。削除はできず、無効にはできる */
   system: boolean;
+  /** ログインが要る設定のときだけ */
+  login?: ToolLogin;
   tools: (ToolDefinition & { /** モデルに見せる名前 */ callName: string; /** 定義の長さの見積もり */ tokens: number })[];
 };
 

@@ -135,7 +135,13 @@ export const toolProviderInputSchema = z.object({
 });
 export type ToolProviderInput = z.infer<typeof toolProviderInputSchema>;
 /** 省略した項目は今の値を保つ */
-export const toolProviderUpdateSchema = toolProviderInputSchema.omit({ id: true, kind: true }).extend({ policies: toolPoliciesSchema }).partial();
+export const toolProviderUpdateSchema = toolProviderInputSchema.omit({ id: true, kind: true })
+  .extend({
+    policies: toolPoliciesSchema,
+    /** null ですべてに戻す */
+    expose: z.array(z.string().min(1).max(200)).max(1000).nullable(),
+  })
+  .partial();
 export type ToolProviderUpdate = z.infer<typeof toolProviderUpdateSchema>;
 export const approvalDecisionSchema = z.union([
   z.object({ decision: z.enum(["approve", "deny"]), note: z.string().max(1000).optional(), /** ToolApproval.remember の番号。登録しないなら省略 */ remember: z.number().int().min(0).optional() }),

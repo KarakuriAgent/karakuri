@@ -3,6 +3,8 @@ export * from "./domain/errors.js";
 export * from "./domain/schemas.js";
 export * from "./ports/index.js";
 export * from "./util/async-queue.js";
+export * from "./util/external.js";
+export * from "./util/loopback.js";
 export * from "./application/run-registry.js";
 export * from "./application/spec-builder.js";
 export * from "./application/tool-runner.js";

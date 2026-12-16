@@ -4,7 +4,7 @@ import type { Logger, Stores, ToolContext, ToolSpec } from "../ports/index.js";
 import type { ApprovalJudge } from "./approval-judge.js";
 import { APPROVAL_TTL_MS, type ApprovalService } from "./approval-service.js";
 import { applyAssessment, decideToolAction } from "./tool-policy.js";
-import type { ToolService } from "./tool-service.js";
+import { isExposed, type ToolService } from "./tool-service.js";
 
 export type GateResult = { ok: true; mark?: ApprovalMark } | { ok: false; text: string; mark?: ApprovalMark };
 export type GateCheck = (spec: ToolSpec, args: unknown, ctx: ToolContext) => Promise<GateResult>;
@@ -88,7 +88,7 @@ export class ToolGate {
   private async action(agentId: string, spec: ToolSpec, args: unknown): Promise<{ action: ToolAction; reasons?: string[] } | undefined> {
     const { providerId, tool } = spec.origin!;
     const [provider, agent] = await Promise.all([this.d.stores.toolProviders.get(providerId), this.d.stores.agents.get(agentId)]);
-    if (!provider?.enabled || !agent) return undefined;
+    if (!provider?.enabled || !isExposed(provider, tool) || !agent) return undefined;
     return this.decide(provider, agent.tools.find((b) => b.providerId === providerId), tool, args);
   }
 

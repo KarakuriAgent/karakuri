@@ -23,6 +23,7 @@ import type {
   ToolDefinition,
   ToolField,
   ToolJob,
+  ToolLogin,
   ToolOutput,
   ToolProviderConfig,
   Usage,
@@ -178,6 +179,22 @@ export interface ToolDriver {
     stop(agentId: string, id: string): Promise<ToolJob>;
   };
   timeoutMs?: number;
+  /** 一覧を外のサーバーが決めるか。自動で取り直したときは、すでにある定義を変えない（会話の先頭側が変わると、キャッシュが消えるため） */
+  remoteTools?: boolean;
+  /** 一覧の取得の制限時間。既定は 15 秒 */
+  discoverTimeoutMs?: number;
+  /** 種類が自分で書く秘密の名前。提供元を消すときに一緒に消す */
+  internalSecrets?: string[];
+  /** ログインが要る種類だけ */
+  login?: {
+    /** ログインのない設定では undefined */
+    status(p: ToolProviderRuntime): Promise<ToolLogin | undefined>;
+    /** ログインを始め、開く URL を返す */
+    start(p: ToolProviderRuntime, o: { redirectUrl: string; userId: string }): Promise<{ url: string }>;
+    /** 戻ってきた。自分が始めたものでなければ undefined */
+    finish(params: URLSearchParams, userId: string, runtime: (id: string) => Promise<ToolProviderRuntime>): Promise<{ providerId: string } | undefined>;
+    logout(p: ToolProviderRuntime): Promise<void>;
+  };
   /** 設定の変更・削除・サーバーの停止のとき。つないだままのものを閉じる */
   close?(providerId: string): Promise<void>;
 }
@@ -242,8 +259,15 @@ export interface ToolAssessment {
 
 export interface ToolProviderRuntime {
   id: string;
+  /** 画面での名前。失敗の文に使う */
+  name: string;
   config: Record<string, unknown>;
   secret(name: string): Promise<string | undefined>;
+  /**
+   * ToolDriver.internalSecrets の値を書く。setSecret と違い、つないだものを閉じない。
+   * 受け取った後に、提供元の削除・ログアウト・設定の変更があれば、書かずに false を返す
+   */
+  setInternalSecret(name: string, value: string | undefined): Promise<boolean>;
 }
 
 export interface PromptContributor {

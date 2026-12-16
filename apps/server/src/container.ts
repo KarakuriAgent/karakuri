@@ -33,6 +33,7 @@ import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools } from "@karakuri/tools-basic";
 import { commandTools } from "@karakuri/tools-command";
+import { mcpHttpTools } from "@karakuri/tools-mcp";
 import { webTools } from "@karakuri/tools-web";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
@@ -88,7 +89,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const tools = new ToolService({
     stores,
     skills,
-    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
+    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), mcpHttpTools(), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
     clock: systemClock,
     logger,
   });

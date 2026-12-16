@@ -218,7 +218,7 @@ interface ToolField { name: string; label: string; type: "text" | "url" | "numbe
 | #2 承認と禁止 | 包み（`ToolRunner`）と `ToolSpec.origin`。待っている時間は、道具の制限時間に含まれない。設計は [docs/tool-approval.md](tool-approval.md) |
 | #3 コマンド・#13 ファイル | `ToolBinding.settings`（Bot ごとの設定）。#3 は実装済み。設計は [docs/command-execution.md](command-execution.md) |
 | #5 Web 検索 | 種類 `web`。結果の中の指示に従わせない対策も含む。設計は [docs/web-tools.md](web-tools.md) |
-| #7 MCP | `ToolDriver` を 1 つ足す。`close` で接続を閉じる。OAuth のトークンも `tool:<ID>:` に置く |
+| #7 MCP | `ToolDriver` を 1 つ足す。`close` で接続を閉じる。OAuth のトークンも `tool:<ID>:` に置く。設計は [docs/mcp.md](mcp.md) |
 
 道具の結果は、中期記憶の根拠には使われない（`memory-rules.ts` が `role: "tool"` を除いている）。この動きは変えない。
 
