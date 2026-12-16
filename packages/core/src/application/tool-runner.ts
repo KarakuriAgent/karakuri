@@ -89,7 +89,7 @@ export class ToolRunner {
           const g = await this.gate?.(spec, args, ctx);
           if (g?.mark) this.resultMeta.set(ctx.callId, { approval: g.mark });
           // 承認を待つ時間は、制限時間に含めない
-          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow() }, this.interact?.(spec, ctx));
+          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow(), approvedByUser: g?.mark?.status === "approved" }, this.interact?.(spec, ctx));
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }

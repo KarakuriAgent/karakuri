@@ -24,6 +24,8 @@ import type { AppView, AppViewData,
   ThinkingLevel,
   ToolAction,
   RemoteTask,
+  Schedule,
+  ScheduleRun,
   Subscription,
   ToolApproval,
   ToolDefinition,
@@ -132,6 +134,8 @@ export interface ToolContext {
   ask?(q: QuestionRequest, signal?: AbortSignal): Promise<QuestionAnswer>;
   /** その Bot のモデルを 1 回使う。断られたら undefined */
   generate?(r: ModelRequest, signal?: AbortSignal): Promise<ModelReply | undefined>;
+  /** この呼び出しを、ユーザーが承認のカードで許可した */
+  approvedByUser?: boolean;
   /** 続きを裏で待ってもらう。ref は ToolDriver.tasks に渡す番号。戻り値を、そのまま道具の結果にする */
   later?(task: { ref: string; expiresAt?: string }): Promise<ToolResult>;
 }
@@ -203,6 +207,12 @@ export interface ToolDriver {
     get(agentId: string, id: string): ToolJob;
     stop(agentId: string, id: string): Promise<ToolJob>;
   };
+  /** 予定の前に動かすスクリプト。Bot を介さずに動く */
+  script?: {
+    /** これを選んでいる Bot だけが使える */
+    tool: string;
+    run(p: ToolProviderRuntime, s: { command: string; cwd?: string; timeoutMs: number }, ctx: AgentToolContext & { signal: AbortSignal }): Promise<ScriptResult>;
+  };
   timeoutMs?: number;
   /** 一覧を外のサーバーが決めるか。自動で取り直したときは、すでにある定義を変えない（会話の先頭側が変わると、キャッシュが消えるため） */
   remoteTools?: boolean;
@@ -264,6 +274,13 @@ export interface ToolDriver {
   logs?(providerId: string): ToolLogLine[];
   /** 設定の変更・削除・サーバーの停止のとき。つないだままのものを閉じる */
   close?(providerId: string): Promise<void>;
+}
+
+export interface ScriptResult {
+  exitCode: number;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
 }
 
 /** どの Bot が呼んだかと、その Bot だけの設定 */
@@ -459,6 +476,20 @@ export interface ToolOutputRepo {
   get(id: string): Promise<ToolOutput | null>;
 }
 
+export const MAX_SCHEDULE_RUNS = 50;
+
+export interface ScheduleRepo extends Repository<Schedule> {
+  /** 予定と記録を、1 つのトランザクションで保存する。記録は予定ごとに新しい 50 件だけ残す */
+  begin(schedule: Schedule, run: ScheduleRun): Promise<void>;
+  /** 今ある記録を書き換える。なければ何もしない（予定ごと消されたとき） */
+  saveRun(run: ScheduleRun): Promise<void>;
+  /** 新しい順 */
+  listRuns(scheduleId: string, limit?: number): Promise<ScheduleRun[]>;
+  /** script か delivering のもの */
+  listOpenRuns(): Promise<ScheduleRun[]>;
+  deleteRun(id: string): Promise<void>;
+}
+
 /** 会話を消すと、一緒に消える */
 export interface AppViewRepo {
   save(view: AppView): Promise<void>;
@@ -509,6 +540,8 @@ export interface Stores {
   toolProviders: ToolProviderRepo;
   subscriptions: Repository<Subscription>;
   remoteTasks: Repository<RemoteTask>;
+  /** 消すと、記録も消える */
+  schedules: ScheduleRepo;
   toolOutputs: ToolOutputRepo;
   appViews: AppViewRepo;
   approvals: ToolApprovalRepo;

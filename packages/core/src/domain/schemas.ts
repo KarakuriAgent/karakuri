@@ -157,6 +157,21 @@ export const subscriptionInputSchema = z.object({
 export type SubscriptionInput = z.infer<typeof subscriptionInputSchema>;
 export const subscriptionUpdateSchema = subscriptionInputSchema.omit({ providerId: true }).partial();
 export type SubscriptionUpdate = z.infer<typeof subscriptionUpdateSchema>;
+const scheduleTimezone = z.string().trim().min(1).max(100);
+const cronExpr = z.string().trim().min(1).max(200);
+export const scheduleInputSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  when: z.discriminatedUnion("type", [z.object({ type: z.literal("once"), at: z.string().trim().min(1).max(50) }), z.object({ type: z.literal("cron"), expr: cronExpr, timezone: scheduleTimezone.optional() })]),
+  instruction: z.string().trim().min(1).max(4000),
+  /** null でなくす */
+  script: z.object({ command: z.string().trim().min(1).max(4000), cwd: z.string().trim().min(1).max(1000).optional(), timeoutSeconds: z.number().int().min(1).max(600).optional() }).nullable().optional(),
+  enabled: z.boolean().optional(),
+});
+export type ScheduleInput = z.infer<typeof scheduleInputSchema>;
+export const scheduleUpdateSchema = scheduleInputSchema.partial();
+export type ScheduleUpdate = z.infer<typeof scheduleUpdateSchema>;
+export const scheduleConfirmSchema = z.object({ instruction: z.string().min(1).max(4000) });
+export const schedulePreviewSchema = z.object({ cron: cronExpr, timezone: scheduleTimezone.optional() });
 export const questionAnswerSchema = z.object({ action: z.enum(["accept", "decline"]), values: z.record(z.string(), z.unknown()).optional() });
 const promptArgsSchema = z.record(z.string(), z.string().max(20_000)).default({});
 export const toolPromptSchema = z.object({ name: z.string().min(1), args: promptArgsSchema });

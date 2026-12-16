@@ -21,6 +21,9 @@ import type {
   Stores,
   ApprovalSummary,
   RemoteTask,
+  Schedule,
+  ScheduleRepo,
+  ScheduleRun,
   Subscription,
   ToolApproval,
   ToolApprovalRepo,
@@ -30,7 +33,7 @@ import type {
   ToolOutputRepo,
   ToolProviderConfig,
 } from "@karakuri/core";
-import { MAX_MEMORY_REVISIONS } from "@karakuri/core";
+import { MAX_MEMORY_REVISIONS, MAX_SCHEDULE_RUNS } from "@karakuri/core";
 
 const MIGRATIONS: string[] = [
   `
@@ -101,6 +104,12 @@ const MIGRATIONS: string[] = [
   CREATE TABLE app_views (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, doc TEXT NOT NULL);
   CREATE INDEX app_views_session ON app_views(session_id);
   `,
+  // 予定と、実行の記録
+  `
+  CREATE TABLE schedules (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  CREATE TABLE schedule_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, schedule_id TEXT NOT NULL, status TEXT NOT NULL, doc TEXT NOT NULL);
+  CREATE INDEX schedule_runs_schedule ON schedule_runs(schedule_id, seq);
+  `,
 ];
 
 export function openDatabase(path: string): DatabaseSync {
@@ -124,7 +133,7 @@ export function openDatabase(path: string): DatabaseSync {
 class DocRepo<T extends { id: string }> implements Repository<T> {
   constructor(
     protected readonly db: DatabaseSync,
-    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "remote_tasks",
+    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "remote_tasks" | "schedules",
   ) {}
   async list(): Promise<T[]> {
     return (this.db.prepare(`SELECT doc FROM ${this.table} ORDER BY id`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
@@ -139,6 +148,54 @@ class DocRepo<T extends { id: string }> implements Repository<T> {
   }
   async delete(id: string): Promise<boolean> {
     return Number(this.db.prepare(`DELETE FROM ${this.table} WHERE id = ?`).run(id).changes) > 0;
+  }
+}
+
+class SqliteScheduleRepo extends DocRepo<Schedule> implements ScheduleRepo {
+  constructor(db: DatabaseSync) {
+    super(db, "schedules");
+  }
+  private parse(rows: unknown[]): ScheduleRun[] {
+    return (rows as { doc: string }[]).map((r) => JSON.parse(r.doc));
+  }
+  private tx(fn: () => void): void {
+    this.db.exec("BEGIN");
+    try {
+      fn();
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  async begin(s: Schedule, r: ScheduleRun): Promise<void> {
+    this.tx(() => {
+      this.db.prepare("UPDATE schedules SET doc = ? WHERE id = ?").run(JSON.stringify(s), s.id);
+      this.db.prepare("INSERT INTO schedule_runs(id, schedule_id, status, doc) VALUES (?, ?, ?, ?)").run(r.id, r.scheduleId, r.status, JSON.stringify(r));
+      this.db
+        .prepare("DELETE FROM schedule_runs WHERE schedule_id = ? AND seq NOT IN (SELECT seq FROM schedule_runs WHERE schedule_id = ? ORDER BY seq DESC LIMIT ?)")
+        .run(s.id, s.id, MAX_SCHEDULE_RUNS);
+    });
+  }
+  async saveRun(r: ScheduleRun): Promise<void> {
+    this.db.prepare("UPDATE schedule_runs SET status = ?, doc = ? WHERE id = ?").run(r.status, JSON.stringify(r), r.id);
+  }
+  async listRuns(scheduleId: string, limit = MAX_SCHEDULE_RUNS): Promise<ScheduleRun[]> {
+    return this.parse(this.db.prepare("SELECT doc FROM schedule_runs WHERE schedule_id = ? ORDER BY seq DESC LIMIT ?").all(scheduleId, limit));
+  }
+  async listOpenRuns(): Promise<ScheduleRun[]> {
+    return this.parse(this.db.prepare("SELECT doc FROM schedule_runs WHERE status IN ('script', 'delivering') ORDER BY seq").all());
+  }
+  async deleteRun(id: string): Promise<void> {
+    this.db.prepare("DELETE FROM schedule_runs WHERE id = ?").run(id);
+  }
+  override async delete(id: string): Promise<boolean> {
+    let found = false;
+    this.tx(() => {
+      this.db.prepare("DELETE FROM schedule_runs WHERE schedule_id = ?").run(id);
+      found = Number(this.db.prepare("DELETE FROM schedules WHERE id = ?").run(id).changes) > 0;
+    });
+    return found;
   }
 }
 
@@ -401,6 +458,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     toolProviders: new DocRepo<ToolProviderConfig>(db, "tool_providers"),
     subscriptions: new DocRepo<Subscription>(db, "subscriptions"),
     remoteTasks: new DocRepo<RemoteTask>(db, "remote_tasks"),
+    schedules: new SqliteScheduleRepo(db),
     toolOutputs: new SqliteToolOutputRepo(db),
     appViews: new SqliteAppViewRepo(db),
     approvals: new SqliteApprovalRepo(db),

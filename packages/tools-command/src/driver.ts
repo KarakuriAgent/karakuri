@@ -1,6 +1,7 @@
 import { estimateTokens, invalid, type ToolDefinition, type ToolDriver, type ToolJob } from "@karakuri/core";
 import { assessCommand } from "./analyze.js";
 import { JobStore, type Job } from "./jobs.js";
+import { OutputCapture } from "./output.js";
 import { applyChange, rememberOptions, type CommandChange } from "./remember.js";
 import { resolveCwd, startCommand, type Running } from "./runner.js";
 import { MxcSandbox, type CommandSandbox } from "./sandbox.js";
@@ -213,6 +214,26 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
         ctx.signal?.removeEventListener("abort", stop);
         running.delete(p);
       }
+    },
+    script: {
+      tool: RUN.name,
+      run: async (_p, { command, cwd, timeoutMs }, ctx) => {
+        const settings = asSettings(ctx.settings);
+        const args = parseRun({ command, cwd, timeout_seconds: Math.ceil(timeoutMs / 1000) }, settings, ctx.skills?.readPaths ?? []);
+        const out = { stdout: new OutputCapture(), stderr: new OutputCapture() };
+        const p = await startCommand({ ...args, settings, agentSecret: ctx.agentSecret, skills: ctx.skills, timeoutMs, onChunk: (text, stream) => out[stream].push(text) }, runnerOptions);
+        running.set(p, ctx.agentId);
+        const stop = () => p.kill();
+        ctx.signal.addEventListener("abort", stop, { once: true });
+        if (ctx.signal.aborted) stop();
+        try {
+          const r = await p.done;
+          return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: out.stdout.text(), stderr: out.stderr.text() };
+        } finally {
+          ctx.signal.removeEventListener("abort", stop);
+          running.delete(p);
+        }
+      },
     },
     releaseAgent: async (agentId) => {
       for (const [p, id] of running) if (id === agentId) p.kill();

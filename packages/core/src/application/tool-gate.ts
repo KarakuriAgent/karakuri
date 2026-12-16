@@ -90,6 +90,11 @@ export class ToolGate {
     return r.action === "auto" ? { ...r, action: "ask" } : r;
   }
 
+  /** 予定のスクリプト。承認は登録のときに済んでいるので、禁止だけを見る */
+  async denied(agentId: string, providerId: string, tool: string, args: unknown): Promise<boolean> {
+    return ((await this.action(agentId, { origin: { providerId, tool } }, args)) ?? DENY).action === "deny";
+  }
+
   /** 呼ばれた時点の設定で決める。提供元が使えなければ undefined */
   private async action(agentId: string, spec: Pick<ToolSpec, "origin">, args: unknown, hidden = false): Promise<{ action: ToolAction; reasons?: string[] } | undefined> {
     const { providerId, tool } = spec.origin!;

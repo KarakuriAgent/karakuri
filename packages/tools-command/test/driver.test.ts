@@ -217,6 +217,27 @@ describe("run_command", () => {
     });
   });
 
+  it("runs a script for a schedule, keeping warnings and secrets apart", async () => {
+    sandbox.act = async (emit) => {
+      emit("out s3cret-");
+      emit("warn s3cret-value\n", "stderr");
+      emit("value\n");
+      return 3;
+    };
+    const s = await settings({ env: [{ name: "KEY", secret: true }] });
+    const ctx = { agentId: "a", settings: s, agentSecret: async () => "s3cret-value", signal: new AbortController().signal };
+    expect(await tools.script!.run(none, { command: "x", timeoutMs: 5000 }, ctx)).toEqual({ exitCode: 3, timedOut: false, stdout: "out [秘密: KEY]\n", stderr: "warn [秘密: KEY]\n" });
+    expect(sandbox.specs[0]).toMatchObject({ command: "x", cwd: join(root, "work/a"), timeoutMs: 5000 });
+    sandbox.act = () => new Promise(() => {});
+    const ac = new AbortController();
+    const p = tools.script!.run(none, { command: "y", timeoutMs: 5000 }, { ...ctx, signal: ac.signal });
+    await vi.waitFor(() => expect(sandbox.specs).toHaveLength(2));
+    ac.abort();
+    await p;
+    expect(sandbox.kills).toBe(1);
+    await expect(tools.script!.run(none, { command: "z", cwd: "/", timeoutMs: 5000 }, ctx)).rejects.toThrow("使えるフォルダ");
+  });
+
   it("assesses the command in the place it will run", async () => {
     const s = await settings({ commands: [{ exact: "rm -rf x", cwd: join(root, "work/a"), action: "allow" }] });
     mkdirSync(join(root, "work/a/sub"));

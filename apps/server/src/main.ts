@@ -19,6 +19,7 @@ await c.approvals.recover(); // 順番待ちを再開する前に
 await c.bots.start();
 void c.subscriptions.start().catch((e) => logger.error("subscriptions not started", { error: String(e) }));
 
+void c.schedules.start().catch((e) => logger.error("schedules not started", { error: String(e) }));
 void c.remoteTasks.start().catch((e) => logger.error("remote tasks not started", { error: String(e) }));
 
 const app = createApp({
@@ -32,6 +33,7 @@ const app = createApp({
   questions: c.questions,
   apps: c.apps,
   subscriptions: c.subscriptions,
+  schedules: c.schedules,
   hub: c.hub,
   logger,
   auth: c.auth,
@@ -51,6 +53,7 @@ const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (
 const shutdown = () => {
   logger.info("shutting down");
   c.subscriptions.stop();
+  c.schedules.stop();
   c.remoteTasks.stop();
   const closed = c.tools.closeAll().catch((e) => logger.warn("tools close failed", { error: String(e) }));
   server.close(() => void closed.then(() => process.exit(0)));

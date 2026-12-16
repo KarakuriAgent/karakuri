@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
 import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
-import type { Clock, Logger, RemoteSkill, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
+import type { Clock, Logger, RemoteSkill, ScriptResult, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
 import type { RemoteTaskService } from "./remote-task-service.js";
@@ -451,6 +451,32 @@ export class ToolService {
       }
     }
     return [...specs.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+  }
+
+  // ── 予定のスクリプト ───────────────────────────────────
+
+  /** その Bot がスクリプトに使う道具。使えなければ理由の文 */
+  async scriptTool(agentId: string): Promise<{ providerId: string; tool: string } | string> {
+    const agent = await this.agent(agentId);
+    for (const b of agent.tools) {
+      const p = await this.d.stores.toolProviders.get(b.providerId);
+      const tool = p && this.drivers.get(p.kind)?.script?.tool;
+      if (p && tool && p.enabled && isExposed(p, tool) && b.include.includes(tool)) return { providerId: p.id, tool };
+    }
+    return "スクリプトを先に動かすには、この Bot に「コマンドの実行」を選んでください";
+  }
+
+  async runScript(agentId: string, providerId: string, s: { command: string; cwd?: string; timeoutMs: number }, signal: AbortSignal): Promise<ScriptResult> {
+    const p = await this.load(providerId);
+    const agent = await this.agent(agentId);
+    const skills = await this.d.skills?.access(agent);
+    return this.driver(p.kind).script!.run(this.runtime(p), s, {
+      signal,
+      agentId,
+      settings: agent.tools.find((b) => b.providerId === p.id)?.settings ?? {},
+      ...(skills ? { skills } : {}),
+      agentSecret: (n) => this.d.stores.secrets.get(agentSecretRef(agentId, n)),
+    });
   }
 
   // ── 裏で動いている処理 ─────────────────────────────────

@@ -9,6 +9,7 @@
     "./ports": "./src/ports/index.ts"
   },
   "dependencies": {
+    "croner": "11.1.0",
     "zod": "^4.6.7"
   }
 }

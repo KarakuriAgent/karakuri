@@ -358,6 +358,66 @@ export interface SubscriptionStatus {
 /** status は、サーバーが動いている間だけ覚えている */
 export type SubscriptionView = Subscription & { status?: SubscriptionStatus };
 
+/** once の at は時差つきの日時。cron は 5 項目で、timezone の省略は Settings.timezone に従う */
+export type ScheduleWhen = { type: "once"; at: string } | { type: "cron"; expr: string; timezone?: string };
+
+/** 先に動かすスクリプト。Bot のコマンド実行の設定で動く */
+export interface ScheduleScript {
+  command: string;
+  cwd?: string;
+  timeoutSeconds?: number;
+}
+
+/** 予定。決めた時刻に Bot を動かす */
+export interface Schedule {
+  id: string;
+  agentId: string;
+  name: string;
+  enabled: boolean;
+  when: ScheduleWhen;
+  /** 時刻が来たらどうするか */
+  instruction: string;
+  /** bot は、Bot が書いてユーザーがまだ認めていない。自動判定で、ユーザーの許可として扱わない */
+  instructionBy: "user" | "bot";
+  script?: ScheduleScript;
+  /** スクリプトの失敗が続いている */
+  failing?: boolean;
+  /** 停止中と、終わった 1 回だけの予定にはない */
+  nextRunAt?: string;
+  /** 1 回だけの予定が動いた日時 */
+  endedAt?: string;
+  createdAt: string;
+}
+
+export interface ScheduleRun {
+  id: string;
+  scheduleId: string;
+  agentId: string;
+  trigger: "time" | "manual";
+  /** 本来の日時 */
+  dueAt: string;
+  startedAt: string;
+  endedAt?: string;
+  /** quiet は、スクリプトが Bot を起こさなかった。delivered の後のことは受信箱にある */
+  status: "script" | "delivering" | "delivered" | "quiet" | "skipped" | "failed";
+  reason?: string;
+  /** 続けて同じ結果だった回数。1 回なら省く */
+  times?: number;
+  script?: { exitCode?: number; output: string; stderr?: string; durationMs: number };
+  /** 受信箱に入れるときの ID。先に決めておき、2 度入れない */
+  inboxId: string;
+}
+
+/** 受信箱に入れた後の様子 */
+export interface ScheduleOutcome {
+  status: InboxItem["status"];
+  runId?: string;
+  error?: string;
+}
+export type ScheduleRunView = ScheduleRun & { outcome?: ScheduleOutcome; /** Bot の最後の発言 */ reply?: string };
+/** problem は、今の設定では動かせない理由 */
+export type ScheduleView = Schedule & { problem?: string; lastRun?: ScheduleRunView };
+
 /** 質問の項目 1 つ */
 export type QuestionField = { name: string; label: string; description?: string; required: boolean } & (
   | { type: "text"; format?: "email" | "uri" | "date" | "date-time"; minLength?: number; maxLength?: number; default?: string }
@@ -426,8 +486,11 @@ export interface Usage {
 export type MessageAuthor =
   | { type: "user" }
   | { type: "agent"; agentId: string; name: string; /** 依頼への返信か */ reply: boolean; /** 返信を待っているか */ expectsReply?: boolean }
-  /** 外のサーバーからの知らせ。購読の分には subscriptionId と、ユーザーが書いた指示が、続いていた処理の分には taskId がある */
-  | { type: "event"; providerId: string; name: string; subscriptionId?: string; instruction?: string; taskId?: string };
+  /**
+   * 外のサーバーからの知らせと、予定。購読の分には subscriptionId、続いていた処理の分には taskId、予定の分には scheduleId がある。
+   * instruction は前もって書かれた指示で、instructionBy が bot でなければユーザーが書いたもの
+   */
+  | { type: "event"; providerId?: string; name: string; subscriptionId?: string; instruction?: string; taskId?: string; scheduleId?: string; instructionBy?: "user" | "bot" };
 
 export interface ChatMessage {
   id: string;

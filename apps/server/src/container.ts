@@ -10,6 +10,7 @@ import {
   Interactions,
   QuestionService,
   RemoteTaskService,
+  ScheduleService,
   SubscriptionService,
   BotService,
   ChatService,
@@ -23,6 +24,7 @@ import {
   RunRegistry,
   systemClock,
   type AgentEngine,
+  type Clock,
   type HookProvider,
   type Logger,
   type ModelCatalog,
@@ -36,7 +38,7 @@ import {
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
-import { basicTools } from "@karakuri/tools-basic";
+import { basicTools, scheduleTools } from "@karakuri/tools-basic";
 import { commandTools } from "@karakuri/tools-command";
 import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
 import { webTools } from "@karakuri/tools-web";
@@ -59,6 +61,7 @@ export interface Container {
   approvals: ApprovalService;
   questions: QuestionService;
   subscriptions: SubscriptionService;
+  schedules: ScheduleService;
   remoteTasks: RemoteTaskService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
@@ -70,6 +73,8 @@ export interface ContainerOverrides {
   engine?: AgentEngine;
   catalog?: ModelCatalog;
   logger?: Logger;
+  /** 予定の時刻の判断に使う */
+  clock?: Clock;
   authSessions?: AuthSessionStore;
   /** 道具の種類。省略時は組み込みのもの */
   toolDrivers?: ToolDriver[];
@@ -98,10 +103,10 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const tools = new ToolService({
     stores,
     skills,
-    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), mcpHttpTools(), mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
+    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), scheduleTools({ service: () => schedules }), webTools(), mcpHttpTools(), mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
     clock: systemClock,
     logger,
-    // subscriptions と remoteTasks は、この後で作る
+    // subscriptions・remoteTasks・schedules は、この後で作る
     tasks: {
       add: (...a) => remoteTasks.add(...a),
       check: (...a) => remoteTasks.check(...a),
@@ -111,7 +116,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     },
     changed: {
       provider: async (id) => void (await Promise.all([subscriptions.providerChanged(id), remoteTasks.providerChanged(id)])),
-      agent: async (id) => void (await Promise.all([subscriptions.agentChanged(id), remoteTasks.agentChanged(id)])),
+      agent: async (id) => void (await Promise.all([subscriptions.agentChanged(id), remoteTasks.agentChanged(id), schedules.agentChanged(id)])),
       tools: (id) => subscriptions.toolsChanged(id),
     },
   });
@@ -147,6 +152,26 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const bots = new BotService({ ...common, engine, executor, memory, hub, tools });
   const subscriptions = new SubscriptionService({ stores, tools, deliver: (id, author, uri) => bots.deliver(id, author, uri), ids: randomIds, clock: systemClock, logger });
   const remoteTasks = new RemoteTaskService({ stores, tools, interactions, deliver: (id, author, text) => bots.deliverResult(id, author, text), ids: randomIds, clock: systemClock, logger });
+  const schedules = new ScheduleService({
+    stores,
+    scripts: {
+      problem: async (id) => {
+        const t = await tools.scriptTool(id);
+        return typeof t === "string" ? t : undefined;
+      },
+      run: async (id, s, signal) => {
+        const t = await tools.scriptTool(id);
+        if (typeof t === "string") throw new Error(t);
+        if (await gate.denied(id, t.providerId, t.tool, { command: s.command, ...(s.cwd ? { cwd: s.cwd } : {}) })) throw new Error("このコマンドは設定で禁止されています");
+        return tools.runScript(id, t.providerId, s, signal);
+      },
+    },
+    deliver: (...a) => bots.deliverSchedule(...a),
+    unattended: (id) => bots.unattended(id),
+    ids: randomIds,
+    clock: o.clock ?? systemClock,
+    logger,
+  });
   const seeder = new LocalProviderSeeder(stores, config, logger);
 
   const auth = new OidcAuth(
@@ -160,5 +185,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, apps, approvals, questions, subscriptions, remoteTasks, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, hub, seeder, auth };
 }

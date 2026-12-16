@@ -1,6 +1,6 @@
-import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
+import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, Schedule, ScheduleRepo, ScheduleRun, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
 
-import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS } from "@karakuri/core";
+import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS, MAX_SCHEDULE_RUNS } from "@karakuri/core";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -19,6 +19,32 @@ class MemoryRepo<T extends { id: string }> implements Repository<T> {
   }
   async delete(id: string) {
     return this.items.delete(id);
+  }
+}
+
+class MemoryScheduleRepo extends MemoryRepo<Schedule> implements ScheduleRepo {
+  private runs: ScheduleRun[] = [];
+  async begin(s: Schedule, r: ScheduleRun) {
+    this.items.set(s.id, clone(s));
+    this.runs.push(clone(r));
+    const keep = new Set(this.runs.filter((x) => x.scheduleId === s.id).slice(-MAX_SCHEDULE_RUNS));
+    this.runs = this.runs.filter((x) => x.scheduleId !== s.id || keep.has(x));
+  }
+  async saveRun(r: ScheduleRun) {
+    this.runs = this.runs.map((x) => (x.id === r.id ? clone(r) : x));
+  }
+  async listRuns(scheduleId: string, limit = MAX_SCHEDULE_RUNS) {
+    return this.runs.filter((r) => r.scheduleId === scheduleId).map(clone).reverse().slice(0, limit);
+  }
+  async listOpenRuns() {
+    return this.runs.filter((r) => r.status === "script" || r.status === "delivering").map(clone);
+  }
+  async deleteRun(id: string) {
+    this.runs = this.runs.filter((r) => r.id !== id);
+  }
+  override async delete(id: string) {
+    this.runs = this.runs.filter((r) => r.scheduleId !== id);
+    return super.delete(id);
   }
 }
 
@@ -226,6 +252,7 @@ export function createMemoryStores(): Stores {
     toolProviders: new MemoryRepo(),
     subscriptions: new MemoryRepo(),
     remoteTasks: new MemoryRepo(),
+    schedules: new MemoryScheduleRepo(),
     toolOutputs,
     appViews,
     approvals,

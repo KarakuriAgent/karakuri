@@ -10,6 +10,7 @@ import type { MemoryService } from "./memory-service.js";
 import type { PreparedRun, RunExecutor, StartedRun } from "./run-executor.js";
 import type { RunRegistry } from "./run-registry.js";
 import type { SpecExtras } from "./spec-builder.js";
+import type { ScheduleAuthor } from "./schedule-service.js";
 import { type EventAuthor, eventText, type WatchAuthor } from "./subscription-service.js";
 import type { ToolService } from "./tool-service.js";
 
@@ -44,6 +45,8 @@ interface ActiveRun {
   settled?: Promise<void>;
   /** ユーザーの発言が関わっているか、依頼の返信か外からの知らせで動いた。終わったら新着にする */
   notify: boolean;
+  /** 途中でユーザーが発言した */
+  joined?: boolean;
 }
 
 /** Bot と、一覧に出す状態 */
@@ -241,8 +244,23 @@ export class BotService {
     });
   }
 
-  private async enqueue(botId: string, author: EventAuthor, text: string): Promise<void> {
-    const id = this.d.ids.next("inb");
+  /** 予定の時刻が来た。inboxId は先に決めてあり、もう入っていれば何もしない */
+  async deliverSchedule(botId: string, author: ScheduleAuthor, text: string, inboxId: string): Promise<void> {
+    await this.lock.run(botId, async () => {
+      if (await this.d.stores.inbox.get(inboxId)) return;
+      await this.ensureChat(botId);
+      await this.enqueue(botId, author, text, inboxId);
+    });
+  }
+
+  /** 予定や外からの知らせをきっかけに動いていて、ユーザーが関わっていないか。ほかの Bot からの依頼は、発端までたどる */
+  async unattended(botId: string): Promise<boolean> {
+    const a = this.active.get(botId);
+    if (!a || a.joined) return false;
+    return ((await this.d.stores.inbox.get(a.item.chainId)) ?? a.item).author.type === "event";
+  }
+
+  private async enqueue(botId: string, author: EventAuthor, text: string, id = this.d.ids.next("inb")): Promise<void> {
     await this.save([{ id, agentId: botId, author, text, status: "queued", expectsReply: false, chainId: id, createdAt: this.now() }]);
     await this.startNext(botId);
   }
@@ -366,6 +384,7 @@ export class BotService {
     if (!item || item.status !== "queued") return undefined;
     const { images, ...rest } = item;
     active.notify = true;
+    active.joined = true;
     await this.save([{ ...rest, status: "done", runId: active.run?.runId }]);
     return { input: { text: item.text, images }, receivedAt: item.createdAt };
   }

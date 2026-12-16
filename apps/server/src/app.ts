@@ -13,6 +13,10 @@ import {
   type AppViewService,
   approvalDecisionSchema,
   questionAnswerSchema,
+  scheduleConfirmSchema,
+  scheduleInputSchema,
+  schedulePreviewSchema,
+  scheduleUpdateSchema,
   subscriptionInputSchema,
   subscriptionUpdateSchema,
   MAX_AVATAR_BYTES,
@@ -44,6 +48,7 @@ import {
   userInputSchema,
   type ApprovalService,
   type QuestionService,
+  type ScheduleService,
   type SubscriptionService,
   type BotService,
   type ChatService,
@@ -70,6 +75,7 @@ export interface AppDeps {
   approvals: ApprovalService;
   questions: QuestionService;
   subscriptions: SubscriptionService;
+  schedules: ScheduleService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -145,7 +151,12 @@ export function createApp(d: AppDeps) {
 
   // ── settings ─────────────────────────────────────────
   app.get("/v1/settings", async (c) => c.json(await d.config.getSettings()));
-  app.put("/v1/settings", async (c) => c.json(await d.config.updateSettings(await body(c, settingsInputSchema))));
+  app.put("/v1/settings", async (c) => {
+    const input = await body(c, settingsInputSchema);
+    const next = await d.config.updateSettings(input);
+    if (input.timezone) await d.schedules.timezoneChanged();
+    return c.json(next);
+  });
 
   // ── catalog ──────────────────────────────────────────
   app.get("/v1/catalog/providers", (c) => c.json(d.config.catalogProviders()));
@@ -372,7 +383,10 @@ export function createApp(d: AppDeps) {
   app.get("/v1/bots", async (c) => c.json(await d.bots.listViews()));
   app.post("/v1/bots", async (c) => c.json(await d.config.putAgent(await body(c, agentInputSchema), { kind: "bot" }), 201));
   /** すべての Bot を止め、順番待ちも取り消す */
-  app.post("/v1/bots/abort-all", async (c) => c.json(await d.bots.abortAll()));
+  app.post("/v1/bots/abort-all", async (c) => {
+    d.schedules.abortAll(); // 止めた後に、スクリプトの結果で動き出さないように
+    return c.json(await d.bots.abortAll());
+  });
   app.get("/v1/bots/:id", async (c) => c.json(await d.bots.view(await d.bots.getBot(c.req.param("id")))));
   app.put("/v1/bots/:id", async (c) => {
     const b = await body(c, agentInputSchema.omit({ id: true }));
@@ -401,6 +415,22 @@ export function createApp(d: AppDeps) {
     await d.subscriptions.delete(await botId(c), c.req.param("sub"));
     return c.body(null, 204);
   });
+  // 予定
+  app.get("/v1/schedules", async (c) => c.json(await d.schedules.listAll()));
+  app.post("/v1/schedules/preview", async (c) => {
+    const { cron, timezone } = await body(c, schedulePreviewSchema);
+    return c.json({ runs: await d.schedules.preview(cron, timezone) });
+  });
+  app.get("/v1/bots/:id/schedules", async (c) => c.json(await d.schedules.list(await botId(c))));
+  app.post("/v1/bots/:id/schedules", async (c) => c.json(await d.schedules.create(await botId(c), await body(c, scheduleInputSchema)), 201));
+  app.put("/v1/bots/:id/schedules/:sid", async (c) => c.json(await d.schedules.update(await botId(c), c.req.param("sid"), await body(c, scheduleUpdateSchema))));
+  app.delete("/v1/bots/:id/schedules/:sid", async (c) => {
+    await d.schedules.delete(await botId(c), c.req.param("sid"));
+    return c.body(null, 204);
+  });
+  app.post("/v1/bots/:id/schedules/:sid/run", async (c) => c.json(await d.schedules.run(await botId(c), c.req.param("sid")), 202));
+  app.post("/v1/bots/:id/schedules/:sid/confirm", async (c) => c.json(await d.schedules.confirm(await botId(c), c.req.param("sid"), (await body(c, scheduleConfirmSchema)).instruction)));
+  app.get("/v1/bots/:id/schedules/:sid/runs", async (c) => c.json(await d.schedules.runs(await botId(c), c.req.param("sid"))));
   // 裏で動いている処理
   app.get("/v1/bots/:id/jobs", async (c) => c.json(await d.tools.jobs((await d.bots.getBot(c.req.param("id"))).id)));
   app.get("/v1/bots/:id/jobs/:jobId", async (c) => c.json(await d.tools.job((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));

@@ -82,7 +82,7 @@ describe.each([
     );
     const authSessions = new MemoryAuthSessionStore();
     c = createContainer(cfg, { stores: makeStores(), authSessions, logger: silent, toolDrivers: [driver] });
-    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, apps: c.apps, subscriptions: c.subscriptions, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, apps: c.apps, subscriptions: c.subscriptions, schedules: c.schedules, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
     const { token } = await authSessions.create({ sub: "u1", email: "me@example.com" }, 24 * 3600_000);
     call = async (method, path, body) => {
       const res = await app.request(path, { method, headers: { cookie: `${SESSION_COOKIE}=${token}`, origin: ORIGIN, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });

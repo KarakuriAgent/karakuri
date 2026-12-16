@@ -21,6 +21,8 @@ export * from "./application/question-service.js";
 export * from "./application/interactions.js";
 export * from "./application/subscription-service.js";
 export * from "./application/remote-task-service.js";
+export * from "./application/schedule-times.js";
+export * from "./application/schedule-service.js";
 export * from "./application/config-service.js";
 export * from "./application/message-format.js";
 export * from "./application/context-window.js";

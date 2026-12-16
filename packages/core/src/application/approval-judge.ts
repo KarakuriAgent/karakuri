@@ -97,7 +97,7 @@ const textOf = (m: ChatMessage) => m.parts.map((p) => (p.type === "text" ? p.tex
 
 const isUser = (m: ChatMessage) => !m.author || m.author.type === "user";
 
-/** この実行のきっかけと、ユーザーの直近の発言。Bot の発言と道具の結果は入れない。外からの知らせは、ユーザーが前もって書いた指示だけを入れる */
+/** この実行のきっかけと、ユーザーの直近の発言。Bot の発言と道具の結果は入れない。外からの知らせと予定は、前もって書かれた指示だけを入れる */
 function relevantMessages(all: ChatMessage[], runId: string) {
   const inbound = all.filter((m) => m.role === "user");
   const recent = inbound.filter((m) => isUser(m)).slice(-RECENT_MESSAGES);
@@ -105,7 +105,7 @@ function relevantMessages(all: ChatMessage[], runId: string) {
   return inbound
     .filter((m) => m === trigger || recent.includes(m))
     .filter((m) => m.author?.type !== "event" || m.author.instruction)
-    .map((m) => ({ from: m.author?.type === "agent" ? `bot (${m.author.name})` : "user", text: truncateText(m.author?.type === "event" ? m.author.instruction! : textOf(m), MAX_MESSAGE_TOKENS, "") }));
+    .map((m) => ({ from: m.author?.type === "agent" ? `bot (${m.author.name})` : m.author?.type === "event" && m.author.instructionBy === "bot" ? "bot (アシスタントが自分で登録した予定)" : "user", text: truncateText(m.author?.type === "event" ? m.author.instruction! : textOf(m), MAX_MESSAGE_TOKENS, "") }));
 }
 
 export interface ApprovalJudgeDeps {

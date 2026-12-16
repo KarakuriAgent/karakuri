@@ -26,6 +26,8 @@ export interface RunRequest {
   timeoutMs: number;
   skills?: SkillAccess;
   onOutput?(): void;
+  /** 秘密を伏せた後の出力を、種類を分けて受け取る */
+  onChunk?(text: string, stream: OutputStream): void;
 }
 
 export interface Running {
@@ -100,9 +102,10 @@ export async function startCommand(r: RunRequest, o: RunnerOptions): Promise<Run
   const cleanup = () => rm(temp, { recursive: true, force: true }).catch(() => {});
   const output = new OutputCapture();
   const maskers: Record<OutputStream, SecretMasker> = { stdout: new SecretMasker(secrets), stderr: new SecretMasker(secrets) };
-  const push = (text: string) => {
+  const push = (text: string, stream: OutputStream) => {
     if (!text) return;
     output.push(text);
+    r.onChunk?.(text, stream);
     r.onOutput?.();
   };
   const startedAt = Date.now();
@@ -126,13 +129,13 @@ export async function startCommand(r: RunRequest, o: RunnerOptions): Promise<Run
         network: s.network,
         timeoutMs: r.timeoutMs,
       },
-      (chunk, stream) => push(maskers[stream].push(chunk)),
+      (chunk, stream) => push(maskers[stream].push(chunk), stream),
     );
     const done = p.done
       .then((e) => ({ ...e, durationMs: Date.now() - startedAt }))
       .finally(async () => {
-        push(maskers.stdout.flush());
-        push(maskers.stderr.flush());
+        push(maskers.stdout.flush(), "stdout");
+        push(maskers.stderr.flush(), "stderr");
         await cleanup();
       });
     done.catch(() => {}); // 待つ前に失敗しても、プロセスを落とさない
