@@ -37,6 +37,8 @@ export interface ConversationProps {
   noComposer?: boolean;
   /** 会話の末尾（順番待ちなど） */
   tail?: ReactNode;
+  /** tail に出している、ほかの Bot の確認待ち */
+  elsewhere?: { id: string; label: string };
   older?: { hasMore: boolean; loading: boolean; load(): void };
   composer: {
     onSend(input: UserInput): void;
@@ -266,13 +268,13 @@ export function Conversation(p: ConversationProps) {
           )}
           <div className="mx-auto w-full max-w-3xl">
             {errorBanner}
-            {next && (
+            {(next || p.elsewhere) && (
               <button
                 className="mb-2 flex w-full items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-left text-sm text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                onClick={() => scroller.current?.querySelector(`[data-waiting="${next.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
+                onClick={() => scroller.current?.querySelector(`[data-waiting="${(next ?? p.elsewhere)!.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
               >
                 <Hand className="size-4 shrink-0" />
-                {waiting.length ? `承認待ちです${waiting.length > 1 ? `（${waiting.length} 件）` : ""}。許可か拒否を選ぶか、質問してください` : `「${asked[0]!.from}」が返事を待っています${asked.length > 1 ? `（ほか ${asked.length - 1} 件）` : ""}`}
+                {!next ? p.elsewhere!.label : waiting.length ? `承認待ちです${waiting.length > 1 ? `（${waiting.length} 件）` : ""}。許可か拒否を選ぶか、質問してください` : `「${asked[0]!.from}」が返事を待っています${asked.length > 1 ? `（ほか ${asked.length - 1} 件）` : ""}`}
               </button>
             )}
             {composer}

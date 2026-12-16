@@ -159,6 +159,23 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET | `/v1/bots/:id/jobs`、`/v1/bots/:id/jobs/:jobId` | 裏で動かしたコマンドと、MCP サーバーで続いている処理（`remote: true`）の一覧と、出力も含む詳細。コマンドはメモリーの中だけにあり、再起動で消える |
 | POST | `/v1/bots/:id/jobs/:jobId/stop` | 裏の処理を止める。MCP サーバーの処理は、止めるよう頼むだけ |
 
+### 予定
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/v1/schedules` | すべての Bot の予定。次に動く順。`nextRunAt`、`lastRun`、動かせない理由の `problem` を含む |
+| GET / POST | `/v1/bots/:id/schedules` | その Bot の一覧・追加。`{"name","when","instruction","script"?,"enabled"?}` |
+| PUT / DELETE | `/v1/bots/:id/schedules/:sid` | 変更（省略した項目は維持。`script` は `null` で外す）・削除 |
+| POST | `/v1/bots/:id/schedules/:sid/run` | 今すぐ動かす（`202`）。次の時刻は変わらない |
+| POST | `/v1/bots/:id/schedules/:sid/confirm` | Bot が書いた指示を確認した。`{"instruction"}` に見ていた指示を入れる。今のものと違えば 409 |
+| GET | `/v1/bots/:id/schedules/:sid/runs` | 実行の記録（新しい順に 50 件まで）。スクリプトの出力と Bot の返事を含む |
+| POST | `/v1/schedules/preview` | `{"cron","timezone"?}` から、次の 5 回 `{"runs"}` を返す |
+
+- `when` は `{"type":"once","at"}` か `{"type":"cron","expr","timezone"?}`。`timezone` を省くと設定のタイムゾーンに従う。5 分より短い間隔と過去の日時は 400
+- `script` は `{"command","cwd"?,"timeoutSeconds"?}`。`run_command` を選んでいる Bot だけが使える。成功して、標準出力が空か最後の行が `{"wakeAgent": false}` なら、Bot は動かない
+
+決まりの詳細は [docs/schedule.md](schedule.md) を参照してください。
+
 ### 話題ごとのチャット・SSE
 
 | メソッド | パス | 説明 |

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Brain, Clock, Eye, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
+import { Brain, CalendarClock, Clock, Eye, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingLabel } from "../lib/thinking";
@@ -7,8 +7,10 @@ import { Conversation } from "../chat/Conversation";
 import { AgentForm } from "../settings/AgentForm";
 import { JobsPanel, useJobs } from "./JobsPanel";
 import { MemoryPanel } from "./MemoryPanel";
+import { SchedulesPanel } from "./SchedulesPanel";
 import { SubscriptionsPanel, WATCH_TOOL } from "./SubscriptionsPanel";
 import { useBotChat } from "./useBotChat";
+import { useWaitingBots, WaitingBots } from "./WaitingBots";
 
 /** 画面が見えているか。裏にある間は既読にしない */
 function useVisible() {
@@ -23,11 +25,11 @@ function useVisible() {
 
 
 export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSidebar(): void }) {
-  const { bots, models, groups, toolProviders, report } = useApp();
+  const { bots, models, groups, settings, toolProviders, report } = useApp();
   const bot = bots.find((b) => b.id === botId)!;
   const model = models.find((m) => m.id === bot.modelId);
   const chat = useBotChat(botId);
-  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | null>(null);
+  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | "schedules" | null>(null);
   const visible = useVisible();
   const jobs = useJobs(bot, visible);
   const runningJobs = jobs.list.filter((j) => j.status === "running").length;
@@ -46,8 +48,10 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
     }
   };
 
-  const tail = chat.pending.length > 0 && (
-    <div className="space-y-2">
+  const others = useWaitingBots(botId, botId === settings.mainBotId);
+  const other = others[0] && bots.find((b) => b.id === others[0]!.agentId);
+  const tail = (chat.pending.length > 0 || others.length > 0) && (
+    <div className="space-y-4">
       {chat.pending.map((i) => (
         <div key={i.id} className="flex flex-col items-end gap-1">
           <div className="max-w-[85%] rounded-3xl bg-(--accent) px-4 py-2 text-[15px] leading-7 whitespace-pre-wrap text-white opacity-60">
@@ -59,6 +63,7 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
           </span>
         </div>
       ))}
+      <WaitingBots items={others} />
     </div>
   );
 
@@ -74,12 +79,14 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
         status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onClick: () => setPanel("jobs") } : undefined}
         menu={[
           { label: "今やっていること", icon: Brain, onClick: () => setPanel("memory") },
+          { label: "予定", icon: CalendarClock, onClick: () => setPanel("schedules") },
           ...(jobs.list.length ? [{ label: "裏の処理", icon: SquareTerminal, onClick: () => setPanel("jobs") }] : []),
           ...(toolProviders.some((p) => p.tools.some((t) => t.name === WATCH_TOOL)) ? [{ label: "変更の見張り", icon: Eye, onClick: () => setPanel("watch") }] : []),
           { label: "Bot を編集", icon: Pencil, onClick: () => setPanel("edit") },
           { label: "会話をリセット", icon: RotateCcw, danger: true, onClick: () => void reset() },
         ]}
         tail={tail}
+        elsewhere={other && { id: others[0]!.id, label: `「${other.name}」が確認を待っています${others.length > 1 ? `（ほか ${others.length - 1} 件）` : ""}` }}
         empty={
           <p className="mb-8 max-w-md text-center text-sm text-zinc-500">{bot.description || "話しかけてみましょう"}</p>
         }
@@ -94,6 +101,7 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
       />
       {panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}
       {panel === "jobs" && <JobsPanel bot={bot} jobs={jobs.list} reload={jobs.reload} onClose={() => setPanel(null)} />}
+      {panel === "schedules" && <SchedulesPanel bot={bot} onClose={() => setPanel(null)} />}
       {panel === "watch" && <SubscriptionsPanel bot={bot} onClose={() => setPanel(null)} />}
       {panel === "memory" && <MemoryPanel bot={bot} onClose={() => setPanel(null)} />}
     </>

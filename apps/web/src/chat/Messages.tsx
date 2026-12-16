@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2 } from "lucide-react";
 import type { ChatMessage } from "../lib/api";
 import { AgentMessage, EventMessage, SentToAgent } from "../bots/AgentCards";
+import { SavedSchedule } from "../bots/SchedulesPanel";
 import { AppView, ToolCard } from "./ToolCard";
 import type { ToolCallView } from "./toolCalls";
 import type { Draft } from "./useRunView";
@@ -119,6 +120,7 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
       <Fragment key={i}>
         <ToolCard call={c} />
         {c.appId && <AppView id={c.appId} />}
+        {c.name === "save_schedule" && c.status === "done" && c.content && <SavedSchedule result={textOf(c.content)} />}
       </Fragment>
     ) : (
       <Fragment key={i}>
@@ -130,7 +132,7 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
 }
 
 export const MessageView = memo(function MessageView({ m, calls }: { m: ChatMessage; calls?: ToolCallView[] }) {
-  if (m.role === "user" && m.author?.type === "event") return <EventMessage name={m.author.name} text={textOf(m.parts)} />;
+  if (m.role === "user" && m.author?.type === "event") return <EventMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user" && m.author?.type === "agent") return <AgentMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user") return <UserMessage m={m} />;
   if (m.role === "tool") return calls ? <ToolCalls calls={calls} /> : null; // 普段は呼び出しの側に出す

@@ -1,6 +1,6 @@
 # 設計：定期実行とリマインド
 
-状態：設計のみ（未実装）。2026-12-17。対象は [#10](https://github.com/KarakuriAgent/karakuri/issues/10)。土台は [docs/mcp.md の 10 章](mcp.md)（外からの知らせで Bot を動かす仕組み）と [docs/command-execution.md](command-execution.md)
+状態：実装済み。確認は、自動テスト（保存先は SQLite とインメモリの両方）と、決まった答えを返す模擬モデルをつないだ実際の画面・本物の囲いで行った。omlx のモデルでの通しの利用は、まだ試していない。2026-12-17。対象は [#10](https://github.com/KarakuriAgent/karakuri/issues/10)。土台は [docs/mcp.md の 10 章](mcp.md)（外からの知らせで Bot を動かす仕組み）と [docs/command-execution.md](command-execution.md)
 
 ## 1. 目的と範囲
 
@@ -61,7 +61,7 @@ interface ScheduleRun {
 - cron 式の計算には [`croner`](https://github.com/Hexagon/croner) を使い、版を固定する。タイムゾーンを扱えて、依存がない。呼ぶのは core の 1 ファイルだけにする
 - **繰り返しは「その土地の 7 時」、1 回だけは「その瞬間」として持つ。** `Settings.timezone` を変えたら、`timezone` を指定していない繰り返しの `nextRunAt` を計算し直す。1 回だけの予定は動かさない
 - 受け付けるのは 5 項目の式だけ。5 分より短い間隔、二度と来ない日時（2 月 30 日）、過去の日時は、登録のときに断る
-- 夏時間で存在しない時刻と、2 度来る時刻でも、1 日に 1 回だけ動くようにする。`croner` の動きは未確認なので、実装の最初に確かめる
+- 夏時間で存在しない時刻と、2 度来る時刻でも、1 日に 1 回だけ動く（`croner` 11.1.0 で確認。存在しない 2:30 は 3:00 に動く）
 
 ## 5. 止まっていた間の分
 

@@ -43,8 +43,10 @@ export function AgentMessage({ author, text }: { author: Extract<NonNullable<Cha
   return <Card bot={bot} title={`${bot?.name ?? author.name} からの${kind}`} text={text} />;
 }
 
-/** 外のサーバーからの知らせ */
-export const EventMessage = ({ name, text }: { name: string; text: string }) => <Card title={`「${name}」からの知らせ`} text={text} />;
+/** 外のサーバーからの知らせと、予定 */
+export const EventMessage = ({ author, text }: { author: Extract<NonNullable<ChatMessage["author"]>, { type: "event" }>; text: string }) => (
+  <Card title={author.scheduleId ? `予定「${author.name}」` : `「${author.name}」からの知らせ`} text={text} />
+);
 
 export function SentToAgent({ args }: { args: unknown }) {
   const { bots } = useApp();

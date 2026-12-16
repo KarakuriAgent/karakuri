@@ -8,7 +8,7 @@ karakuri のパッケージ構成、依存の向き、差し替えポイント�
 packages/
   core/          ドメイン型・ポート・ユースケース（pi に依存しない）
   engine-pi/     AgentEngine / ModelCatalog の pi 実装（pi-agent-core + pi-ai）
-  tools-basic/   設定のいらない組み込みの道具（現在時刻）
+  tools-basic/   設定のいらない組み込みの道具（現在時刻、予定）
   tools-web/     Web 検索（SearXNG・Brave Search）とページの読み取り
   tools-mcp/     MCP サーバーへの接続
   tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行。macOS のみ）
@@ -36,7 +36,7 @@ apps/
 | `AgentEngine` | `PiAgentEngine`（1 実行ごとに `Agent` を作り、状態を持たない） | 別エンジン |
 | `ModelCatalog` | `PiModelCatalog`（各社の API でモデルを探し、`pi-ai` のカタログで補う） | |
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
-| `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`）、`mcpHttpTools`・`mcpCommandTools`（`packages/tools-mcp`） | Home Assistant など |
+| `ToolDriver`（道具の種類） | `basicTools`・`scheduleTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`）、`mcpHttpTools`・`mcpCommandTools`（`packages/tools-mcp`） | Home Assistant など |
 | `CommandSandbox`（コマンドの囲い） | `MxcSandbox`（macOS の Seatbelt。専用の子プロセスで動かす） | VM、Linux など |
 | `SkillStore`（スキルの置き場所） | `FsSkillStore`（`packages/skills-fs`。`~/.karakuri/skills` のフォルダ） | |
 | `PromptContributor` | なし | 長期記憶など |
@@ -54,4 +54,4 @@ apps/
 - [docs/command-execution.md](command-execution.md) — コマンド実行の設計
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
 - [docs/mcp.md](mcp.md) — MCP 接続の設計
-- [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計（未実装）
+- [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計

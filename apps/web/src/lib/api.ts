@@ -1,8 +1,8 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, QuestionField, RunEvent, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, QuestionField, RunEvent, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -21,6 +21,8 @@ export type AppViewInfo = { id: string; title: string; from: string; args: unkno
 export type AppCallResult = { result: unknown } | { confirm: { label: string; reasons?: string[] } };
 export type SkillPreview = { uri: string; name: string; description: string; digest: string; scripts: boolean; files: { path: string; size: number; text?: string }[]; edited?: string[] };
 export type SkillDetail = SkillView & { content: string; revision: string; files: { path: string; size: number }[] };
+
+export type ScheduleInput = Pick<Schedule, "name" | "when" | "instruction"> & { script?: Schedule["script"] | null; enabled?: boolean };
 
 export class ApiError extends Error {
   constructor(
@@ -152,6 +154,16 @@ export const api = {
   toolResources: (id: string) => json<{ uri: string; name: string }[]>("GET", `/v1/tool-providers/${enc(id)}/resources`),
   questions: () => json<ToolQuestion[]>("GET", "/v1/questions"),
   answerQuestion: (id: string, action: "accept" | "decline", values?: Record<string, unknown>) => json<void>("POST", `/v1/questions/${enc(id)}`, { action, ...(values ? { values } : {}) }),
+  allSchedules: () => json<ScheduleView[]>("GET", "/v1/schedules"),
+  previewSchedule: (cron: string, timezone?: string) => json<{ runs: string[] }>("POST", "/v1/schedules/preview", { cron, ...(timezone ? { timezone } : {}) }),
+  schedules: (bot: string) => json<ScheduleView[]>("GET", `/v1/bots/${enc(bot)}/schedules`),
+  addSchedule: (bot: string, s: ScheduleInput) => json<ScheduleView>("POST", `/v1/bots/${enc(bot)}/schedules`, s),
+  updateSchedule: (bot: string, id: string, s: Partial<ScheduleInput>) => json<ScheduleView>("PUT", `/v1/bots/${enc(bot)}/schedules/${enc(id)}`, s),
+  deleteSchedule: (bot: string, id: string) => json<void>("DELETE", `/v1/bots/${enc(bot)}/schedules/${enc(id)}`),
+  runSchedule: (bot: string, id: string) => json<ScheduleRun>("POST", `/v1/bots/${enc(bot)}/schedules/${enc(id)}/run`),
+  confirmSchedule: (bot: string, id: string, instruction: string) => json<ScheduleView>("POST", `/v1/bots/${enc(bot)}/schedules/${enc(id)}/confirm`, { instruction }),
+  scheduleRuns: (bot: string, id: string) => json<ScheduleRunView[]>("GET", `/v1/bots/${enc(bot)}/schedules/${enc(id)}/runs`),
+
   approvals: () => json<ToolApproval[]>("GET", "/v1/approvals"),
   /** remember は approval.remember の番号 */
   decideApproval: (id: string, decision: "approve" | "deny", o: { note?: string; remember?: number } = {}) => json<DecidedApproval>("POST", `/v1/approvals/${enc(id)}`, { decision, ...o }),

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ArrowLeft, BookOpen, Bot, Boxes, Plug, SlidersHorizontal, Wrench } from "lucide-react";
+import { ArrowLeft, BookOpen, Bot, CalendarClock, Boxes, Plug, SlidersHorizontal, Wrench } from "lucide-react";
 import { backToChat, navigate, type SettingsTab } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
@@ -8,6 +8,7 @@ import { ProvidersTab } from "./ProvidersTab";
 import { ModelsTab } from "./ModelsTab";
 import { ToolsTab } from "./ToolsTab";
 import { SkillsTab } from "./SkillsTab";
+import { ScheduleList } from "../bots/SchedulesPanel";
 import { AgentsTab } from "./AgentsTab";
 
 const TABS: { id: SettingsTab; label: string; icon: typeof Bot; desc: string }[] = [
@@ -17,6 +18,7 @@ const TABS: { id: SettingsTab; label: string; icon: typeof Bot; desc: string }[]
   { id: "tools", label: "道具", icon: Wrench, desc: "Bot に使わせる道具の登録" },
   { id: "skills", label: "スキル", icon: BookOpen, desc: "Bot に持たせる手順書" },
   { id: "agents", label: "エージェント", icon: Bot, desc: "システムプロンプトやモデルの組み合わせ" },
+  { id: "schedules", label: "予定", icon: CalendarClock, desc: "すべての Bot の、決めた時刻に動くもの。追加は Bot の会話のメニューから" },
 ];
 
 export function SettingsPage({ tab }: { tab: SettingsTab }) {
@@ -62,6 +64,7 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
           {tab === "tools" && <ToolsTab />}
           {tab === "skills" && <SkillsTab />}
           {tab === "agents" && <AgentsTab />}
+          {tab === "schedules" && <ScheduleList />}
         </div>
       </main>
     </div>
