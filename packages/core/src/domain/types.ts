@@ -77,6 +77,8 @@ export interface AgentProfile {
   description?: string;
   /** ほかの Bot との送受信（既定は有効。kind が bot のときだけ意味を持つ） */
   messaging?: boolean;
+  /** 所属するグループ。kind が bot なら必ずある */
+  groupId?: string;
   modelId: string;
   thinkingLevel: ThinkingLevel;
   systemPrompt: string;
@@ -85,7 +87,21 @@ export interface AgentProfile {
   skills: string[];
 }
 
+/** Bot のグループ。Bot がやりとりできるのは、同じグループの中だけ */
+export interface BotGroup {
+  id: string;
+  name: string;
+  /** 小さい順に並べる */
+  order: number;
+  createdAt: string;
+}
+
+/** 最初からあり、削除できないグループ */
+export const MAIN_GROUP_ID = "main";
+
 export interface Settings {
+  /** 開いた直後に会話を表示する Bot。メイングループの中から選ぶ */
+  mainBotId?: string;
   /** チャット用エージェントの ID（保存はせず、読み出し時に埋める） */
   defaultAgentId?: string;
   /** 自動登録済みのローカルプロバイダー（削除後に再登録しないため） */
@@ -102,6 +118,10 @@ export interface Session {
   title?: string;
   /** Bot Chat だけ。モデルに渡す会話の先頭（それより前も DB には残る） */
   context?: { startMessageId: string; trimmedAt: string };
+  /** Bot Chat だけ。新着の対象になる最後の実行（ほかの Bot からの依頼と、ユーザーが止めたものは含めない） */
+  lastRun?: { runId?: string; status: "completed" | "failed"; endedAt: string; error?: string };
+  /** Bot Chat だけ。ユーザーが最後に読んだ日時 */
+  readAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -244,10 +264,21 @@ export type RunEvent =
 
 export type RunEventType = RunEvent["type"];
 
+/** 一覧に出す Bot の状態 */
+export interface BotState {
+  unread: boolean;
+  running: boolean;
+  /** 順番待ちの件数 */
+  waiting: number;
+  /** まだ読んでいない失敗 */
+  error?: string;
+}
+
 /** 全チャット共通のイベント（GET /v1/events） */
 export type ServerEvent =
   | { sessionId: string; agentId: string; event: RunEvent }
   | { agentId: string; event: { type: "inbox.updated"; item: InboxItem } }
+  | { agentId: string; event: { type: "bot.state"; state: BotState } }
   | { agentId: string; event: { type: "chat.reset"; sessionId: string } }
   | { agentId: string; event: { type: "memory.updating" } }
   | { agentId: string; event: { type: "memory.updated"; revisionId?: string } }

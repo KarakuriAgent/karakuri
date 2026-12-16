@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings } from "./api";
+import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings } from "./api";
 
 type Toast = { id: number; kind: "info" | "error" | "success"; text: string };
 
@@ -9,14 +9,23 @@ interface AppState {
   providers: ProviderConfig[];
   models: ModelConfig[];
   agents: AgentProfile[];
+  groups: BotGroup[];
+  bots: BotView[];
   sessions: Session[];
   loaded: boolean;
   reloadConfig(): Promise<void>;
   reloadSessions(): Promise<void>;
+  /** 全体のイベントを受け取る。"ready" はつながった（つなぎ直した）合図で、状態を読み直す */
+  onEvent(fn: EventListener): () => void;
   toast(text: string, kind?: Toast["kind"]): void;
   /** 例外をトーストで表示する */
   report(e: unknown): void;
 }
+
+type EventListener = (e: ServerEvent | "ready") => void;
+
+/** サーバーは 15 秒ごとに何か送る。これより長く途絶えたら、切れたとみなす */
+const SILENCE_MS = 40_000;
 
 const Ctx = createContext<AppState | null>(null);
 
@@ -26,10 +35,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [providers, setProviders] = useState<ProviderConfig[]>([]);
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
+  const [groups, setGroups] = useState<BotGroup[]>([]);
+  const [bots, setBots] = useState<BotView[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const seq = useRef(0);
+  const listeners = useRef(new Set<EventListener>());
 
   const toast = useCallback((text: string, kind: Toast["kind"] = "info") => {
     const id = ++seq.current;
@@ -46,12 +58,71 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const reloadConfig = useCallback(async () => {
-    const [s, p, m, a] = await Promise.all([api.settings(), api.providers(), api.models(), api.agents()]);
+    const [s, p, m, a, g, b] = await Promise.all([api.settings(), api.providers(), api.models(), api.agents(), api.groups(), api.bots()]);
     setSettings(s);
     setProviders(p);
     setModels(m);
     setAgents(a);
+    setGroups(g);
+    setBots(b);
   }, []);
+
+  const onEvent = useCallback((fn: EventListener) => {
+    listeners.current.add(fn);
+    return () => void listeners.current.delete(fn);
+  }, []);
+
+  // 全体のイベントにつなぎ続ける
+  useEffect(() => {
+    if (!loaded || !me) return;
+    let stopped = false;
+    let conn: AbortController | undefined;
+    let last = Date.now();
+    let wake: (() => void) | undefined;
+    const check = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - last > SILENCE_MS) conn?.abort();
+      wake?.();
+    };
+    const timer = setInterval(() => Date.now() - last > SILENCE_MS && conn?.abort(), 10_000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("online", check);
+    (async () => {
+      for (let failures = 0; !stopped; failures++) {
+        conn = new AbortController();
+        last = Date.now();
+        try {
+          for await (const e of api.events(conn.signal, () => (last = Date.now()))) {
+            const ready = !("event" in e);
+            if (ready) {
+              failures = 0;
+              setBots(await api.bots());
+            } else if (e.event.type === "bot.state") {
+              const { state } = e.event;
+              setBots((cur) => cur.map((b) => (b.id === e.agentId ? { ...b, state } : b)));
+            }
+            for (const fn of [...listeners.current]) fn(ready ? "ready" : (e as ServerEvent));
+          }
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 401) return;
+        }
+        conn.abort();
+        if (stopped) return;
+        await new Promise<void>((r) => {
+          wake = r;
+          setTimeout(r, Math.min(1000 * 2 ** failures, 15_000));
+        });
+      }
+    })();
+    return () => {
+      stopped = true;
+      conn?.abort();
+      wake?.();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", check);
+    };
+  }, [loaded, me]);
 
   const reloadSessions = useCallback(async () => setSessions(await api.sessions()), []);
 
@@ -69,8 +140,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [reloadConfig, reloadSessions, report]);
 
   const value = useMemo(
-    () => ({ me, settings, providers, models, agents, sessions, loaded, reloadConfig, reloadSessions, toast, report }),
-    [me, settings, providers, models, agents, sessions, loaded, reloadConfig, reloadSessions, toast, report],
+    () => ({ me, settings, providers, models, agents, groups, bots, sessions, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
+    [me, settings, providers, models, agents, groups, bots, sessions, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
   );
 
   return (

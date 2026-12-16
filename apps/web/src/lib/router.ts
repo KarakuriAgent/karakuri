@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 
 export type Route =
+  /** メインの Bot へ（なければ設定を促す） */
+  | { name: "home" }
   | { name: "chat"; sessionId?: string }
+  | { name: "bot"; botId: string }
   | { name: "settings"; tab: SettingsTab };
 
 export type SettingsTab = "general" | "providers" | "models" | "agents";
@@ -14,8 +17,16 @@ export function parseRoute(path: string): Route {
     return { name: "settings", tab };
   }
   if (parts[0] === "c" && parts[1]) return { name: "chat", sessionId: parts[1] };
-  return { name: "chat" };
+  if (parts[0] === "b" && parts[1]) return { name: "bot", botId: parts[1] };
+  return parts[0] === "new" ? { name: "chat" } : { name: "home" };
 }
+
+let lastPlace = "/";
+/** 設定から戻る先。最後に見ていた会話 */
+export const backToChat = () => navigate(lastPlace);
+const remember = () => {
+  if (parseRoute(location.pathname).name !== "settings") lastPlace = location.pathname;
+};
 
 const EVENT = "karakuri:navigate";
 
@@ -28,7 +39,11 @@ export function navigate(path: string, opts: { replace?: boolean } = {}) {
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(location.pathname));
   useEffect(() => {
-    const on = () => setRoute(parseRoute(location.pathname));
+    remember();
+    const on = () => {
+      remember();
+      setRoute(parseRoute(location.pathname));
+    };
     window.addEventListener("popstate", on);
     window.addEventListener(EVENT, on);
     return () => {

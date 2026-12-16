@@ -205,6 +205,7 @@ function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; 
         apiKeyEnv: apiKeyEnv.trim() || undefined,
         headers: h,
         modelDefaults: {
+          ...initial?.modelDefaults, // この画面にない項目を消さない
           contextWindow: numOrUndef(ctx),
           maxTokens: numOrUndef(maxTok),
           reasoning,
@@ -337,17 +338,25 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api.discover(provider.id).then(setItems, (e) => setError((e as Error).message));
+    api.discover(provider.id).then(
+      (found) => {
+        setItems(found);
+        setPicked(new Set(found.filter((m) => m.registered).map((m) => m.modelId))); // 登録済みのものは更新する
+      },
+      (e) => setError((e as Error).message),
+    );
   }, [provider.id]);
 
   const shown = useMemo(() => (items ?? []).filter((m) => !q || m.modelId.toLowerCase().includes(q.toLowerCase()) || m.name?.toLowerCase().includes(q.toLowerCase())), [items, q]);
+
+  const updating = (items ?? []).filter((m) => m.registered && picked.has(m.modelId)).length;
 
   const register = async () => {
     setBusy(true);
     try {
       await api.discover(provider.id, [...picked]);
       await reloadConfig();
-      toast(`${picked.size} 件のモデルを登録しました`, "success");
+      toast(`${picked.size} 件のモデルを反映しました`, "success");
       onClose();
     } catch (e) {
       report(e);
@@ -367,7 +376,7 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
           <span className="mr-auto self-center text-sm text-zinc-500">{picked.size} 件選択</span>
           <Button onClick={onClose}>閉じる</Button>
           <Button variant="primary" loading={busy} disabled={picked.size === 0} onClick={register}>
-            選択したモデルを登録
+            {updating === 0 ? "登録" : updating === picked.size ? "更新" : "登録・更新"}
           </Button>
         </>
       }
@@ -380,15 +389,17 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
             <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="絞り込み" className="pl-9" />
           </div>
+          {items.some((m) => m.registered) && (
+            <p className="text-xs text-zinc-500">登録済みのモデルは、プロバイダーから届いた内容（コンテキスト長、思考の深さなど）で上書きします。残したいものはチェックを外してください。</p>
+          )}
           {provider.catalog && <p className="text-xs text-zinc-500">カタログにないモデル（新しいモデルなど）は「モデル」タブから手動で追加できます。</p>}
           <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
             {shown.map((m) => (
-              <label key={m.modelId} className={cx("flex items-center gap-3 px-3 py-2 text-sm", m.registered ? "opacity-60" : "cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50")}>
+              <label key={m.modelId} className={"flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/50"}>
                 <input
                   type="checkbox"
                   className="size-4 accent-zinc-900 dark:accent-zinc-100"
-                  disabled={m.registered}
-                  checked={m.registered || picked.has(m.modelId)}
+                  checked={picked.has(m.modelId)}
                   onChange={(e) =>
                     setPicked((s) => {
                       const n = new Set(s);
@@ -403,7 +414,7 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
                   {m.name && m.name !== m.modelId && <div className="truncate text-xs text-zinc-500">{m.name}</div>}
                 </div>
                 <div className="flex shrink-0 gap-1">
-                  {m.reasoning && <Badge tone="blue">推論</Badge>}
+                  {m.reasoning && <Badge tone="blue">思考</Badge>}
                   {m.input.includes("image") && <Badge>画像</Badge>}
                   <Badge>{Math.round(m.contextWindow / 1000)}K</Badge>
                   {m.registered && <Badge tone="green">登録済み</Badge>}

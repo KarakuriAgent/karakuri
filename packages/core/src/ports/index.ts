@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────────────────────
 import type {
   AgentProfile,
+  BotGroup,
   ChatMessage,
   InboxItem,
   MemoryItem,
@@ -178,7 +179,11 @@ export type ProviderRepo = Repository<ProviderConfig>;
 export type ModelRepo = Repository<ModelConfig>;
 export type AgentRepo = Repository<AgentProfile>;
 
+export type GroupRepo = Repository<BotGroup>;
+
 export interface SessionRepo extends Repository<Session> {
+  /** 指定した項目だけを書き換える（undefined は消す）。同時に更新されたほかの項目を壊さない。なければ null */
+  patch(id: string, patch: Partial<Omit<Session, "id" | "kind" | "agentId">>): Promise<Session | null>;
   listByAgent(agentId: string): Promise<Session[]>;
 }
 
@@ -233,6 +238,7 @@ export interface Stores {
   providers: ProviderRepo;
   models: ModelRepo;
   agents: AgentRepo;
+  groups: GroupRepo;
   sessions: SessionRepo;
   messages: MessageRepo;
   inbox: InboxRepo;

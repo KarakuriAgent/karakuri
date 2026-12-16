@@ -1,5 +1,5 @@
 import { ArrowLeft, Bot, Boxes, Plug, SlidersHorizontal } from "lucide-react";
-import { navigate, type SettingsTab } from "../lib/router";
+import { backToChat, navigate, type SettingsTab } from "../lib/router";
 import { cx } from "../components/ui";
 import { GeneralTab } from "./GeneralTab";
 import { ProvidersTab } from "./ProvidersTab";
@@ -7,7 +7,7 @@ import { ModelsTab } from "./ModelsTab";
 import { AgentsTab } from "./AgentsTab";
 
 const TABS: { id: SettingsTab; label: string; icon: typeof Bot; desc: string }[] = [
-  { id: "general", label: "一般", icon: SlidersHorizontal, desc: "既定のエージェントとアカウント" },
+  { id: "general", label: "一般", icon: SlidersHorizontal, desc: "タイムゾーンとアカウント" },
   { id: "providers", label: "プロバイダー", icon: Plug, desc: "LLM の接続先と API キー" },
   { id: "models", label: "モデル", icon: Boxes, desc: "利用するモデルの登録" },
   { id: "agents", label: "エージェント", icon: Bot, desc: "システムプロンプトやモデルの組み合わせ" },
@@ -21,9 +21,9 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
         <div className="p-3">
           <button
             className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-800"
-            onClick={() => navigate("/")}
+            onClick={backToChat}
           >
-            <ArrowLeft className="size-4" /> チャットに戻る
+            <ArrowLeft className="size-4" /> 会話に戻る
           </button>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:overflow-visible">

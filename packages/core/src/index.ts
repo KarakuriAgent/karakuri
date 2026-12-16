@@ -21,9 +21,7 @@ import type { Clock, IdGenerator, Logger } from "./ports/index.js";
 
 export const systemClock: Clock = { now: () => new Date() };
 
-export const randomIds: IdGenerator = {
-  next: (prefix) => (prefix ? `${prefix}_` : "") + crypto.randomUUID().replace(/-/g, "").slice(0, 20),
-};
+export { randomIds } from "./util/ids.js";
 
 export const consoleLogger = (level: "debug" | "info" | "warn" | "error" = "info"): Logger => {
   const order = ["debug", "info", "warn", "error"] as const;

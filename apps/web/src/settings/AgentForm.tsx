@@ -1,0 +1,189 @@
+import { useState } from "react";
+import { Trash2 } from "lucide-react";
+import { api, MAIN_GROUP_ID, type AgentProfile } from "../lib/api";
+import { navigate } from "../lib/router";
+import { useApp } from "../lib/store";
+import { closestLevel, thinkingOptions } from "../lib/thinking";
+import { Button, Checkbox, Field, Input, Modal, numOrUndef, Select, Textarea } from "../components/ui";
+
+/** 名前から ID を作る。ID はほかの Bot への宛先にもなるので、英数字の名前ならそのまま使う */
+function makeId(name: string, taken: string[]): string {
+  const slug = name.trim().toLowerCase().replace(/\s+/g, "-");
+  const base = /^[a-z0-9][a-z0-9._-]*$/.test(slug) ? slug : "bot";
+  for (let i = base === "bot" ? 1 : 0; ; i++) {
+    const id = i ? `${base}-${i}` : base;
+    if (!taken.includes(id)) return id;
+  }
+}
+
+/** チャット用エージェントと Bot の作成・編集 */
+export function AgentForm({
+  kind,
+  initial,
+  groupId: initialGroup = MAIN_GROUP_ID,
+  asMain,
+  onClose,
+}: {
+  kind: AgentProfile["kind"];
+  initial?: AgentProfile;
+  /** 新しい Bot を入れるグループ */
+  groupId?: string;
+  /** メインの Bot として作る */
+  asMain?: boolean;
+  onClose(): void;
+}) {
+  const { agents, bots, groups, models, settings, reloadConfig, toast, report } = useApp();
+  const isBot = kind === "bot";
+  const isMain = !!initial && initial.id === settings.mainBotId;
+  const [id, setId] = useState(initial?.id ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [groupId, setGroupId] = useState(initial?.groupId ?? initialGroup);
+  const [messaging, setMessaging] = useState(initial?.messaging ?? true);
+  const [main, setMain] = useState(asMain || isMain);
+  const [name, setName] = useState(initial?.name ?? "");
+  const [modelId, setModelId] = useState(initial?.modelId ?? models[0]?.id ?? "");
+  const [thinking, setThinking] = useState<AgentProfile["thinkingLevel"]>(initial?.thinkingLevel ?? "off");
+  const [prompt, setPrompt] = useState(initial?.systemPrompt ?? "");
+  const [temp, setTemp] = useState(String(initial?.params?.temperature ?? ""));
+  const [maxTok, setMaxTok] = useState(String(initial?.params?.maxTokens ?? ""));
+  const [busy, setBusy] = useState(false);
+  const model = models.find((m) => m.id === modelId);
+
+  const peers = bots.filter((b) => b.groupId === groupId && b.id !== initial?.id && b.messaging !== false);
+  const newId = id.trim() || (isBot ? makeId(name, agents.map((a) => a.id)) : "");
+  const duplicate = !initial && agents.some((a) => a.id === newId);
+
+  const remove = async () => {
+    if (!confirm(`「${initial!.name}」を削除しますか？\n会話と記憶も消えます。元に戻せません。`)) return;
+    setBusy(true);
+    try {
+      await api.deleteAgent(initial!.id);
+      onClose();
+      await reloadConfig();
+    } catch (e) {
+      setBusy(false);
+      report(e);
+    }
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const params = { temperature: numOrUndef(temp), maxTokens: numOrUndef(maxTok) };
+      const body: Partial<AgentProfile> = {
+        name: name.trim(),
+        modelId,
+        thinkingLevel: closestLevel(model, thinking),
+        systemPrompt: prompt,
+        params: params.temperature === undefined && params.maxTokens === undefined ? undefined : params,
+        tools: initial?.tools ?? [],
+        skills: initial?.skills ?? [],
+        ...(isBot ? { description: description.trim(), groupId, messaging } : {}),
+      };
+      const { updateAgent, createAgent } = isBot ? { updateAgent: api.updateBot, createAgent: api.createBot } : api;
+      const saved = initial ? await updateAgent(initial.id, body) : await createAgent({ ...body, id: newId });
+      if (isBot && main && !isMain && groupId === MAIN_GROUP_ID) await api.updateSettings({ mainBotId: saved.id });
+      await reloadConfig();
+      if (isBot && !initial) navigate(`/b/${encodeURIComponent(saved.id)}`);
+      toast("保存しました", "success");
+      onClose();
+    } catch (e) {
+      report(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={initial ? `${initial.name} を編集` : asMain ? "メインの Bot を作成" : isBot ? "Bot を作成" : "エージェントを作成"}
+      footer={
+        <>
+          {isBot && initial && (
+            <Button className="mr-auto" variant="danger" icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => void remove()}>
+              削除
+            </Button>
+          )}
+          <Button onClick={onClose}>キャンセル</Button>
+          <Button variant="primary" loading={busy} disabled={!name.trim() || !modelId || !(initial || newId) || duplicate} onClick={submit}>
+            保存
+          </Button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="名前">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={isBot ? "秘書" : "アシスタント"} />
+        </Field>
+        <Field label="ID" hint={initial ? "作成後は変更できません" : duplicate ? "この ID はもう使われています" : isBot ? "空なら自動で付けます（英数字と . _ -）" : "英数字と . _ : / -"}>
+          <Input value={id} onChange={(e) => setId(e.target.value)} disabled={!!initial} placeholder={isBot && name.trim() ? newId : "assistant"} className="font-mono" />
+        </Field>
+      </div>
+      {isBot && (
+        <>
+          <Field label="役割の説明（任意）" hint="同じグループのほかの Bot が、何を頼めるかを知るために読みます">
+            <Input maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="予定の整理と、調べものの取りまとめ" />
+          </Field>
+          <Field
+            label="グループ"
+            hint={isMain ? "メインの Bot はメイングループから移せません。先に別の Bot をメインにしてください" : undefined}
+          >
+            <Select value={groupId} onChange={(e) => setGroupId(e.target.value)} disabled={isMain || asMain}>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {initial?.groupId && groupId !== initial.groupId && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-300">移動すると、今のグループの Bot とはやりとりできなくなります。</p>
+          )}
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <Checkbox label="同じグループの Bot とやりとりする" checked={messaging} onChange={setMessaging} />
+            <Checkbox label="メインの Bot にする" checked={!!main && groupId === MAIN_GROUP_ID} disabled={isMain || asMain || groupId !== MAIN_GROUP_ID} onChange={setMain} />
+          </div>
+          {messaging && <p className="text-xs text-zinc-500">やりとりできる相手: {peers.map((b) => b.name).join("、") || "まだいません"}</p>}
+        </>
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="モデル">
+          <Select value={modelId} onChange={(e) => setModelId(e.target.value)}>
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field
+          label="思考の深さ"
+          hint={model?.reasoning ? "深いほど、答えが出るまで時間がかかります" : "このモデルには思考の設定がありません。プロバイダーの「モデル取得」で更新すると、対応していれば選べるようになります"}
+        >
+          <Select value={closestLevel(model, thinking)} onChange={(e) => setThinking(e.target.value as AgentProfile["thinkingLevel"])} disabled={!model?.reasoning}>
+            {thinkingOptions(model).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      <Field label="システムプロンプト">
+        <Textarea rows={10} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="あなたは丁寧なアシスタントです。" />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="temperature（任意）" hint="空ならモデルの既定値">
+          <Input inputMode="decimal" value={temp} onChange={(e) => setTemp(e.target.value)} placeholder="0.7" />
+        </Field>
+        <Field label="最大出力トークン（任意）" hint="空ならモデルの上限">
+          <Input inputMode="numeric" value={maxTok} onChange={(e) => setMaxTok(e.target.value)} />
+        </Field>
+      </div>
+      <div className="rounded-lg border border-dashed border-zinc-300 px-3 py-2.5 text-sm text-zinc-500 dark:border-zinc-700">ツール（MCP）とスキルは今後のバージョンで設定できるようになります。</div>
+    </Modal>
+  );
+}

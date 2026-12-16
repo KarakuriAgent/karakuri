@@ -7,6 +7,8 @@ import { ZodError, type ZodType } from "zod";
 import {
   agentInputSchema,
   discoverSchema,
+  groupCreateSchema,
+  groupUpdateSchema,
   KarakuriError,
   memoryCreateSchema,
   memoryQuerySchema,
@@ -149,10 +151,21 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
 
+  // ── groups（Bot がやりとりできる範囲） ────────────────
+  app.get("/v1/groups", async (c) => c.json(await d.config.listGroups()));
+  app.post("/v1/groups", async (c) => c.json(await d.config.createGroup((await body(c, groupCreateSchema)).name), 201));
+  app.patch("/v1/groups/:id", async (c) => c.json(await d.config.updateGroup(c.req.param("id"), await body(c, groupUpdateSchema))));
+  app.delete("/v1/groups/:id", async (c) => {
+    await d.config.deleteGroup(c.req.param("id"));
+    return c.body(null, 204);
+  });
+
   // ── bots（Bot ごとに 1 本の会話を続ける） ────────────
-  app.get("/v1/bots", async (c) => c.json(await d.bots.listBots()));
+  app.get("/v1/bots", async (c) => c.json(await d.bots.listViews()));
   app.post("/v1/bots", async (c) => c.json(await d.config.putAgent(await body(c, agentInputSchema), { kind: "bot" }), 201));
-  app.get("/v1/bots/:id", async (c) => c.json(await d.bots.getBot(c.req.param("id"))));
+  /** すべての Bot を止め、順番待ちも取り消す */
+  app.post("/v1/bots/abort-all", async (c) => c.json(await d.bots.abortAll()));
+  app.get("/v1/bots/:id", async (c) => c.json(await d.bots.view(await d.bots.getBot(c.req.param("id")))));
   app.put("/v1/bots/:id", async (c) => {
     const b = await body(c, agentInputSchema.omit({ id: true }));
     return c.json(await d.config.putAgent({ ...b, id: c.req.param("id") }, { kind: "bot" }));
@@ -167,6 +180,10 @@ export function createApp(d: AppDeps) {
   /** 受け付けたらすぐ返す。進み具合は /v1/events か /v1/runs/:runId/events で受け取る */
   app.post("/v1/bots/:id/chat/messages", async (c) => c.json(await d.bots.send(c.req.param("id"), await body(c, userInputSchema)), 202));
   app.post("/v1/bots/:id/chat/abort", async (c) => c.json(await d.bots.abort(c.req.param("id"))));
+  app.post("/v1/bots/:id/chat/read", async (c) => {
+    await d.bots.markRead(c.req.param("id"));
+    return c.body(null, 204);
+  });
   app.post("/v1/bots/:id/chat/reset", async (c) => {
     await d.bots.reset(c.req.param("id"));
     return c.body(null, 204);

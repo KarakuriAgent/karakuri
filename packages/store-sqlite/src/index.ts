@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type {
   AgentProfile,
+  BotGroup,
   ChatMessage,
   InboxItem,
   InboxRepo,
@@ -58,6 +59,12 @@ const MIGRATIONS: string[] = [
   CREATE TABLE memory_revisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, agent_id TEXT NOT NULL, doc TEXT NOT NULL);
   CREATE INDEX memory_revisions_agent ON memory_revisions(agent_id, seq);
   `,
+  // Bot のグループ。今ある Bot はメイングループに入れる（今までどおり互いにやりとりできる）
+  `
+  CREATE TABLE groups (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  INSERT INTO groups(id, doc) VALUES ('main', json_object('id', 'main', 'name', 'メイン', 'order', 0, 'createdAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+  UPDATE agents SET doc = json_set(doc, '$.groupId', 'main') WHERE json_extract(doc, '$.kind') = 'bot';
+  `,
 ];
 
 export function openDatabase(path: string): DatabaseSync {
@@ -81,7 +88,7 @@ export function openDatabase(path: string): DatabaseSync {
 class DocRepo<T extends { id: string }> implements Repository<T> {
   constructor(
     protected readonly db: DatabaseSync,
-    protected readonly table: "providers" | "models" | "agents",
+    protected readonly table: "providers" | "models" | "agents" | "groups",
   ) {}
   async list(): Promise<T[]> {
     return (this.db.prepare(`SELECT doc FROM ${this.table} ORDER BY id`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
@@ -120,6 +127,14 @@ class SqliteSessionRepo implements SessionRepo {
       )
       .run(s.id, s.kind, s.agentId, s.updatedAt, JSON.stringify(s));
     return s;
+  }
+  /** 途中で await しないので、読んでから書くまでにほかの更新は入らない */
+  async patch(id: string, patch: Partial<Session>): Promise<Session | null> {
+    const r = this.db.prepare("SELECT doc FROM sessions WHERE id = ?").get(id) as { doc: string } | undefined;
+    if (!r) return null;
+    const next = JSON.parse(JSON.stringify({ ...JSON.parse(r.doc), ...patch })) as Session; // undefined の項目は消える
+    this.db.prepare("UPDATE sessions SET updated_at = ?, doc = ? WHERE id = ?").run(next.updatedAt, JSON.stringify(next), id);
+    return next;
   }
   async delete(id: string): Promise<boolean> {
     return Number(this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id).changes) > 0;
@@ -288,6 +303,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     providers: new DocRepo<ProviderConfig>(db, "providers"),
     models: new DocRepo<ModelConfig>(db, "models"),
     agents: new DocRepo<AgentProfile>(db, "agents"),
+    groups: new DocRepo<BotGroup>(db, "groups"),
     sessions: new SqliteSessionRepo(db),
     messages: new SqliteMessageRepo(db),
     inbox: new SqliteInboxRepo(db),

@@ -164,6 +164,135 @@ describe.each([
     expect(await summary("alice")).toContain("user:bob:依頼を処理できませんでした: boom");
   });
 
+  const put = (id: string, b: object = {}) => t.call("PUT", `/v1/bots/${id}`, { name: id.toUpperCase(), modelId: "faux/faux-1", ...b });
+  const state = async (id: string) => (await t.call("GET", `/v1/bots/${id}`)).json.state;
+
+  it("limits messaging to the same group", async () => {
+    expect((await t.call("GET", "/v1/groups")).json).toMatchObject([{ id: "main", name: "メイン" }]);
+    expect((await t.call("GET", "/v1/bots/bob")).json.groupId).toBe("main");
+    const dev = (await t.call("POST", "/v1/groups", { name: "開発" })).json;
+    expect((await put("bob", { groupId: "nope" })).status).toBe(404);
+    expect((await put("bob", { groupId: dev.id })).json.groupId).toBe(dev.id);
+    expect((await put("bob")).json).toMatchObject({ groupId: dev.id, description: "bob の役割" }); // 省略したら今のまま
+
+    // 相手がいなければツールも一覧も出さない
+    await t.call("POST", "/v1/bots", { id: "carol", name: "CAROL", modelId: "faux/faux-1" });
+    let ctx1: any;
+    faux.setResponses([
+      (ctx: any) => ((ctx1 = ctx), fauxAssistantMessage([fauxToolCall("message_agent", { target: "bob", message: "x" })], { stopReason: "toolUse" })),
+      (ctx: any) => fauxAssistantMessage(textOf(ctx.messages.at(-1))),
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "bob に" });
+    await idle("alice", "bob");
+    expect(ctx1.systemPrompt).toContain("carol");
+    expect(ctx1.systemPrompt).not.toContain("bob");
+    expect((await summary("alice")).at(-1)).toContain("'bob' という宛先はありません");
+    expect(await history("bob")).toEqual([]);
+
+    expect((await t.call("DELETE", `/v1/groups/${dev.id}`)).status).toBe(409); // Bot が残っている
+    expect((await t.call("DELETE", "/v1/groups/main")).status).toBe(409);
+    expect((await t.call("PATCH", `/v1/groups/${dev.id}`, { name: "開発部", order: -1 })).json.name).toBe("開発部");
+    expect((await t.call("GET", "/v1/groups")).json.map((g: any) => g.name)).toEqual(["開発部", "メイン"]);
+    await put("bob", { groupId: "main" });
+    expect((await t.call("DELETE", `/v1/groups/${dev.id}`)).status).toBe(204);
+  });
+
+  it("uses the current group even when it changes during a run, but still delivers promised replies", async () => {
+    const dev = (await t.call("POST", "/v1/groups", { name: "開発" })).json;
+    const g = gate();
+    faux.setResponses(
+      Array.from({ length: 6 }, () => async (ctx: any) => {
+        const last = textOf(ctx.messages.at(-1));
+        if (last.includes('kind="request"')) return await g.wait, fauxAssistantMessage("調べた結果");
+        if (last.includes('from="user"')) return fauxAssistantMessage([fauxToolCall("message_agent", { target: "bob", message: "調べて" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage("了解");
+      }),
+    );
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "頼む" });
+    await vi.waitFor(async () => expect((await state("bob")).running).toBe(true));
+    await put("bob", { groupId: dev.id });
+    g.open();
+    await idle("alice", "bob");
+    expect(await summary("alice")).toContain("user:bob:調べた結果");
+  });
+
+  it("keeps the main bot inside the main group", async () => {
+    const dev = (await t.call("POST", "/v1/groups", { name: "開発" })).json;
+    const main = (mainBotId: string | null) => t.call("PUT", "/v1/settings", { mainBotId });
+    expect((await main("chat")).status).toBe(404);
+    await put("bob", { groupId: dev.id });
+    expect((await main("bob")).status).toBe(400);
+    expect((await main("alice")).json.mainBotId).toBe("alice");
+    expect((await put("alice", { groupId: dev.id })).status).toBe(409);
+    expect((await t.call("PUT", "/v1/settings", { timezone: "UTC" })).json.mainBotId).toBe("alice");
+    expect((await main(null)).json.mainBotId).toBeUndefined();
+    await main("alice");
+    await t.call("DELETE", "/v1/bots/alice");
+    expect((await t.call("GET", "/v1/settings")).json.mainBotId).toBeUndefined();
+  });
+
+  it("marks finished replies and failures as unread until read", async () => {
+    const boom = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "boom" });
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("message_agent", { target: "bob", message: "調べて" })], { stopReason: "toolUse" }),
+      fauxAssistantMessage("依頼した"),
+      fauxAssistantMessage("結果"),
+      fauxAssistantMessage("まとめ"),
+      fauxAssistantMessage("まとめ"),
+    ]);
+    expect(await state("alice")).toEqual({ unread: false, running: false, waiting: 0 });
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "頼む" });
+    await idle("alice", "bob");
+    await vi.waitFor(async () => expect(await state("alice")).toEqual({ unread: true, running: false, waiting: 0 }));
+    expect((await state("bob")).unread).toBe(false); // Bot からの依頼に答えただけ
+    await new Promise((r) => setTimeout(r, 3));
+    expect((await t.call("POST", "/v1/bots/alice/chat/read")).status).toBe(204);
+    expect((await state("alice")).unread).toBe(false);
+
+    faux.setResponses([boom]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "もう一度" });
+    await vi.waitFor(async () => expect(await state("alice")).toEqual({ unread: true, running: false, waiting: 0, error: "boom" }));
+    await t.call("POST", "/v1/bots/alice/chat/reset");
+    expect((await state("alice")).unread).toBe(false);
+
+    // ユーザーが止めたものは新着にしない
+    const g = gate();
+    faux.setResponses([async () => (await g.wait, fauxAssistantMessage("x"))]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "長い" });
+    await t.call("POST", "/v1/bots/alice/chat/abort");
+    g.open();
+    await vi.waitFor(async () => expect(await state("alice")).toEqual({ unread: false, running: false, waiting: 0 }));
+  });
+
+  it("stops every bot without triggering replies", async () => {
+    const g = gate();
+    let calls = 0;
+    faux.setResponses(
+      Array.from({ length: 10 }, () => async (ctx: any) => {
+        calls++;
+        const last = textOf(ctx.messages.at(-1));
+        if (last.includes("頼む")) return fauxAssistantMessage([fauxToolCall("message_agent", { target: "bob", message: "調べて" })], { stopReason: "toolUse" });
+        if (last.includes('kind="request"')) await g.wait;
+        return fauxAssistantMessage("了解");
+      }),
+    );
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "頼む" });
+    await vi.waitFor(async () => {
+      expect((await state("bob")).running).toBe(true);
+      expect((await state("alice")).running).toBe(false);
+    });
+    await vi.waitFor(() => expect(calls).toBe(3));
+    const done = t.call("POST", "/v1/bots/abort-all");
+    g.open();
+    expect((await done).json).toEqual({ aborted: 1, cancelled: 0 });
+    await idle("alice", "bob");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls).toBe(3); // alice は返信で動き出さない
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "続き" });
+    await idle("alice");
+    expect((await summary("alice")).at(-1)).toBe("assistant:了解"); // その後は普通に使える
+  });
+
   it("injects a user message into the running turn", async () => {
     const g = gate();
     faux.setResponses([
@@ -324,7 +453,7 @@ describe("sqlite migration", () => {
       old.close();
       const db = openDatabase(path);
       const docs = (table: string) => (db.prepare(`SELECT doc FROM ${table} ORDER BY 1`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
-      expect(docs("agents")).toEqual([{ id: "a", kind: "bot" }, { id: "b", kind: "chat" }]);
+      expect(docs("agents")).toEqual([{ id: "a", kind: "bot", groupId: "main" }, { id: "b", kind: "chat" }]);
       expect(docs("sessions")).toEqual([{ id: "s1", agentId: "b", kind: "chat" }, { id: "s2", agentId: "b", kind: "chat" }]);
       expect(docs("settings")).toEqual([{ seededProviders: ["omlx"] }]);
       expect(docs("messages")).toHaveLength(1);

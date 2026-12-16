@@ -1,10 +1,13 @@
-import type { AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
-export type { AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider };
+export { MAIN_GROUP_ID } from "@karakuri/core/types";
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
 export type Me = { sub: string; email?: string; name?: string; via: string };
 export type SessionDetail = Session & { activeRunId: string | null };
+export type BotView = AgentProfile & { state: BotState };
+export type BotChat = Session & { activeRunId: string | null; pending: InboxItem[] };
 export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
 export type TestResult = { modelId: string; ok: boolean; latencyMs: number; text?: string; error?: string };
 
@@ -56,7 +59,7 @@ export const api = {
   logout: () => json<{ ok: boolean }>("POST", "/auth/logout"),
 
   settings: () => json<Settings>("GET", "/v1/settings"),
-  updateSettings: (s: { defaultAgentId?: string }) => json<Settings>("PUT", "/v1/settings", s),
+  updateSettings: (s: { timezone?: string; mainBotId?: string | null }) => json<Settings>("PUT", "/v1/settings", s),
 
   catalogProviders: () => json<CatalogProvider[]>("GET", "/v1/catalog/providers"),
 
@@ -72,7 +75,8 @@ export const api = {
 
   models: () => json<ModelConfig[]>("GET", "/v1/models"),
   createModel: (m: Partial<ModelConfig>) => json<ModelConfig>("POST", "/v1/models", m),
-  updateModel: (id: string, m: Partial<ModelConfig>) => json<ModelConfig>("PUT", `/v1/models/${id.split("/").map(enc).join("/")}`, m),
+  /** thinking は、省略すると今の値を残し、null で消す */
+  updateModel: (id: string, m: Partial<Omit<ModelConfig, "thinking">> & { thinking?: ModelConfig["thinking"] | null }) => json<ModelConfig>("PUT", `/v1/models/${id.split("/").map(enc).join("/")}`, m),
   deleteModel: (id: string) => json<void>("DELETE", `/v1/models/${id.split("/").map(enc).join("/")}`),
 
   agents: () => json<AgentProfile[]>("GET", "/v1/agents"),
@@ -80,21 +84,47 @@ export const api = {
   updateAgent: (id: string, a: Partial<AgentProfile>) => json<AgentProfile>("PUT", `/v1/agents/${enc(id)}`, a),
   deleteAgent: (id: string) => json<void>("DELETE", `/v1/agents/${enc(id)}`),
 
+  groups: () => json<BotGroup[]>("GET", "/v1/groups"),
+  createGroup: (name: string) => json<BotGroup>("POST", "/v1/groups", { name }),
+  updateGroup: (id: string, b: { name?: string; order?: number }) => json<BotGroup>("PATCH", `/v1/groups/${enc(id)}`, b),
+  deleteGroup: (id: string) => json<void>("DELETE", `/v1/groups/${enc(id)}`),
+
+  bots: () => json<BotView[]>("GET", "/v1/bots"),
+  createBot: (a: Partial<AgentProfile>) => json<AgentProfile>("POST", "/v1/bots", a),
+  updateBot: (id: string, a: Partial<AgentProfile>) => json<AgentProfile>("PUT", `/v1/bots/${enc(id)}`, a),
+  abortAllBots: () => json<{ aborted: number; cancelled: number }>("POST", "/v1/bots/abort-all"),
+  botChat: (id: string) => json<BotChat>("GET", `/v1/bots/${enc(id)}/chat`),
+  botMessages: (id: string, before?: string) => json<{ messages: ChatMessage[]; hasMore: boolean }>("GET", `/v1/bots/${enc(id)}/chat/messages${before ? `?before=${enc(before)}` : ""}`),
+  sendBot: (id: string, input: UserInput) => json<{ inboxId: string; status: string; runId?: string }>("POST", `/v1/bots/${enc(id)}/chat/messages`, input),
+  abortBot: (id: string) => json<{ aborted: boolean }>("POST", `/v1/bots/${enc(id)}/chat/abort`),
+  readBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/read`),
+  resetBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/reset`),
+
+  memory: (bot: string) => json<MemoryItem[]>("GET", `/v1/bots/${enc(bot)}/memory`),
+  addMemory: (bot: string, b: { text: string; due?: string }) => json<MemoryItem>("POST", `/v1/bots/${enc(bot)}/memory`, b),
+  updateMemory: (bot: string, id: string, b: { text?: string; due?: string | null }) => json<MemoryItem>("PATCH", `/v1/bots/${enc(bot)}/memory/${enc(id)}`, b),
+  deleteMemory: (bot: string, id: string) => json<void>("DELETE", `/v1/bots/${enc(bot)}/memory/${enc(id)}`),
+  refreshMemory: (bot: string) => json<unknown>("POST", `/v1/bots/${enc(bot)}/memory/refresh`),
+  memoryRevisions: (bot: string) => json<MemoryRevision[]>("GET", `/v1/bots/${enc(bot)}/memory/revisions`),
+  restoreMemory: (bot: string, rev: string) => json<MemoryItem[]>("POST", `/v1/bots/${enc(bot)}/memory/revisions/${enc(rev)}/restore`),
+
   sessions: () => json<Session[]>("GET", "/v1/sessions"),
   session: (id: string) => json<SessionDetail>("GET", `/v1/sessions/${enc(id)}`),
-  createSession: (b: { agentId?: string; title?: string }) => json<Session>("POST", "/v1/sessions", b),
-  updateSession: (id: string, b: { agentId?: string; title?: string }) => json<Session>("PATCH", `/v1/sessions/${enc(id)}`, b),
+  createSession: (b: { title?: string } = {}) => json<Session>("POST", "/v1/sessions", b),
+  updateSession: (id: string, b: { title?: string }) => json<Session>("PATCH", `/v1/sessions/${enc(id)}`, b),
   deleteSession: (id: string) => json<void>("DELETE", `/v1/sessions/${enc(id)}`),
   messages: (id: string) => json<ChatMessage[]>("GET", `/v1/sessions/${enc(id)}/messages`),
   abort: (id: string) => json<{ aborted: boolean }>("POST", `/v1/sessions/${enc(id)}/abort`),
 
   /** 送信して SSE を返す */
-  send: (id: string, input: UserInput, signal?: AbortSignal) => streamRequest("POST", `/v1/sessions/${enc(id)}/messages`, input, signal),
+  send: (id: string, input: UserInput, signal?: AbortSignal) => streamRequest<RunEvent>("POST", `/v1/sessions/${enc(id)}/messages`, input, signal),
   /** 実行中の run に繋ぎ直す */
-  runEvents: (runId: string, signal?: AbortSignal) => streamRequest("GET", `/v1/runs/${enc(runId)}/events`, undefined, signal),
+  runEvents: (runId: string, signal?: AbortSignal) => streamRequest<RunEvent>("GET", `/v1/runs/${enc(runId)}/events`, undefined, signal),
+  /** すべての Bot とチャットのイベント。最初に空のデータ（ready）が届く */
+  events: (signal: AbortSignal, onActivity: () => void) => streamRequest<ServerEvent | Record<string, never>>("GET", "/v1/events", undefined, signal, onActivity),
 };
 
-async function* streamRequest(method: string, path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<RunEvent> {
+async function* streamRequest<T>(method: string, path: string, body: unknown, signal?: AbortSignal, onActivity?: () => void): AsyncGenerator<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
@@ -113,11 +143,11 @@ async function* streamRequest(method: string, path: string, body: unknown, signa
     } catch {}
     throw new ApiError(res.status, err.code ?? "error", err.message ?? `HTTP ${res.status}`);
   }
-  yield* parseSSE(res.body);
+  yield* parseSSE<T>(res.body, onActivity);
 }
 
-/** text/event-stream を RunEvent に分解する */
-export async function* parseSSE(body: ReadableStream<Uint8Array>): AsyncGenerator<RunEvent> {
+/** text/event-stream をイベントに分解する。onActivity は、接続維持の空行も含めて何か届くたびに呼ぶ */
+async function* parseSSE<T>(body: ReadableStream<Uint8Array>, onActivity?: () => void): AsyncGenerator<T> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
@@ -125,6 +155,7 @@ export async function* parseSSE(body: ReadableStream<Uint8Array>): AsyncGenerato
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      onActivity?.();
       buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
       let idx: number;
       while ((idx = buf.indexOf("\n\n")) >= 0) {
@@ -135,7 +166,7 @@ export async function* parseSSE(body: ReadableStream<Uint8Array>): AsyncGenerato
           .filter((l) => l.startsWith("data:"))
           .map((l) => l.slice(5).replace(/^ /, ""))
           .join("\n");
-        if (data) yield JSON.parse(data) as RunEvent;
+        if (data) yield JSON.parse(data) as T;
       }
     }
   } finally {

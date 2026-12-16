@@ -4,17 +4,18 @@ import { useApp } from "../lib/store";
 import { Button, Card, Field, Select } from "../components/ui";
 
 export function GeneralTab() {
-  const { settings, agents, me, reloadConfig, toast, report } = useApp();
+  const { settings, me, reloadConfig, toast, report } = useApp();
+  const zones = [...new Set([...(settings.timezone ? [settings.timezone] : []), ...Intl.supportedValuesOf("timeZone"), "UTC"])].sort();
   return (
     <div className="space-y-6">
       <Card className="p-5">
-        <h2 className="mb-4 font-medium">チャット</h2>
-        <Field label="既定のエージェント" hint="新しいチャットで最初に選ばれるエージェントです">
+        <h2 className="mb-4 font-medium">日時</h2>
+        <Field label="タイムゾーン" hint="モデルに伝えるメッセージの受信日時に使います">
           <Select
-            value={settings.defaultAgentId ?? ""}
+            value={settings.timezone ?? ""}
             onChange={async (e) => {
               try {
-                await api.updateSettings({ defaultAgentId: e.target.value || undefined });
+                await api.updateSettings({ timezone: e.target.value });
                 await reloadConfig();
                 toast("保存しました", "success");
               } catch (err) {
@@ -23,11 +24,8 @@ export function GeneralTab() {
             }}
             className="max-w-sm"
           >
-            {!settings.defaultAgentId && <option value="">（未設定）</option>}
-            {agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}（{a.id}）
-              </option>
+            {zones.map((z) => (
+              <option key={z}>{z}</option>
             ))}
           </Select>
         </Field>

@@ -1,7 +1,8 @@
 import { conflict, invalid, notFound, upstream } from "../domain/errors.js";
 import type { AgentInput, ModelInput, ProviderInput } from "../domain/schemas.js";
-import type { AgentProfile, ModelConfig, ProviderConfig, Settings } from "../domain/types.js";
+import { MAIN_GROUP_ID, type AgentProfile, type BotGroup, type ModelConfig, type ProviderConfig, type Settings } from "../domain/types.js";
 import type { DiscoveredModel, ModelCatalog, Stores } from "../ports/index.js";
+import { randomIds } from "../util/ids.js";
 import { defaultTimezone } from "./message-format.js";
 import { makeApiKeyResolver, providerSecretRef } from "./spec-builder.js";
 
@@ -9,7 +10,6 @@ export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { register
 
 export const modelInternalId = (providerId: string, modelId: string) => `${providerId}/${modelId}`;
 
-/** プロバイダー・モデル・エージェント・全体設定の管理 */
 const MODEL_DEFAULTS: Pick<ModelConfig, "contextWindow" | "maxTokens" | "reasoning" | "input"> = { contextWindow: 32768, maxTokens: 8192, reasoning: false, input: ["text"] };
 
 /** 優先順：プロバイダーが返した値 → 登録済みの値 → プロバイダーの既定値 → 共通の既定値 */
@@ -21,6 +21,7 @@ function mergeDiscovered(found: DiscoveredModel, current: ModelConfig | undefine
   return { ...merged, ...(thinking ? { thinking, reasoning: true } : {}) };
 }
 
+/** プロバイダー・モデル・エージェント・グループ・全体設定の管理 */
 export class ConfigService {
   constructor(
     private readonly stores: Stores,
@@ -198,9 +199,18 @@ export class ConfigService {
     const prev = await this.stores.agents.get(input.id);
     if (opts.kind && prev && prev.kind !== opts.kind) throw conflict(`'${input.id}' はチャット用エージェントの ID です`);
     const kind = prev?.kind ?? opts.kind ?? ((await this.getChatAgent()) ? "bot" : "chat");
+    const { groupId: wanted, ...rest } = input;
+    const groupId = wanted ?? prev?.groupId ?? MAIN_GROUP_ID;
+    if (kind === "bot") {
+      await this.getGroup(groupId);
+      if (groupId !== MAIN_GROUP_ID && (await this.stores.settings.get()).mainBotId === input.id) {
+        throw conflict("メインの Bot は、メイングループから移せません。先に別の Bot をメインにしてください");
+      }
+    }
     return this.stores.agents.upsert({
-      ...input,
+      ...rest,
       kind,
+      ...(kind === "bot" ? { groupId } : {}),
       description: input.description ?? prev?.description,
       messaging: input.messaging ?? prev?.messaging ?? true,
     });
@@ -210,6 +220,36 @@ export class ConfigService {
     return (await this.stores.agents.list()).find((a) => a.kind === "chat");
   }
 
+  // ── groups ─────────────────────────────────────────────
+
+  async listGroups(): Promise<BotGroup[]> {
+    return (await this.stores.groups.list()).sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async getGroup(id: string): Promise<BotGroup> {
+    const g = await this.stores.groups.get(id);
+    if (!g) throw notFound("group", id);
+    return g;
+  }
+
+  async createGroup(name: string): Promise<BotGroup> {
+    const order = Math.max(0, ...(await this.listGroups()).map((g) => g.order)) + 1;
+    return this.stores.groups.upsert({ id: randomIds.next("grp"), name, order, createdAt: new Date().toISOString() });
+  }
+
+  async updateGroup(id: string, patch: { name?: string; order?: number }): Promise<BotGroup> {
+    return this.stores.groups.upsert({ ...(await this.getGroup(id)), ...patch });
+  }
+
+  /** Bot が残っていれば消さない。勝手に移すと、やりとりできる相手が変わってしまうため */
+  async deleteGroup(id: string): Promise<void> {
+    await this.getGroup(id);
+    if (id === MAIN_GROUP_ID) throw conflict("メイングループは削除できません");
+    const bots = (await this.stores.agents.list()).filter((a) => a.groupId === id);
+    if (bots.length) throw conflict(`グループに Bot が残っています: ${bots.map((b) => b.name).join(", ")}。先に移動するか削除してください`);
+    await this.stores.groups.delete(id);
+  }
+
   // ── settings ───────────────────────────────────────────
 
   async getSettings(): Promise<Settings> {
@@ -217,11 +257,19 @@ export class ConfigService {
     return { timezone: defaultTimezone(), ...(await this.stores.settings.get()), ...(chat ? { defaultAgentId: chat.id } : {}) };
   }
 
-  async updateSettings(patch: Pick<Settings, "defaultAgentId" | "timezone">): Promise<Settings> {
+  async updateSettings(patch: Pick<Settings, "defaultAgentId" | "timezone"> & { mainBotId?: string | null }): Promise<Settings> {
     if (patch.defaultAgentId && patch.defaultAgentId !== (await this.getChatAgent())?.id) {
       throw invalid("チャット用エージェントは 1 体で固定です。モデルやプロンプトを変えるには、そのエージェントを編集してください");
     }
-    if (patch.timezone) await this.stores.settings.update({ timezone: patch.timezone });
+    if (patch.mainBotId) {
+      const bot = await this.stores.agents.get(patch.mainBotId);
+      if (bot?.kind !== "bot") throw notFound("bot", patch.mainBotId);
+      if (bot.groupId !== MAIN_GROUP_ID) throw invalid("メインにできるのは、メイングループの Bot だけです");
+    }
+    await this.stores.settings.update({
+      ...(patch.timezone ? { timezone: patch.timezone } : {}),
+      ...(patch.mainBotId !== undefined ? { mainBotId: patch.mainBotId ?? undefined } : {}),
+    });
     return this.getSettings();
   }
 }

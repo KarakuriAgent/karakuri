@@ -20,18 +20,24 @@ export function Composer({
   onSend,
   onStop,
   running,
+  sendWhileRunning,
   disabled,
   allowImages,
   placeholder,
   autoFocus,
+  restore,
 }: {
   onSend(input: UserInput): void;
   onStop(): void;
   running: boolean;
+  /** 実行中でも送れるか */
+  sendWhileRunning?: boolean;
   disabled?: boolean;
   allowImages: boolean;
   placeholder?: string;
   autoFocus?: boolean;
+  /** 送れなかった入力。変わったら入力欄に戻す */
+  restore?: UserInput | null;
 }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Img[]>([]);
@@ -49,7 +55,13 @@ export function Composer({
     if (autoFocus) ta.current?.focus();
   }, [autoFocus]);
 
-  const canSend = !running && !disabled && text.trim().length > 0;
+  useEffect(() => {
+    if (!restore) return;
+    setText((cur) => cur || restore.text);
+    setImages((cur) => (cur.length ? cur : (restore.images ?? [])));
+  }, [restore]);
+
+  const canSend = (!running || sendWhileRunning) && !disabled && text.trim().length > 0;
   const submit = () => {
     if (!canSend) return;
     onSend({ text: text.trim(), images: images.length ? images : undefined });
@@ -108,7 +120,10 @@ export function Composer({
         <div>
           {allowImages && (
             <>
-              <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => e.target.files && void addFiles(e.target.files)} />
+              <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => {
+                  if (e.target.files) void addFiles([...e.target.files]);
+                  e.target.value = ""; // 同じ画像をもう一度選べるように
+                }} />
               <button
                 className="rounded-full p-2 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                 onClick={() => file.current?.click()}
@@ -119,11 +134,13 @@ export function Composer({
             </>
           )}
         </div>
-        {running ? (
+        <div className="flex items-center gap-1.5">
+        {running && (
           <button className="rounded-full bg-zinc-900 p-2 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900" onClick={onStop} title="停止">
             <Square className="size-4 fill-current" />
           </button>
-        ) : (
+        )}
+        {(!running || sendWhileRunning) && (
           <button
             className={cx(
               "rounded-full p-2 transition-colors",
@@ -136,6 +153,7 @@ export function Composer({
             <ArrowUp className="size-4" />
           </button>
         )}
+        </div>
       </div>
     </div>
   );

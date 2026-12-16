@@ -69,6 +69,7 @@ export const agentInputSchema = z.object({
   // 省略時は今の値を保つ
   description: z.string().max(1000).optional(),
   messaging: z.boolean().optional(),
+  groupId: id.optional(),
   modelId: id,
   thinkingLevel: thinkingLevelSchema.default("off"),
   systemPrompt: z.string().default(""),
@@ -82,7 +83,13 @@ export const agentInputSchema = z.object({
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
 
+const groupName = z.string().trim().min(1).max(50);
+export const groupCreateSchema = z.object({ name: groupName });
+export const groupUpdateSchema = z.object({ name: groupName.optional(), order: z.number().int().optional() });
+
 export const settingsInputSchema = z.object({
+  /** null で未指定に戻す */
+  mainBotId: id.nullable().optional(),
   defaultAgentId: id.optional(),
   timezone: z
     .string()

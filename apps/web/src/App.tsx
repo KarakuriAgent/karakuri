@@ -14,5 +14,5 @@ export function App() {
       </div>
     );
   }
-  return route.name === "settings" ? <SettingsPage tab={route.tab} /> : <ChatPage sessionId={route.sessionId} />;
+  return route.name === "settings" ? <SettingsPage tab={route.tab} /> : <ChatPage route={route} />;
 }

@@ -1,6 +1,6 @@
-import type { ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores } from "@karakuri/core";
+import type { BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores } from "@karakuri/core";
 
-import { MAX_MEMORY_REVISIONS } from "@karakuri/core";
+import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS } from "@karakuri/core";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -25,6 +25,14 @@ class MemoryRepo<T extends { id: string }> implements Repository<T> {
 class MemorySessionRepo extends MemoryRepo<Session> implements SessionRepo {
   override async list() {
     return [...this.items.values()].map(clone).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+  async patch(id: string, patch: Partial<Session>) {
+    const cur = this.items.get(id);
+    if (!cur) return null;
+    const next: Session = { ...cur, ...clone(patch) };
+    for (const k of Object.keys(next) as (keyof Session)[]) if (next[k] === undefined) delete next[k];
+    this.items.set(id, next);
+    return clone(next);
   }
   async listByAgent(agentId: string) {
     return (await this.list()).filter((s) => s.agentId === agentId);
@@ -138,11 +146,14 @@ class MemorySecretStore implements SecretStore {
 }
 
 export function createMemoryStores(): Stores {
+  const groups = new MemoryRepo<BotGroup>();
+  void groups.upsert({ id: MAIN_GROUP_ID, name: "メイン", order: 0, createdAt: new Date().toISOString() });
   const sessions = new MemorySessionRepo();
   return {
     providers: new MemoryRepo(),
     models: new MemoryRepo(),
     agents: new MemoryRepo(),
+    groups,
     sessions,
     memory: new MemoryBotMemoryRepo(sessions),
     messages: new MemoryMessageRepo(),

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type ModelConfig } from "../lib/api";
 import { useApp } from "../lib/store";
+import { thinkingLabel, thinkingOptions } from "../lib/thinking";
 import { Badge, Button, Card, Checkbox, EmptyState, Field, Input, Modal, numOrUndef, Select, Textarea } from "../components/ui";
 
 export function ModelsTab() {
@@ -30,7 +31,7 @@ export function ModelsTab() {
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       <Badge>ctx {m.contextWindow.toLocaleString()}</Badge>
                       <Badge>out {m.maxTokens.toLocaleString()}</Badge>
-                      {m.reasoning && <Badge tone="blue">推論</Badge>}
+                      {m.reasoning && <Badge tone="blue">思考 {thinkingOptions(m).map((o) => thinkingLabel(m, o.value)).join(" / ")}</Badge>}
                       {m.input.includes("image") && <Badge>画像</Badge>}
                       {users.length > 0 && <Badge tone="green">{users.map((u) => u.name).join(", ")} が使用中</Badge>}
                     </div>
@@ -92,21 +93,23 @@ function ModelForm({ initial, onClose }: { initial?: ModelConfig; onClose(): voi
         }
       }
       const hasCost = Object.values(cost).some((v) => v.trim() !== "");
-      const body: Partial<ModelConfig> = {
+      const body = {
         providerId,
         modelId: modelId.trim(),
         name: name.trim() || undefined,
         contextWindow: Number(ctx),
         maxTokens: Number(maxTok),
         reasoning,
-        input: image ? ["text", "image"] : ["text"],
+        // 対応を外したら、切り替え方の設定も消す（残すと対応ありに戻る）
+        ...(initial?.thinking && !reasoning ? { thinking: null } : {}),
+        input: (image ? ["text", "image"] : ["text"]) as ModelConfig["input"],
         compat: c,
         cost: hasCost
           ? { input: numOrUndef(cost.input) ?? 0, output: numOrUndef(cost.output) ?? 0, cacheRead: numOrUndef(cost.cacheRead) ?? 0, cacheWrite: numOrUndef(cost.cacheWrite) ?? 0 }
           : undefined,
       };
       if (initial) await api.updateModel(initial.id, body);
-      else await api.createModel(body);
+      else await api.createModel({ ...body, thinking: undefined });
       await reloadConfig();
       toast("保存しました", "success");
       onClose();

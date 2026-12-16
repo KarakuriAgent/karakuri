@@ -1,5 +1,5 @@
 import { busy, conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
-import type { AgentProfile, ChatMessage, InboxItem, MessageAuthor, RunEvent, Session, UserInput } from "../domain/types.js";
+import type { AgentProfile, BotState, ChatMessage, InboxItem, MessageAuthor, RunEvent, Session, UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { isLoopback } from "../util/loopback.js";
@@ -39,7 +39,12 @@ interface ActiveRun {
   run?: StartedRun;
   /** 実行が終わり、結果の記録と返信まで済んだら解決する */
   settled?: Promise<void>;
+  /** ユーザーの発言が関わっているか、依頼の返信で動いた。終わったら新着にする */
+  notify: boolean;
 }
+
+/** Bot と、一覧に出す状態 */
+export type BotView = AgentProfile & { state: BotState };
 
 const canMessage = (a: AgentProfile) => a.kind === "bot" && a.messaging !== false;
 
@@ -57,6 +62,8 @@ export class BotService {
   private readonly maintenance = new Map<string, AbortController>();
   /** 裏の更新は、全体で同時に 1 つだけ */
   private readonly background = new KeyedLock();
+  /** すべて止めている間は、新しい実行も返信も始めない */
+  private stopping = 0;
 
   constructor(private readonly d: BotServiceDeps) {}
 
@@ -90,6 +97,7 @@ export class BotService {
       this.cancelMaintenance(id);
       await this.stopAndSettle(id);
       await this.d.stores.agents.delete(id);
+      if ((await this.d.stores.settings.get()).mainBotId === id) await this.d.stores.settings.update({ mainBotId: undefined });
       for (const item of await this.d.stores.inbox.listOpen(id)) await this.settle(item, { error: "宛先の Bot が削除されました" });
       const chat = await this.findChat(id);
       if (chat) {
@@ -99,6 +107,66 @@ export class BotService {
       await this.d.stores.inbox.deleteByAgent(id);
       await this.d.memory.deleteAll(id);
     });
+  }
+
+  // ── 状態 ───────────────────────────────────────────────
+
+  async listViews(): Promise<BotView[]> {
+    return Promise.all((await this.listBots()).map((b) => this.view(b)));
+  }
+
+  async view(bot: AgentProfile): Promise<BotView> {
+    return { ...bot, state: await this.state(bot.id) };
+  }
+
+  private async state(botId: string): Promise<BotState> {
+    const chat = await this.findChat(botId);
+    const waiting = (await this.d.stores.inbox.listOpen(botId)).filter((i) => i.status === "queued").length;
+    const last = chat?.lastRun;
+    const unread = !!last && (!chat.readAt || last.endedAt > chat.readAt);
+    return { unread, running: this.active.has(botId), waiting, ...(unread && last.error ? { error: last.error } : {}) };
+  }
+
+  private publishState(botId: string): void {
+    this.state(botId)
+      .then((state) => this.d.hub.publish({ agentId: botId, event: { type: "bot.state", state } }))
+      .catch((e) => this.d.logger.error("bot state failed", { botId, error: String(e) }));
+  }
+
+  async markRead(botId: string): Promise<void> {
+    await this.getBot(botId);
+    const chat = await this.findChat(botId);
+    if (!chat) return;
+    await this.d.stores.sessions.patch(chat.id, { readAt: this.now() });
+    this.publishState(botId);
+  }
+
+  /** すべての Bot を止め、順番待ちも取り消す。依頼元への返信もしない（返すと、また動き出すため） */
+  async abortAll(): Promise<{ aborted: number; cancelled: number }> {
+    this.stopping++;
+    let aborted = 0;
+    let cancelled = 0;
+    const cancelQueued = async () => {
+      const queued = (await this.d.stores.inbox.listOpen()).filter((i) => i.status === "queued");
+      cancelled += queued.length;
+      if (queued.length) await this.save(queued.map(({ images: _drop, ...i }): InboxItem => ({ ...i, status: "failed", error: "取り消しました" })));
+    };
+    try {
+      await cancelQueued();
+      for (const { id: botId } of await this.listBots()) {
+        // ロックを取ると、開始の途中だったものも始まった後になる
+        await this.lock.run(botId, async () => {
+          if (this.active.has(botId)) aborted++;
+          await this.stopAndSettle(botId);
+        });
+      }
+      await cancelQueued(); // 止まる直前に送られたもの
+    } finally {
+      this.stopping--;
+    }
+    // 止めた直後に届いたものがあれば始める
+    for (const id of new Set((await this.d.stores.inbox.listOpen()).map((i) => i.agentId))) this.kick(id);
+    return { aborted, cancelled };
   }
 
   // ── chat ───────────────────────────────────────────────
@@ -174,10 +242,10 @@ export class BotService {
       this.cancelMaintenance(botId);
       await this.stopAndSettle(botId);
       await this.d.stores.messages.deleteBySession(chat.id);
-      const { context: _old, ...rest } = (await this.findChat(botId)) ?? chat;
-      await this.d.stores.sessions.upsert({ ...rest, updatedAt: this.now() });
+      await this.d.stores.sessions.patch(chat.id, { context: undefined, lastRun: undefined, updatedAt: this.now() });
       await this.d.memory.clear(botId);
       this.d.hub.publish({ agentId: botId, event: { type: "chat.reset", sessionId: chat.id } });
+      this.publishState(botId);
     });
     this.kick(botId);
   }
@@ -210,14 +278,14 @@ export class BotService {
   /** 実行中でなければ、受信箱の次の 1 件を始める（ユーザーのものが先）。lock の中で呼ぶ */
   private async startNext(botId: string): Promise<{ itemId: string; runId?: string; error?: Error } | undefined> {
     const bot = await this.d.stores.agents.get(botId);
-    if (bot?.kind !== "bot" || this.active.has(botId)) return;
+    if (bot?.kind !== "bot" || this.active.has(botId) || this.stopping) return;
     const queued = (await this.d.stores.inbox.listOpen(botId)).filter((i) => i.status === "queued");
     const next = queued.find((i) => i.author.type === "user") ?? queued[0];
     if (!next) return;
 
     const chat = await this.ensureChat(botId);
     const item: InboxItem = { ...next, status: "running" };
-    const active: ActiveRun = { item };
+    const active: ActiveRun = { item, notify: item.author.type === "user" || (item.author.type === "agent" && item.author.reply) };
     this.cancelMaintenance(botId); // 返信を優先する。更新は次の返信の後にやり直す
     this.active.set(botId, active);
     try {
@@ -240,19 +308,20 @@ export class BotService {
       active.run = run;
       active.settled = run.done
         .then(
-          (r) => this.settle({ ...item, runId: run.runId }, outcomeOf(r)),
-          (e) => this.settle({ ...item, runId: run.runId }, { error: String(e) }),
+          (r) => this.finish(active, chat.id, run.runId, outcomeOf(r)),
+          (e) => this.finish(active, chat.id, run.runId, { error: String(e) }),
         )
         .catch((e) => this.d.logger.error("bot settle failed", { botId, runId: run.runId, error: String(e) }))
         .finally(() => {
           this.active.delete(botId);
+          this.publishState(botId);
           this.kick(botId);
         });
       return { itemId: item.id, runId: run.runId };
     } catch (e) {
       // モデルが見つからないなど、開始できなかった場合
       this.active.delete(botId);
-      await this.settle(item, { error: (e as Error).message });
+      await this.finish(active, chat.id, undefined, { error: (e as Error).message });
       this.kick(botId);
       return { itemId: item.id, error: e as Error };
     }
@@ -263,15 +332,26 @@ export class BotService {
     const item = await this.d.stores.inbox.get(inboxId);
     if (!item || item.status !== "queued") return undefined;
     const { images, ...rest } = item;
+    active.notify = true;
     await this.save([{ ...rest, status: "done", runId: active.run?.runId }]);
     return { input: { text: item.text, images }, receivedAt: item.createdAt };
+  }
+
+  private async finish(active: ActiveRun, sessionId: string, runId: string | undefined, r: { text?: string; error?: string; aborted?: boolean }): Promise<void> {
+    if (active.notify && !r.aborted) {
+      await this.d.stores.sessions.patch(sessionId, {
+        lastRun: { ...(runId ? { runId } : {}), status: r.error ? "failed" : "completed", endedAt: this.now(), ...(r.error ? { error: r.error } : {}) },
+      });
+    }
+    await this.settle({ ...active.item, ...(runId ? { runId } : {}) }, r);
+    this.publishState(active.item.agentId);
   }
 
   /** 結果を記録し、必要なら送信元に返信する（同じトランザクション） */
   private async settle(item: InboxItem, result: { text?: string; error?: string }): Promise<void> {
     const { images: _drop, ...rest } = item;
     const done: InboxItem = { ...rest, status: result.error ? "failed" : "done", ...(result.error ? { error: result.error } : {}) };
-    const to = item.author.type === "agent" && item.expectsReply ? await this.d.stores.agents.get(item.author.agentId) : null;
+    const to = item.author.type === "agent" && item.expectsReply && !this.stopping ? await this.d.stores.agents.get(item.author.agentId) : null;
     if (to?.kind !== "bot") return this.save([done]);
 
     const self = await this.d.stores.agents.get(item.agentId);
@@ -301,6 +381,7 @@ export class BotService {
   private async save(items: InboxItem[]): Promise<void> {
     await this.d.stores.inbox.save(items);
     for (const { images: _omit, ...item } of items) this.d.hub.publish({ agentId: item.agentId, event: { type: "inbox.updated", item } });
+    for (const id of new Set(items.map((i) => i.agentId))) this.publishState(id);
   }
 
   private now(): string {
@@ -327,7 +408,7 @@ export class BotService {
 
   /** 会話が長くなっていれば（manual なら必ず）、裏で記憶を更新して切り詰める */
   private maintain(botId: string, trigger: "auto" | "manual"): void {
-    if (this.active.has(botId) || this.maintenance.has(botId)) return;
+    if (this.active.has(botId) || this.maintenance.has(botId) || this.stopping) return;
     const ac = new AbortController();
     const { signal } = ac;
     this.maintenance.set(botId, ac);
@@ -379,7 +460,7 @@ export class BotService {
 
   private async messagingExtras(bot: AgentProfile, current?: InboxItem): Promise<SpecExtras> {
     if (!canMessage(bot)) return {};
-    const peers = (await this.listBots()).filter((b) => b.id !== bot.id && canMessage(b));
+    const peers = (await this.listBots()).filter((b) => b.id !== bot.id && b.groupId === bot.groupId && canMessage(b));
     if (!peers.length) return {};
     const roster = peers.map((p) => `- ${p.id}: ${p.name}${p.description ? ` — ${p.description}` : ""}`).join("\n");
     return {
@@ -430,7 +511,10 @@ export class BotService {
     if (body.length > MAX_MESSAGE_CHARS) throw invalid(`本文が長すぎます（${MAX_MESSAGE_CHARS} 文字まで）`);
 
     const want = target.trim().replace(/^@/, "").toLowerCase();
-    const bots = (await this.listBots()).filter(canMessage);
+    // 実行中に設定が変わることがあるので、今のグループで判断する。範囲外の Bot は、いることも知らせない
+    const self = await this.getBot(from.id);
+    if (!canMessage(self)) throw invalid("今は送信できません");
+    const bots = (await this.listBots()).filter((b) => b.groupId === self.groupId && canMessage(b));
     const byId = bots.filter((b) => b.id.toLowerCase() === want);
     const hits = byId.length ? byId : bots.filter((b) => b.name.toLowerCase() === want);
     const to = hits[0];
@@ -461,9 +545,9 @@ export class BotService {
 
 const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });
 
-function outcomeOf(r: { messages: ChatMessage[]; events: RunEvent[] }): { text?: string; error?: string } {
+function outcomeOf(r: { messages: ChatMessage[]; events: RunEvent[] }): { text?: string; error?: string; aborted?: boolean } {
   const end = r.events.at(-1);
-  if (end?.type === "run.failed") return { error: end.aborted ? "ユーザーが中断しました" : end.error };
+  if (end?.type === "run.failed") return { error: end.aborted ? "ユーザーが中断しました" : end.error, aborted: end.aborted };
   const last = r.messages.filter((m) => m.role === "assistant").at(-1);
   return { text: last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").trim() };
 }

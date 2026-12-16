@@ -98,7 +98,7 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | POST | `/auth/logout` | ログアウト |
 | GET | `/auth/me` | ログイン中のユーザー（未ログインなら 401） |
 | GET | `/v1/me` | 認証されたユーザー |
-| GET/PUT | `/v1/settings` | `defaultAgentId` はチャット用エージェントの ID（変更不可）。`timezone`（例：`Asia/Tokyo`。既定はサーバーと同じ） |
+| GET/PUT | `/v1/settings` | `defaultAgentId` はチャット用エージェントの ID（変更不可）。`mainBotId` はメインの Bot（メイングループの Bot だけ。`null` で未指定）。`timezone`（例：`Asia/Tokyo`。既定はサーバーと同じ） |
 | GET | `/v1/catalog/providers`、`/v1/catalog/providers/:catalog/models` | pi-ai の組み込みカタログ |
 | GET/POST | `/v1/providers` | |
 | POST | `/v1/providers/from-catalog` | `{"catalog":"anthropic"}` で kind / baseUrl / apiKeyEnv を自動で埋める |
@@ -111,12 +111,16 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | POST | `/v1/models/:id/detect-thinking` | 思考のオン・オフを切り替える方法を実際に試し、見つかれば保存する |
 | GET/POST | `/v1/agents` | チャット用と Bot の両方。最初の 1 体がチャット用（`kind: "chat"`）、以後は Bot になる |
 | GET/PUT/DELETE | `/v1/agents/:id` | チャット用は削除できない（409） |
-| GET/POST | `/v1/bots` | Bot だけ。`description`（ほかの Bot に見せる役割）、`messaging`（Bot 間の送受信。既定は true） |
+| GET/POST | `/v1/bots` | Bot だけ。`description`（ほかの Bot に見せる役割）、`messaging`（Bot 間の送受信。既定は true）、`groupId`（省略するとメイングループ）。一覧は `state: {unread, running, waiting, error?}` を含む |
+| POST | `/v1/bots/abort-all` | すべての Bot を止め、順番待ちも取り消す |
+| GET/POST | `/v1/groups` | Bot のグループ。やりとりできるのは同じグループの中だけ |
+| PATCH/DELETE | `/v1/groups/:id` | `{"name"?,"order"?}`。メイングループ（`main`）と、Bot が残っているグループは削除できない |
 | GET/PUT/DELETE | `/v1/bots/:id` | 削除すると会話も消える |
 | GET | `/v1/bots/:id/chat` | Bot Chat（なければ作る）。`activeRunId` と、順番待ちの `pending` を含む |
 | GET | `/v1/bots/:id/chat/messages?limit=&before=` | 履歴。`{messages, hasMore}`。`before` はメッセージ ID |
 | POST | `/v1/bots/:id/chat/messages` | `{"text","images"?}`。すぐ 202 で `{inboxId, status, runId?}` を返す |
 | POST | `/v1/bots/:id/chat/abort` | 今の実行だけを止める。順番待ちのものは続けて実行される |
+| POST | `/v1/bots/:id/chat/read` | 既読にする |
 | POST | `/v1/bots/:id/chat/reset` | 会話を最初からにする。中期記憶も外れる |
 | GET/POST | `/v1/bots/:id/memory` | 中期記憶（今やっていること）。`?status=archived` で外れたもの。追加は `{"text","due"?}` |
 | PATCH/DELETE | `/v1/bots/:id/memory/:itemId` | 編集した項目は自動で書き換わらず、消した項目は同じ根拠から復活しない |

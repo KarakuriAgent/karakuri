@@ -118,9 +118,8 @@ export class RunExecutor {
       const prepared = await this.prepare({ ...req, sessionId });
       const userMessage = this.userMessage(sessionId, runId, input, req.author, req.receivedAt);
       await stores.messages.append([userMessage]);
-      await stores.sessions.upsert({
-        ...session,
-        title: session.title ?? (session.kind === "chat" ? input.text.slice(0, 40) : undefined),
+      await stores.sessions.patch(sessionId, {
+        ...(session.kind === "chat" && !session.title ? { title: input.text.slice(0, 40) } : {}),
         updatedAt: userMessage.createdAt,
       });
 
@@ -227,8 +226,7 @@ export class RunExecutor {
       logger.error("run failed", { runId, error: String(e) });
       emit({ type: "run.failed", runId, error: (e as Error).message });
     }
-    const s = await stores.sessions.get(sessionId);
-    if (s) await stores.sessions.upsert({ ...s, updatedAt: clock.now().toISOString() });
+    await stores.sessions.patch(sessionId, { updatedAt: clock.now().toISOString() });
     return { messages: saved, events };
   }
 }
