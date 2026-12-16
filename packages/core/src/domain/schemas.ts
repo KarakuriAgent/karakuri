@@ -108,7 +108,7 @@ export const agentInputSchema = z.object({
     .object({ temperature: z.number().min(0).max(2).optional(), maxTokens: z.number().int().positive().optional() })
     .optional(),
   tools: z
-    .array(z.object({ providerId: z.string().min(1), include: z.array(z.string().min(1)), /** 省略時は今の値を保つ */ policies: toolPoliciesSchema.optional() }))
+    .array(z.object({ providerId: z.string().min(1), include: z.array(z.string().min(1)), /** 省略時は今の値を保つ */ policies: toolPoliciesSchema.optional(), /** 省略時は今の値を保つ */ settings: z.record(z.string(), z.unknown()).optional() }))
     .refine((bs) => new Set(bs.map((b) => b.providerId)).size === bs.length, "同じ提供元が重複しています")
     // 省略時は今の値を保つ
     .optional(),

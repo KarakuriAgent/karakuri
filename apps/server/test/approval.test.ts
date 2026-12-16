@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxToolCall, registerFauxProvider, type FauxProviderRegistration } from "@mariozechner/pi-ai";
-import { decideToolAction, evaluatePolicy, parseVerdict, type Stores, type ToolAction, type ToolCondition, type ToolDriver, type ToolPolicy } from "@karakuri/core";
+import { applyAssessment, decideToolAction, evaluatePolicy, parseVerdict, type Stores, type ToolAction, type ToolCondition, type ToolDriver, type ToolPolicy } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { createApp } from "../src/app.js";
@@ -80,6 +80,16 @@ describe("tool policy", () => {
     expect(decideToolAction({ common: policy("allow"), bot: policy("deny") }, {})).toBe("deny");
   });
 
+  it("lets a driver tighten or approve, but never lift a prohibition", () => {
+    expect(applyAssessment("allow", { atLeast: "ask" })).toBe("ask");
+    expect(applyAssessment("ask", { atLeast: "auto" })).toBe("ask");
+    expect(applyAssessment("auto", { allow: true })).toBe("allow");
+    expect(applyAssessment("ask", { allow: true })).toBe("allow");
+    expect(applyAssessment("ask", { allow: true, atLeast: "deny" })).toBe("deny");
+    expect(applyAssessment("deny", { allow: true })).toBe("deny");
+    expect(applyAssessment("auto", {})).toBe("auto");
+  });
+
   it("accepts only an explicit allow from the judge", () => {
     expect(parseVerdict('```json\n{"decision":"allow","reason":"読むだけ"}\n```')).toEqual({ allow: true, reason: "読むだけ" });
     for (const t of ["", "allow", '{"decision":"ALLOW"}', '{"decision":"ask","reason":"x"}', '{"decision":"deny"}', "{", '{"decision":"allow"} {"decision":"deny"}']) expect(parseVerdict(t).allow).toBe(false);
@@ -105,6 +115,7 @@ describe.each([
     parseConfig: (raw) => raw,
     discover: async () => ["act", "read"].map((name) => ({ name, description: `${name} の説明`, inputSchema: { type: "object", properties: { id: { type: "string" } } } })),
     execute,
+    assess: (_t, args: any) => (args?.danger ? { atLeast: args.danger, reasons: ["危ない"] } : args?.known ? { allow: true } : undefined),
   };
 
   /** Bot の返答は順に、判定は judge に聞く（同じモデルを使うので、システムプロンプトで見分ける） */
@@ -175,6 +186,19 @@ describe.each([
       return list;
     });
   const decide = (id: string, decision: "approve" | "deny", note?: string) => call("POST", `/v1/approvals/${id}`, { decision, note });
+
+  it("follows what the driver finds in the arguments", async () => {
+    await common({ act: policy("allow"), read: policy("ask") });
+    script(use(["act", { danger: "ask" }], ["read", { known: true }], ["act", { danger: "deny" }]));
+    await send("やって");
+    const [a] = await pending();
+    expect(a).toMatchObject({ args: { danger: "ask" }, reasons: ["危ない"] });
+    await decide(a.id, "approve");
+    await idle();
+    expect(execute.mock.calls.map((x) => x[2])).toEqual(expect.arrayContaining([{ known: true }, { danger: "ask" }]));
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect((await results())[2]).toMatchObject({ isError: true, approval: { status: "blocked" } });
+  });
 
   it("runs the shown arguments exactly once after approval", async () => {
     await common({ act: policy("ask") });
@@ -263,7 +287,7 @@ describe.each([
     stores.toolProviders.get = async () => Promise.reject(new Error("broken"));
     const spec = { name: "x", description: "", inputSchema: {}, origin: { providerId: "svc", tool: "act" }, execute: async () => ({ content: [] }) };
     const { ToolGate } = await import("@karakuri/core");
-    const g = new ToolGate({ stores, approvals: c.approvals, judge: {} as any, logger: silent }).open("alice");
+    const g = new ToolGate({ tools: { assess: () => undefined }, stores, approvals: c.approvals, judge: {} as any, logger: silent }).open("alice");
     expect(await g(spec, {}, { runId: "r", sessionId: "s", callId: "c" })).toMatchObject({ ok: false, mark: { status: "blocked" } });
     expect(execute).not.toHaveBeenCalled();
   });

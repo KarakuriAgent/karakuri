@@ -10,6 +10,7 @@ import type { MemoryService } from "./memory-service.js";
 import type { PreparedRun, RunExecutor, StartedRun } from "./run-executor.js";
 import type { RunRegistry } from "./run-registry.js";
 import type { SpecExtras } from "./spec-builder.js";
+import type { ToolService } from "./tool-service.js";
 
 /** 1 つの発端から生まれる Bot 間メッセージ（依頼と返信の合計）の上限。分岐しても総数で止まる */
 export const MAX_CHAIN_MESSAGES = 20;
@@ -22,6 +23,7 @@ export interface BotServiceDeps {
   memory: MemoryService;
   runs: RunRegistry;
   hub: EventHub;
+  tools?: Pick<ToolService, "agentChanged">;
   ids: IdGenerator;
   clock: Clock;
   logger: Logger;
@@ -97,6 +99,7 @@ export class BotService {
       this.cancelMaintenance(id);
       await this.stopAndSettle(id);
       await this.d.stores.agents.delete(id);
+      await this.d.tools?.agentChanged(a, null);
       if ((await this.d.stores.settings.get()).mainBotId === id) await this.d.stores.settings.update({ mainBotId: undefined });
       for (const item of await this.d.stores.inbox.listOpen(id)) await this.settle(item, { error: "宛先の Bot が削除されました" });
       const chat = await this.findChat(id);

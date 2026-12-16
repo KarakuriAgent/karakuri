@@ -70,18 +70,18 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const engine = o.engine ?? new PiAgentEngine({ ids: randomIds });
   const catalog = o.catalog ?? new PiModelCatalog();
 
-  const config = new ConfigService(stores, catalog);
   const tools = new ToolService({
     stores,
     drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools()],
     clock: systemClock,
     logger,
   });
+  const config = new ConfigService(stores, catalog, process.env, tools);
   const hub = new EventHub();
   const runs = new RunRegistry(hub);
   const common = { stores, runs, ids: randomIds, clock: systemClock, logger };
   const approvals = new ApprovalService(common);
-  const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), logger });
+  const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), tools, logger });
   const specBuilder = new AgentSpecBuilder({
     stores,
     ids: randomIds,
@@ -95,7 +95,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const executor = new RunExecutor({ ...common, engine, specBuilder });
   const memory = new MemoryService({ ...common, engine, hub });
   const chat = new ChatService({ ...common, executor });
-  const bots = new BotService({ ...common, engine, executor, memory, hub });
+  const bots = new BotService({ ...common, engine, executor, memory, hub, tools });
   const seeder = new LocalProviderSeeder(stores, config, logger);
 
   const auth = new OidcAuth(

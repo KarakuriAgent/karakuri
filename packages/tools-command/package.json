@@ -1,0 +1,13 @@
+{
+  "name": "@karakuri/tools-command",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@karakuri/core": "workspace:*",
+    "@microsoft/mxc-sdk": "1.2.0",
+    "unbash": "6.0.6",
+    "zod": "^4.6.7"
+  }
+}

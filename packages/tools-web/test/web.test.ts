@@ -8,7 +8,7 @@ import { isPublicAddress, sliceText, webTools } from "../src/index.js";
 let server: Server;
 let base: string;
 let handle: (req: IncomingMessage, res: ServerResponse) => void;
-const ctx = { runId: "r", sessionId: "s", callId: "c", agentId: "a" };
+const ctx = { runId: "r", sessionId: "s", callId: "c", agentId: "a", settings: {}, agentSecret: async () => undefined };
 const runtime = (config: Record<string, unknown>, key?: string): ToolProviderRuntime => ({ id: "web", config, secret: async () => key });
 const none = runtime({ engine: "none" });
 const html = (body: string, type = "text/html; charset=utf-8") => (_: IncomingMessage, res: ServerResponse) => void res.writeHead(200, { "content-type": type }).end(body);

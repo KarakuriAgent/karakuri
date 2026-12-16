@@ -1,0 +1,110 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invalid, type Stores, type ToolDriver } from "@karakuri/core";
+import { createMemoryStores } from "@karakuri/store-memory";
+import { createApp } from "../src/app.js";
+import { SESSION_COOKIE } from "../src/auth/oidc.js";
+import { MemoryAuthSessionStore } from "../src/auth/sessions.js";
+import { createContainer } from "../src/container.js";
+
+const ORIGIN = "http://karakuri.test";
+const silent = { debug() {}, info() {}, warn() {}, error() {} };
+
+describe("per-bot tool settings", () => {
+  let stores: Stores;
+  let call: (method: string, path: string, body?: unknown) => Promise<{ status: number; json: any; text: string }>;
+  let c: ReturnType<typeof createContainer>;
+  const releaseAgent = vi.fn(async () => {});
+  const driver: ToolDriver = {
+    kind: "fake",
+    label: "テスト",
+    description: "",
+    multiple: false,
+    fields: [],
+    parseConfig: (raw) => raw,
+    discover: async () => [{ name: "act", description: "", inputSchema: { type: "object" } }],
+    execute: async (_p, _t, _a, ctx) => ({ content: [{ type: "text", text: JSON.stringify([ctx.settings, await ctx.agentSecret("KEY")]) }] }),
+    binding: {
+      parse: async (raw, agentId) => {
+        if (raw.bad) throw invalid("だめな設定");
+        return { dir: `/work/${agentId}`, ...raw };
+      },
+      secretNames: (s) => (s.secrets as string[] | undefined) ?? [],
+    },
+    releaseAgent,
+  };
+  const bot = (tools?: any) => ({ name: "Bot", modelId: "m", ...(tools ? { tools } : {}) });
+  const binding = (settings?: object) => [{ providerId: "fake", include: ["act"], ...(settings ? { settings } : {}) }];
+  const settingsOf = async () => (await stores.agents.get("a"))?.tools[0]?.settings;
+
+  beforeEach(async () => {
+    releaseAgent.mockClear();
+    stores = createMemoryStores();
+    const authSessions = new MemoryAuthSessionStore();
+    c = createContainer(
+      {
+        host: "127.0.0.1", port: 0, dataDir: "/nonexistent", dbPath: ":memory:", logLevel: "error", secretKey: Buffer.alloc(32), publicUrls: [ORIGIN],
+        oidc: { issuer: "http://idp.invalid", clientId: "x", scopes: "openid email", allowedEmails: ["me@example.com"], sessionTtlMs: 3600_000, allowInsecure: true },
+        webDir: "/nonexistent", localProviders: [],
+      },
+      { stores, authSessions, logger: silent, toolDrivers: [driver] },
+    );
+    await stores.providers.upsert({ id: "p", kind: "openai-completions", baseUrl: "http://127.0.0.1:1" });
+    await stores.models.upsert({ id: "m", providerId: "p", modelId: "m", name: "m", contextWindow: 32768, maxTokens: 1000, reasoning: false, input: ["text"] });
+    await c.tools.create({ id: "fake", kind: "fake", name: "fake" });
+    await c.tools.refresh("fake");
+    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, approvals: c.approvals, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+    const { token } = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
+    call = async (method, path, body) => {
+      const r = await app.request(path, { method, headers: { origin: ORIGIN, cookie: `${SESSION_COOKIE}=${token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      const text = await r.text();
+      return { status: r.status, text, json: text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : undefined };
+    };
+  });
+
+  it("fills in defaults, keeps settings when omitted, and refuses bad ones", async () => {
+    await c.config.putAgent({ id: "a", ...bot(binding()), thinkingLevel: "off", systemPrompt: "", skills: [] }, { kind: "bot" });
+    expect(await settingsOf()).toEqual({ dir: "/work/a" });
+    const put = (tools?: any) => c.config.putAgent({ id: "a", ...bot(tools), thinkingLevel: "off", systemPrompt: "", skills: [] } as never, { kind: "bot" });
+    await put(binding({ dir: "/x" }));
+    await put(binding());
+    expect(await settingsOf()).toEqual({ dir: "/x" });
+    await put();
+    expect(await settingsOf()).toEqual({ dir: "/x" });
+    await expect(put(binding({ bad: true }))).rejects.toThrow("だめな設定");
+    expect(await settingsOf()).toEqual({ dir: "/x" });
+    expect(releaseAgent).not.toHaveBeenCalled();
+    await put([]);
+    expect(releaseAgent).toHaveBeenCalledExactlyOnceWith("a");
+  });
+
+  it("stores secrets apart from settings and removes them when no longer used", async () => {
+    const put = (tools?: any) => c.config.putAgent({ id: "a", ...bot(tools), thinkingLevel: "off", systemPrompt: "", skills: [] } as never, { kind: "bot" });
+    await put(binding({ secrets: ["KEY"] }));
+    await expect(c.tools.setAgentSecret("a", "OTHER", "v")).rejects.toThrow();
+    expect(await c.tools.agentSecrets("a")).toEqual([{ name: "KEY", saved: false }]);
+    await c.tools.setAgentSecret("a", "KEY", "s3cret-value");
+    expect(await c.tools.agentSecrets("a")).toEqual([{ name: "KEY", saved: true }]);
+    expect(JSON.stringify(await stores.agents.list())).not.toContain("s3cret-value");
+    const [spec] = await c.tools.collect((await stores.agents.get("a"))!);
+    const r = await spec!.execute({}, { runId: "r", sessionId: "s", callId: "c" });
+    expect((r.content[0] as { text: string }).text).toBe('[{"dir":"/work/a","secrets":["KEY"]},"s3cret-value"]');
+    await put(binding({}));
+    expect(await stores.secrets.has("agent:a:env:KEY")).toBe(false);
+    await put(binding({ secrets: ["KEY"] }));
+    await c.tools.setAgentSecret("a", "KEY", "again");
+    await c.bots.deleteBot("a");
+    expect(await stores.secrets.has("agent:a:env:KEY")).toBe(false);
+    expect(releaseAgent).toHaveBeenCalledWith("a");
+  });
+
+  it("serves the state of secrets but never their values", async () => {
+    await c.config.putAgent({ id: "a", ...bot(binding({ secrets: ["KEY"] })), thinkingLevel: "off", systemPrompt: "", skills: [] }, { kind: "bot" });
+    const r = await call("PUT", "/v1/agents/a/tool-secrets/KEY", { value: "s3cret-value" });
+    expect(r.status).toBe(204);
+    for (const p of ["/v1/agents/a/tool-secrets", "/v1/agents/a", "/v1/bots/a"]) {
+      const got = await call("GET", p);
+      expect(got.status).toBe(200);
+      expect(got.text).not.toContain("s3cret-value");
+    }
+  });
+});

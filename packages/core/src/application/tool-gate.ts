@@ -3,11 +3,13 @@ import type { ApprovalMark, ToolAction } from "../domain/types.js";
 import type { Logger, Stores, ToolContext, ToolSpec } from "../ports/index.js";
 import type { ApprovalJudge } from "./approval-judge.js";
 import { APPROVAL_TTL_MS, type ApprovalService } from "./approval-service.js";
-import { decideToolAction } from "./tool-policy.js";
+import { applyAssessment, decideToolAction } from "./tool-policy.js";
+import type { ToolService } from "./tool-service.js";
 
 export type GateResult = { ok: true; mark?: ApprovalMark } | { ok: false; text: string; mark?: ApprovalMark };
 export type GateCheck = (spec: ToolSpec, args: unknown, ctx: ToolContext) => Promise<GateResult>;
 
+const DENY: { action: ToolAction; reasons?: string[] } = { action: "deny" };
 const NO_DETOUR = "別の方法で同じことをしないでください";
 const because = (note?: string) => (note ? `（理由：${note}）` : "");
 
@@ -28,6 +30,7 @@ export interface ToolGateDeps {
   stores: Stores;
   approvals: ApprovalService;
   judge: ApprovalJudge;
+  tools: Pick<ToolService, "assess">;
   logger: Logger;
 }
 
@@ -54,7 +57,7 @@ export class ToolGate {
   private async check(agentId: string, spec: ToolSpec, args: unknown, previous: { tool: string; args: unknown }[], ctx: ToolContext): Promise<GateResult> {
     const first = await this.action(agentId, spec, args);
     if (!first) return { ok: false, text: "この道具は今は使えません" };
-    let action = first;
+    let { action, reasons } = first;
     let mark: ApprovalMark | undefined;
     if (action === "auto") {
       const agent = await this.d.stores.agents.get(agentId);
@@ -63,31 +66,34 @@ export class ToolGate {
       if (!v.allow) return refuse({ status: "auto-denied", note: v.reason });
       mark = { status: "auto-approved", note: v.reason };
       // 判定の間に厳しくなっていれば、それに従う
-      action = (await this.action(agentId, spec, args)) ?? "deny";
+      ({ action, reasons } = (await this.action(agentId, spec, args)) ?? DENY);
     }
     if (action === "deny") return refuse({ status: "blocked" });
     if (action !== "ask") return { ok: true, ...(mark ? { mark } : {}) };
 
-    const a = await this.d.approvals.request({ agentId, tool: spec.name, args }, ctx);
+    const a = await this.d.approvals.request({ agentId, tool: spec.name, args, ...(reasons?.length ? { reasons } : {}) }, ctx);
     mark = { status: a.status === "pending" ? "cancelled" : a.status, ...(a.note ? { note: a.note } : {}) };
     if (mark.status !== "approved") return refuse(mark);
-    if (((await this.action(agentId, spec, args)) ?? "deny") === "deny") return refuse({ status: "blocked" });
+    if (((await this.action(agentId, spec, args)) ?? DENY).action === "deny") return refuse({ status: "blocked" });
     return { ok: true, mark };
   }
 
   /** 呼ばれた時点の設定で決める。提供元が使えなければ undefined */
-  private async action(agentId: string, spec: ToolSpec, args: unknown): Promise<ToolAction | undefined> {
+  private async action(agentId: string, spec: ToolSpec, args: unknown): Promise<{ action: ToolAction; reasons?: string[] } | undefined> {
     const { providerId, tool } = spec.origin!;
     const [provider, agent] = await Promise.all([this.d.stores.toolProviders.get(providerId), this.d.stores.agents.get(agentId)]);
     if (!provider?.enabled || !agent) return undefined;
     const own = <T>(r: Record<string, T> | undefined) => (r && Object.hasOwn(r, tool) ? r[tool] : undefined);
-    return decideToolAction(
+    const binding = agent.tools.find((b) => b.providerId === providerId);
+    const action = decideToolAction(
       {
         defaultAction: provider.tools.find((t) => t.name === tool)?.defaultAction,
         common: own(provider.policies),
-        bot: own(agent.tools.find((b) => b.providerId === providerId)?.policies),
+        bot: own(binding?.policies),
       },
       args,
     );
+    const a = action === "deny" ? undefined : this.d.tools.assess(provider.kind, tool, args, binding?.settings ?? {});
+    return { action: applyAssessment(action, a), reasons: a?.reasons };
   }
 }

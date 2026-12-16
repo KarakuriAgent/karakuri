@@ -5,6 +5,7 @@ import type { DiscoveredModel, ModelCatalog, Stores } from "../ports/index.js";
 import { randomIds } from "../util/ids.js";
 import { defaultTimezone } from "./message-format.js";
 import { makeApiKeyResolver, providerSecretRef } from "./spec-builder.js";
+import type { ToolService } from "./tool-service.js";
 
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
 
@@ -28,11 +29,14 @@ function cleanJudge(j: AgentInput["approvalJudge"]): AgentProfile["approvalJudge
 }
 
 /** 決まりを省略したら今のものを保つ（消えて緩むのを防ぐ）。選んでいない道具の分は捨てる */
-function keepPolicies({ policies, ...b }: ToolBinding, prev: AgentProfile | null): ToolBinding {
+function keepPolicies({ policies, settings: _settings, ...b }: ToolBinding, prev: AgentProfile | null): ToolBinding {
   const all = policies ?? prev?.tools.find((x) => x.providerId === b.providerId)?.policies ?? {};
   const kept = Object.entries(all).filter(([name]) => b.include.includes(name));
   return { ...b, ...(kept.length ? { policies: Object.fromEntries(kept) } : {}) };
 }
+
+/** Bot ごとの道具の設定。省略時は、どの道具にも設定がないものとして扱う */
+export type AgentToolSettings = Pick<ToolService, "parseBinding" | "agentChanged">;
 
 /** プロバイダー・モデル・エージェント・グループ・全体設定の管理 */
 export class ConfigService {
@@ -40,6 +44,7 @@ export class ConfigService {
     private readonly stores: Stores,
     private readonly catalog: ModelCatalog,
     private readonly env: Record<string, string | undefined> = process.env,
+    private readonly tools?: AgentToolSettings,
   ) {}
 
   // ── providers ──────────────────────────────────────────
@@ -227,9 +232,10 @@ export class ConfigService {
     for (const b of input.tools ?? []) {
       if (!(await this.stores.toolProviders.get(b.providerId))) throw invalid(`道具の提供元 '${b.providerId}' は登録されていません`);
     }
-    return this.stores.agents.upsert({
+    const tools = input.tools ? await Promise.all(input.tools.map((b) => this.binding(b, input.id, prev))) : (prev?.tools ?? []);
+    const next = await this.stores.agents.upsert({
       ...rest,
-      tools: input.tools?.map((b) => keepPolicies(b, prev)) ?? prev?.tools ?? [],
+      tools,
       kind,
       ...(avatar ? { avatar } : {}),
       ...(approvalJudge ? { approvalJudge } : {}),
@@ -237,6 +243,15 @@ export class ConfigService {
       description: input.description ?? prev?.description,
       messaging: input.messaging ?? prev?.messaging ?? true,
     });
+    await this.tools?.agentChanged(prev, next);
+    return next;
+  }
+
+  /** 設定を省略したら今のものを保つ（古い画面から保存しても、使える場所が変わらないように） */
+  private async binding(b: ToolBinding, agentId: string, prev: AgentProfile | null): Promise<ToolBinding> {
+    const cur = prev?.tools.find((x) => x.providerId === b.providerId)?.settings;
+    const settings = b.settings || !cur ? await this.tools?.parseBinding(b.providerId, agentId, b.settings) : cur;
+    return { ...keepPolicies(b, prev), ...(settings ? { settings } : {}) };
   }
 
   /** アイコンだけを変える。null で外す */

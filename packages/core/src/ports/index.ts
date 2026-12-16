@@ -17,6 +17,7 @@ import type {
   ThinkingConfig,
   ThinkingControl,
   ThinkingLevel,
+  ToolAction,
   ToolApproval,
   ToolDefinition,
   ToolField,
@@ -149,10 +150,37 @@ export interface ToolDriver {
   parseConfig(raw: Record<string, unknown>): Record<string, unknown>;
   /** 道具の一覧を得る。接続の確認も兼ねる */
   discover(p: ToolProviderRuntime, signal: AbortSignal): Promise<ToolDefinition[]>;
-  execute(p: ToolProviderRuntime, tool: string, args: unknown, ctx: ToolContext & { agentId: string }): Promise<ToolResult>;
+  execute(p: ToolProviderRuntime, tool: string, args: unknown, ctx: ToolContext & AgentToolContext): Promise<ToolResult>;
+  /** Bot ごとの設定（ToolBinding.settings）。ない種類では受け付けない */
+  binding?: {
+    /** 省略された項目を埋める。正しくなければ KarakuriError("invalid") を投げる */
+    parse(raw: Record<string, unknown>, agentId: string): Promise<Record<string, unknown>>;
+    /** 値を SecretStore に置く項目の名前 */
+    secretNames(settings: Record<string, unknown>): string[];
+  };
+  /** 引数の中身から、決まりの結果を厳しくするか、そのまま通してよいかを決める。禁止は緩まない */
+  assess?(tool: string, args: unknown, settings: Record<string, unknown>): ToolAssessment | undefined;
+  /** Bot の削除や、Bot から道具を外したとき。その Bot のために動いているものを止める */
+  releaseAgent?(agentId: string): Promise<void>;
   timeoutMs?: number;
   /** 設定の変更・削除・サーバーの停止のとき。つないだままのものを閉じる */
   close?(providerId: string): Promise<void>;
+}
+
+/** どの Bot が呼んだかと、その Bot だけの設定 */
+export interface AgentToolContext {
+  agentId: string;
+  settings: Record<string, unknown>;
+  agentSecret(name: string): Promise<string | undefined>;
+}
+
+export interface ToolAssessment {
+  /** 少なくともこの厳しさにする */
+  atLeast?: ToolAction;
+  /** 全体が、ユーザーが許可したものだけでできている。自動と承認が必要を、許可にする */
+  allow?: boolean;
+  /** 承認のカードに出す理由 */
+  reasons?: string[];
 }
 
 export interface ToolProviderRuntime {

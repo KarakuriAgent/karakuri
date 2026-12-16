@@ -86,6 +86,8 @@ export interface ToolBinding {
   include: string[];
   /** この Bot だけの決まり（道具の名前ごと）。なければ共通に合わせる */
   policies?: Record<string, ToolPolicy>;
+  /** この Bot だけの設定。形は種類ごとに違う（ToolDriver.binding） */
+  settings?: Record<string, unknown>;
 }
 
 export interface ToolDefinition {
@@ -233,6 +235,8 @@ export interface ToolApproval {
   tool: string;
   /** 許可すると、この内容のまま実行する */
   args: unknown;
+  /** 承認が必要になった理由（道具の側で見つけたもの） */
+  reasons?: string[];
   status: "pending" | "approved" | "denied" | "expired" | "cancelled";
   note?: string;
   createdAt: string;

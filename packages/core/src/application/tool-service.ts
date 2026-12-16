@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
 import type { AgentProfile, ToolDefinition, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
-import type { Clock, Logger, Stores, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
+import type { Clock, Logger, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
 
 const DISCOVER_TIMEOUT_MS = 15_000;
 const MAX_NAME = 64;
 
+export const agentSecretRef = (agentId: string, name: string) => `agent:${agentId}:env:${name}`;
 export const toolSecretRef = (providerId: string, name: string) => `tool:${providerId}:${name}`;
 
 /**
@@ -222,12 +223,76 @@ export class ToolService {
             // 実行中に設定が変わることがあるので、呼ばれた時点のものを使う
             const now = await this.d.stores.toolProviders.get(p.id);
             if (!now?.enabled || now.kind !== p.kind) throw invalid("この道具は今は使えません");
-            return driver.execute(this.runtime(now), name, args, { ...ctx, agentId: agent.id });
+            return driver.execute(this.runtime(now), name, args, {
+              ...ctx,
+              agentId: agent.id,
+              settings: (await this.d.stores.agents.get(agent.id))?.tools.find((b) => b.providerId === p.id)?.settings ?? {},
+              agentSecret: (n) => this.d.stores.secrets.get(agentSecretRef(agent.id, n)),
+            });
           },
         });
       }
     }
     return [...specs.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+  }
+
+  // ── Bot ごとの設定 ─────────────────────────────────────
+
+  /** 決まりの判断に使う。例外は呼び出し側が禁止として扱う */
+  assess(kind: string, tool: string, args: unknown, settings: Record<string, unknown>): ToolAssessment | undefined {
+    return this.drivers.get(kind)?.assess?.(tool, args, settings);
+  }
+
+  /** 保存する前に形を確かめる。設定のない種類では undefined */
+  async parseBinding(providerId: string, agentId: string, raw: Record<string, unknown> | undefined): Promise<Record<string, unknown> | undefined> {
+    const driver = this.drivers.get((await this.load(providerId)).kind);
+    if (!driver?.binding) {
+      if (raw && Object.keys(raw).length) throw invalid("この道具には、Bot ごとの設定はありません");
+      return undefined;
+    }
+    return driver.binding.parse(raw ?? {}, agentId);
+  }
+
+  /** Bot を保存した後・消した後に呼ぶ。外した道具の処理を止め、使わなくなった秘密を消す */
+  async agentChanged(prev: AgentProfile | null, next: AgentProfile | null): Promise<void> {
+    if (!prev) return;
+    const keep = new Set(next ? await this.secretNames(next) : []);
+    for (const name of await this.secretNames(prev)) if (!keep.has(name)) await this.d.stores.secrets.delete(agentSecretRef(prev.id, name));
+    for (const b of prev.tools) {
+      if (next?.tools.some((x) => x.providerId === b.providerId && x.include.length)) continue;
+      const p = await this.d.stores.toolProviders.get(b.providerId);
+      try {
+        await (p && this.drivers.get(p.kind)?.releaseAgent?.(prev.id));
+      } catch (e) {
+        this.d.logger.warn("tool release failed", { agentId: prev.id, providerId: b.providerId, error: String(e) });
+      }
+    }
+  }
+
+  /** 秘密の項目と、値を保存済みか（値は返さない） */
+  async agentSecrets(agentId: string): Promise<{ name: string; saved: boolean }[]> {
+    const names = await this.secretNames(await this.agent(agentId));
+    return Promise.all(names.map(async (name) => ({ name, saved: await this.d.stores.secrets.has(agentSecretRef(agentId, name)) })));
+  }
+
+  async setAgentSecret(agentId: string, name: string, value: string): Promise<void> {
+    if (!(await this.secretNames(await this.agent(agentId))).includes(name)) throw invalid(`'${name}' という秘密の項目はありません。先に設定に足してください`);
+    await this.d.stores.secrets.set(agentSecretRef(agentId, name), value);
+  }
+
+  private async agent(id: string): Promise<AgentProfile> {
+    const a = await this.d.stores.agents.get(id);
+    if (!a) throw notFound("agent", id);
+    return a;
+  }
+
+  private async secretNames(a: AgentProfile): Promise<string[]> {
+    const names = new Set<string>();
+    for (const b of a.tools) {
+      const p = b.settings && (await this.d.stores.toolProviders.get(b.providerId));
+      for (const n of (p && this.drivers.get(p.kind)?.binding?.secretNames(b.settings!)) || []) names.add(n);
+    }
+    return [...names];
   }
 
   // ── 内部 ───────────────────────────────────────────────

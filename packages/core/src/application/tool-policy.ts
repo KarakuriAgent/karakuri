@@ -1,9 +1,10 @@
 // 道具の決まり（許可・自動判定・承認・禁止）の判定（純粋関数のみ）
 import type { ToolAction, ToolCondition, ToolPolicy, ToolRule } from "../domain/types.js";
+import type { ToolAssessment } from "../ports/index.js";
 
 /** 右ほど厳しい */
 const ORDER: ToolAction[] = ["allow", "auto", "ask", "deny"];
-const strictest = (actions: ToolAction[]): ToolAction => actions.reduce((a, b) => (ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a));
+export const strictest = (actions: ToolAction[]): ToolAction => actions.reduce((a, b) => (ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a));
 
 /** undefined は「分からない」 */
 type Tri = boolean | undefined;
@@ -80,4 +81,11 @@ export const DEFAULT_TOOL_ACTION: ToolAction = "auto";
 export function decideToolAction(p: { defaultAction?: ToolAction; common?: ToolPolicy; bot?: ToolPolicy }, args: unknown): ToolAction {
   const common = evaluatePolicy(p.common ?? { action: p.defaultAction ?? DEFAULT_TOOL_ACTION, rules: [] }, args);
   return common === "deny" || !p.bot ? common : evaluatePolicy(p.bot, args);
+}
+
+/** 決まりの結果に、道具の側の判断を重ねる */
+export function applyAssessment(action: ToolAction, a: ToolAssessment | undefined): ToolAction {
+  if (action === "deny" || !a) return action;
+  if (a.atLeast) return strictest([action, a.atLeast]);
+  return a.allow ? "allow" : action;
 }

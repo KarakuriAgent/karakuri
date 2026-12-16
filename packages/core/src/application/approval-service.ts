@@ -33,7 +33,7 @@ export class ApprovalService {
   }
 
   /** 決まるまで待つ。保存できなければ例外になり、呼び出し側は実行しない */
-  async request(req: { agentId: string; tool: string; args: unknown }, ctx: ToolContext): Promise<ToolApproval> {
+  async request(req: Pick<ToolApproval, "agentId" | "tool" | "args" | "reasons">, ctx: ToolContext): Promise<ToolApproval> {
     const channel = this.d.runs.getRun(ctx.runId);
     if (!channel || channel.isFinished) throw new Error("実行中ではないため、承認を求められません");
     const now = this.d.clock.now();

@@ -162,6 +162,13 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
 
+  /** 道具に渡す秘密の値（環境変数）。項目は tools[].settings で決め、値だけをここで入れる */
+  app.get("/v1/agents/:id/tool-secrets", async (c) => c.json(await d.tools.agentSecrets(c.req.param("id"))));
+  app.put("/v1/agents/:id/tool-secrets/:name", async (c) => {
+    await d.tools.setAgentSecret(c.req.param("id"), c.req.param("name"), (await body(c, toolSecretSchema)).value);
+    return c.body(null, 204);
+  });
+
   /** 画像ファイルをそのまま送るか（Content-Type: image/*、色は ?color=）、JSON の {image: data URL, color?} で送る */
   app.put("/v1/agents/:id/avatar", async (c) => {
     const id = c.req.param("id");
