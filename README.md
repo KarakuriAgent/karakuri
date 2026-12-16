@@ -43,6 +43,17 @@ pnpm start             # http://127.0.0.1:8670 で API と Web を配信
   - omlx は API キーが必要。`.env` に `OMLX_API_KEY` を入れるか、設定画面の「API キー」から登録して「モデル取得」を押す
   - 自動登録したプロバイダーを削除すると、次からは再登録しない
 
+### 自動起動（launchd）
+
+```sh
+scripts/service.sh install    # ログイン時に自動起動し、落ちても再起動する（local.karakuri）
+scripts/service.sh restart    # .env やサーバーのコードを変えたあと
+scripts/service.sh status     # logs / uninstall もある
+```
+
+ログは `~/.karakuri/logs/karakuri.log`。Web だけの変更は `pnpm build:web` で反映される。
+`.env` の `OIDC_ISSUER` が `http://127.0.0.1:8699` の間は、模擬 IdP も一緒に起動する。
+
 ### Cloudflare なしで画面を触る（模擬 IdP）
 
 ```sh
