@@ -30,11 +30,15 @@ export function ToolsTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")} disabled={!addable.length}>
-          道具を追加
-        </Button>
-      </div>
+      {addable.length > 0 ? (
+        <div className="flex justify-end">
+          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>
+            道具を追加
+          </Button>
+        </div>
+      ) : (
+        kinds.length > 0 && <p className="text-sm text-zinc-500">今のバージョンで追加できる道具は、ほかにありません。</p>
+      )}
       {toolProviders.length === 0 && <EmptyState title="道具がありません">追加すると、Bot の編集画面で使う道具を選べるようになります。</EmptyState>}
       {toolProviders.map((p) => (
         <Card key={p.id} className="p-4">
@@ -42,7 +46,7 @@ export function ToolsTab() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{p.name}</span>
-                <Badge>{kinds.find((k) => k.kind === p.kind)?.label ?? p.kind}</Badge>
+                {p.system ? <Badge tone="blue">システム</Badge> : <Badge>{kinds.find((k) => k.kind === p.kind)?.label ?? p.kind}</Badge>}
                 {!p.enabled && <Badge tone="amber">無効</Badge>}
                 {p.check?.error ? <Badge tone="red">エラー</Badge> : p.check && <Badge tone="green">確認済み</Badge>}
               </div>
@@ -56,14 +60,16 @@ export function ToolsTab() {
                 {p.enabled ? "無効にする" : "有効にする"}
               </Button>
               <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(p)} aria-label="編集" />
-              <Button
-                size="sm"
-                variant="danger"
-                icon={<Trash2 className="size-3.5" />}
-                aria-label="削除"
-                disabled={busy === p.id}
-                onClick={() => confirm(`「${p.name}」を削除しますか？\n保存した秘密の値も消えます。`) && void run(p.id, () => api.deleteToolProvider(p.id))}
-              />
+              {!p.system && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon={<Trash2 className="size-3.5" />}
+                  aria-label="削除"
+                  disabled={busy === p.id}
+                  onClick={() => confirm(`「${p.name}」を削除しますか？\n保存した秘密の値も消えます。`) && void run(p.id, () => api.deleteToolProvider(p.id))}
+                />
+              )}
             </div>
           </div>
           {p.check?.error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 [overflow-wrap:anywhere] dark:bg-red-950/50 dark:text-red-300">{p.check.error}</p>}

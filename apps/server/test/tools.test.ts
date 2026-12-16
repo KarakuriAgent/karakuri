@@ -317,15 +317,16 @@ describe.each([
     expect(await defs()).toBe(a);
   });
 
-  it("registers the built-in tools once, and not again after deletion", async () => {
-    await c.tools.registerPreinstalled();
-    await c.tools.registerPreinstalled();
+  it("always has the system tools; they can be disabled but not deleted", async () => {
+    await c.tools.registerSystem();
     const basics = async () => (await call("GET", "/v1/tool-providers")).json.filter((p: any) => p.kind === "basic");
-    expect(await basics()).toMatchObject([{ id: "basic", enabled: true, tools: [{ name: "current_time" }] }]);
+    expect(await basics()).toMatchObject([{ id: "basic", system: true, enabled: true, tools: [{ name: "current_time" }] }]);
+    expect((await call("GET", "/v1/tool-providers/svc")).json.system).toBe(false);
     expect((await c.config.getAgent("alice")).tools).toEqual([]);
-    expect((await call("DELETE", "/v1/tool-providers/basic")).status).toBe(204);
-    await c.tools.registerPreinstalled();
-    expect(await basics()).toEqual([]);
+    expect((await call("DELETE", "/v1/tool-providers/basic")).status).toBe(409);
+    await call("PUT", "/v1/tool-providers/basic", { enabled: false });
+    await c.tools.registerSystem();
+    expect(await basics()).toMatchObject([{ id: "basic", enabled: false }]);
   });
 
   it("tells the current time", async () => {

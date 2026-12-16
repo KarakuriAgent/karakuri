@@ -87,6 +87,7 @@ export class ToolService {
   async delete(id: string): Promise<void> {
     await this.lock.run(id, async () => {
       const p = await this.load(id);
+      if (this.drivers.get(p.kind)?.system) throw conflict(`「${p.name}」はシステムの道具なので削除できません。使わないときは無効にしてください`);
       const users = (await this.d.stores.agents.list()).filter((a) => a.tools.some((b) => b.providerId === id));
       if (users.length) throw conflict(`「${p.name}」の道具を使っている Bot があります: ${users.map((a) => a.name).join(", ")}。先に選択を外してください`);
       this.bump(id);
@@ -146,17 +147,17 @@ export class ToolService {
     });
   }
 
-  /** 設定のいらない道具を、最初の 1 回だけ登録する。ユーザーが消したら戻さない */
-  async registerPreinstalled(): Promise<void> {
-    for (const { kind, label } of this.d.drivers.filter((x) => x.preinstalled)) {
-      const seeded = (await this.d.stores.settings.get()).seededToolKinds ?? [];
-      if (seeded.includes(kind)) continue;
+  /** システムの道具がなければ登録する。無効にしてあるものは、そのままにする */
+  async registerSystem(): Promise<void> {
+    for (const { kind, label } of this.d.drivers.filter((x) => x.system)) {
       const all = await this.d.stores.toolProviders.list();
-      if (!all.some((p) => p.kind === kind || p.id === kind)) {
-        await this.create({ id: kind, kind, name: label });
-        await this.refresh(kind);
+      if (all.some((p) => p.kind === kind)) continue;
+      if (all.some((p) => p.id === kind)) {
+        this.d.logger.warn("system tool id is taken", { kind });
+        continue;
       }
-      await this.d.stores.settings.update({ seededToolKinds: [...seeded, kind] });
+      await this.create({ id: kind, kind, name: label });
+      await this.refresh(kind);
     }
   }
 
@@ -263,6 +264,7 @@ export class ToolService {
     const driver = this.drivers.get(p.kind);
     return {
       ...p,
+      system: !!driver?.system,
       ...(driver ? {} : { check: { at: p.check?.at ?? this.d.clock.now().toISOString(), error: `種類 '${p.kind}' には対応していません` } }),
       tools: p.tools.map((t) => ({
         ...t,

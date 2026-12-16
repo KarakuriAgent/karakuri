@@ -13,7 +13,7 @@ const { logger } = c;
 
 c.auth.startPurge();
 await c.seeder.run(cfg.localProviders);
-await c.tools.registerPreinstalled();
+await c.tools.registerSystem();
 void c.tools.refreshAll();
 await c.bots.start();
 

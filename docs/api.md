@@ -46,7 +46,7 @@
 |---|---|---|
 | GET | `/v1/tool-kinds` | 登録できる種類と、その設定項目（`fields`） |
 | GET / POST | `/v1/tool-providers` | 提供元の一覧・登録（`{"id","kind","name","enabled"?,"config"?}`）。1 つしか登録できない種類の 2 つ目は 409 |
-| GET / PUT / DELETE | `/v1/tool-providers/:id` | 取得・更新（省略した項目は維持）・削除。使っている Bot があれば削除は 409 |
+| GET / PUT / DELETE | `/v1/tool-providers/:id` | 取得・更新（省略した項目は維持）・削除。使っている Bot があるときと、システムの道具（`system: true`）の削除は 409（`enabled: false` で無効化できる） |
 | PUT / DELETE | `/v1/tool-providers/:id/secrets/:name` | `{"value":"..."}` を暗号化して保存・削除。値は返さず、保存済みの名前だけを `secrets` で返す |
 | POST | `/v1/tool-providers/:id/refresh` | 道具の一覧を取り直す。登録や変更の後に呼ぶ。つながらなくても 200 で、理由は `check.error` |
 | GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |

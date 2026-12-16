@@ -89,6 +89,8 @@ export interface ToolProviderConfig {
 
 /** API で返す形 */
 export type ToolProviderView = Omit<ToolProviderConfig, "tools"> & {
+  /** システムの道具。削除はできず、無効にはできる */
+  system: boolean;
   tools: (ToolDefinition & { /** モデルに見せる名前 */ callName: string; /** 定義の長さの見積もり */ tokens: number })[];
 };
 
@@ -147,8 +149,6 @@ export interface Settings {
   defaultAgentId?: string;
   /** 自動登録済みのローカルプロバイダー（削除後に再登録しないため） */
   seededProviders?: string[];
-  /** 自動登録済みの道具の種類（削除後に再登録しないため） */
-  seededToolKinds?: string[];
   /** モデルに渡す日時のタイムゾーン（IANA 名）。既定はサーバーのもの */
   timezone?: string;
 }
