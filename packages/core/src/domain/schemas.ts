@@ -74,6 +74,24 @@ export const avatarSchema = z.object({
   color: avatarColorSchema.optional(),
 });
 
+const toolActionSchema = z.enum(["allow", "auto", "ask", "deny"]);
+const toolPolicySchema = z.object({
+  action: toolActionSchema,
+  rules: z
+    .array(
+      z.object({
+        when: z
+          .array(z.object({ arg: z.string().trim().min(1).max(200), op: z.enum(["is", "like"]), values: z.array(z.string().min(1).max(500)).min(1).max(100) }))
+          .min(1)
+          .max(10),
+        action: toolActionSchema,
+      }),
+    )
+    .max(50)
+    .default([]),
+});
+const toolPoliciesSchema = z.record(z.string().min(1), toolPolicySchema);
+
 export const agentInputSchema = z.object({
   id,
   name: z.string().min(1),
@@ -90,7 +108,7 @@ export const agentInputSchema = z.object({
     .object({ temperature: z.number().min(0).max(2).optional(), maxTokens: z.number().int().positive().optional() })
     .optional(),
   tools: z
-    .array(z.object({ providerId: z.string().min(1), include: z.array(z.string().min(1)) }))
+    .array(z.object({ providerId: z.string().min(1), include: z.array(z.string().min(1)), /** 省略時は今の値を保つ */ policies: toolPoliciesSchema.optional() }))
     .refine((bs) => new Set(bs.map((b) => b.providerId)).size === bs.length, "同じ提供元が重複しています")
     // 省略時は今の値を保つ
     .optional(),
@@ -107,8 +125,9 @@ export const toolProviderInputSchema = z.object({
 });
 export type ToolProviderInput = z.infer<typeof toolProviderInputSchema>;
 /** 省略した項目は今の値を保つ */
-export const toolProviderUpdateSchema = toolProviderInputSchema.omit({ id: true, kind: true }).partial();
+export const toolProviderUpdateSchema = toolProviderInputSchema.omit({ id: true, kind: true }).extend({ policies: toolPoliciesSchema }).partial();
 export type ToolProviderUpdate = z.infer<typeof toolProviderUpdateSchema>;
+export const approvalDecisionSchema = z.object({ decision: z.enum(["approve", "deny"]), note: z.string().max(1000).optional() });
 export const toolSecretSchema = z.object({ value: z.string().min(1) });
 
 const groupName = z.string().trim().min(1).max(50);
@@ -119,6 +138,8 @@ export const settingsInputSchema = z.object({
   /** null で未指定に戻す */
   mainBotId: id.nullable().optional(),
   defaultAgentId: id.optional(),
+  /** null で既定（Bot と同じモデル、目安なし）に戻す */
+  approvalJudge: z.object({ modelId: id.optional(), guide: z.string().trim().max(4000).optional() }).nullable().optional(),
   timezone: z
     .string()
     .refine((tz) => {

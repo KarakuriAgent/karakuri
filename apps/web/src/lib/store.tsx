@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { withColors } from "./avatar";
-import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type ToolProviderView } from "./api";
+import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type ToolApproval, type ToolProviderView } from "./api";
 
 type Toast = { id: number; kind: "info" | "error" | "success"; text: string };
 
@@ -14,6 +14,9 @@ interface AppState {
   toolProviders: ToolProviderView[];
   bots: BotView[];
   sessions: Session[];
+  /** 承認を待っている道具の呼び出し（すべての会話の分。古い順） */
+  approvals: ToolApproval[];
+  reloadApprovals(): Promise<void>;
   loaded: boolean;
   reloadConfig(): Promise<void>;
   reloadSessions(): Promise<void>;
@@ -41,6 +44,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [toolProviders, setToolProviders] = useState<ToolProviderView[]>([]);
   const [bots, setBots] = useState<BotView[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [approvals, setApprovals] = useState<ToolApproval[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const seq = useRef(0);
@@ -70,6 +74,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setToolProviders(t);
     setBots(await withColors(b));
   }, []);
+
+  const reloadApprovals = useCallback(async () => setApprovals(await api.approvals()), []);
 
   const onEvent = useCallback((fn: EventListener) => {
     listeners.current.add(fn);
@@ -101,9 +107,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (ready) {
               failures = 0;
               setBots(await withColors(await api.bots()));
+              await reloadApprovals();
             } else if (e.event.type === "bot.state") {
               const { state } = e.event;
               setBots((cur) => cur.map((b) => (b.id === e.agentId ? { ...b, state } : b)));
+            } else if (e.event.type === "approval.requested") {
+              const { approval } = e.event;
+              setApprovals((cur) => [...cur.filter((a) => a.id !== approval.id), approval]);
+            } else if (e.event.type === "approval.resolved") {
+              const { id } = e.event.approval;
+              setApprovals((cur) => cur.filter((a) => a.id !== id));
+            } else if (e.event.type === "run.completed" || e.event.type === "run.failed") {
+              const { runId } = e.event;
+              setApprovals((cur) => (cur.some((a) => a.runId === runId) ? cur.filter((a) => a.runId !== runId) : cur));
             }
             for (const fn of [...listeners.current]) fn(ready ? "ready" : (e as ServerEvent));
           }
@@ -126,7 +142,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("online", check);
     };
-  }, [loaded, me]);
+  }, [loaded, me, reloadApprovals]);
 
   const reloadSessions = useCallback(async () => setSessions(await api.sessions()), []);
 
@@ -144,8 +160,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [reloadConfig, reloadSessions, report]);
 
   const value = useMemo(
-    () => ({ me, settings, providers, models, agents, groups, toolProviders, bots, sessions, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
-    [me, settings, providers, models, agents, groups, toolProviders, bots, sessions, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
+    () => ({ me, settings, providers, models, agents, groups, toolProviders, bots, sessions, approvals, reloadApprovals, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
+    [me, settings, providers, models, agents, groups, toolProviders, bots, sessions, approvals, reloadApprovals, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
   );
 
   return (

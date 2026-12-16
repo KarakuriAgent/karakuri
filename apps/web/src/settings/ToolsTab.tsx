@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { api, type ToolKind, type ToolProviderView } from "../lib/api";
+import { api, type ToolAction, type ToolKind, type ToolPolicy, type ToolProviderView } from "../lib/api";
+import { ACTION_LABEL, cleanPolicies, describeAction } from "../lib/policy";
 import { useApp } from "../lib/store";
+import { JudgeCard } from "./JudgeCard";
+import { PolicyEditor } from "./PolicyEditor";
 import { Badge, Button, Card, Checkbox, cx, EmptyState, Field, Input, Modal, Select } from "../components/ui";
 
 export function ToolsTab() {
-  const { toolProviders, reloadConfig, report } = useApp();
+  const { toolProviders, settings, reloadConfig, report } = useApp();
   const [kinds, setKinds] = useState<ToolKind[]>([]);
   const [editing, setEditing] = useState<ToolProviderView | "new" | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -77,18 +80,85 @@ export function ToolsTab() {
             <ChevronRight className={cx("size-3.5 transition-transform", open === p.id && "rotate-90")} /> 道具 {p.tools.length} 個
           </button>
           {open === p.id && (
-            <ul className="mt-2 space-y-2">
-              {p.tools.map((t) => (
-                <li key={t.name} className="text-sm">
-                  <span className="font-medium">{t.label ?? t.name}</span> <span className="font-mono text-xs text-zinc-500">{t.callName}</span>
-                  <p className="text-xs text-zinc-500">{t.description}</p>
-                </li>
-              ))}
-            </ul>
+            <CommonPolicies key={JSON.stringify(p.policies ?? {})} provider={p} />
           )}
         </Card>
       ))}
+      <JudgeCard key={JSON.stringify(settings.approvalJudge ?? {})} />
       {editing && <ProviderForm kinds={editing === "new" ? addable : kinds} initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+/** 道具の一覧と、すべての Bot に共通の扱い */
+function CommonPolicies({ provider: p }: { provider: ToolProviderView }) {
+  const { reloadConfig, toast, report } = useApp();
+  const [policies, setPolicies] = useState<Record<string, ToolPolicy>>(p.policies ?? {});
+  const [busy, setBusy] = useState(false);
+  const dirty = JSON.stringify(policies) !== JSON.stringify(p.policies ?? {});
+  const set = (name: string, v?: ToolPolicy) => {
+    const { [name]: _old, ...rest } = policies;
+    setPolicies(v ? { ...rest, [name]: v } : rest);
+  };
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.updateToolProvider(p.id, { policies: cleanPolicies(policies) });
+      await reloadConfig();
+      toast("保存しました", "success");
+    } catch (e) {
+      report(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-zinc-500">使う前の扱い（すべての Bot に共通）。「禁止」は、Bot ごとの設定では外せません。</p>
+        {p.tools.length > 1 && (
+          <Select
+            className="!h-8 !w-auto !text-[13px]"
+            aria-label="まとめて変える"
+            value=""
+            onChange={(e) => {
+              const action = e.target.value as ToolAction;
+              setPolicies({ ...policies, ...Object.fromEntries(p.tools.map((t) => [t.name, { action, rules: policies[t.name]?.rules ?? [] }])) });
+            }}
+          >
+            <option value="" disabled>
+              まとめて変える…
+            </option>
+            {Object.entries(ACTION_LABEL).map(([a, label]) => (
+              <option key={a} value={a}>
+                {label}
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
+      <ul className="space-y-3">
+        {p.tools.map((t) => (
+          <li key={t.name} className="space-y-1.5 text-sm">
+            <div>
+              <span className="font-medium">{t.label ?? t.name}</span> <span className="font-mono text-xs text-zinc-500">{t.callName}</span>
+              <p className="text-xs text-zinc-500">{t.description}</p>
+            </div>
+            <PolicyEditor tool={t} value={policies[t.name]} inherit={`既定（${describeAction(undefined, t.defaultAction)}）`} onChange={(v) => set(t.name, v)} />
+          </li>
+        ))}
+      </ul>
+      {dirty && (
+        <div className="flex justify-end gap-2">
+          <Button size="sm" onClick={() => setPolicies(p.policies ?? {})}>
+            元に戻す
+          </Button>
+          <Button size="sm" variant="primary" loading={busy} onClick={() => void save()}>
+            保存
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

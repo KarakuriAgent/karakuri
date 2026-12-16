@@ -1,6 +1,6 @@
 import { conflict, invalid, notFound, upstream } from "../domain/errors.js";
 import type { AgentInput, ModelInput, ProviderInput } from "../domain/schemas.js";
-import { MAIN_GROUP_ID, type AgentProfile, type BotGroup, type ModelConfig, type ProviderConfig, type Settings } from "../domain/types.js";
+import { MAIN_GROUP_ID, type AgentProfile, type ToolBinding, type BotGroup, type ModelConfig, type ProviderConfig, type Settings } from "../domain/types.js";
 import type { DiscoveredModel, ModelCatalog, Stores } from "../ports/index.js";
 import { randomIds } from "../util/ids.js";
 import { defaultTimezone } from "./message-format.js";
@@ -19,6 +19,13 @@ function mergeDiscovered(found: DiscoveredModel, current: ModelConfig | undefine
   const { thinking: kept, ...merged } = { ...base, ...rest };
   const thinking = reported === undefined ? kept : (reported ?? undefined);
   return { ...merged, ...(thinking ? { thinking, reasoning: true } : {}) };
+}
+
+/** 決まりを省略したら今のものを保つ（消えて緩むのを防ぐ）。選んでいない道具の分は捨てる */
+function keepPolicies({ policies, ...b }: ToolBinding, prev: AgentProfile | null): ToolBinding {
+  const all = policies ?? prev?.tools.find((x) => x.providerId === b.providerId)?.policies ?? {};
+  const kept = Object.entries(all).filter(([name]) => b.include.includes(name));
+  return { ...b, ...(kept.length ? { policies: Object.fromEntries(kept) } : {}) };
 }
 
 /** プロバイダー・モデル・エージェント・グループ・全体設定の管理 */
@@ -213,7 +220,7 @@ export class ConfigService {
     }
     return this.stores.agents.upsert({
       ...rest,
-      tools: input.tools ?? prev?.tools ?? [],
+      tools: input.tools?.map((b) => keepPolicies(b, prev)) ?? prev?.tools ?? [],
       kind,
       ...(avatar ? { avatar } : {}),
       ...(kind === "bot" ? { groupId } : {}),
@@ -269,7 +276,7 @@ export class ConfigService {
     return { timezone: defaultTimezone(), ...(await this.stores.settings.get()), ...(chat ? { defaultAgentId: chat.id } : {}) };
   }
 
-  async updateSettings(patch: Pick<Settings, "defaultAgentId" | "timezone"> & { mainBotId?: string | null }): Promise<Settings> {
+  async updateSettings(patch: Pick<Settings, "defaultAgentId" | "timezone"> & { mainBotId?: string | null; approvalJudge?: Settings["approvalJudge"] | null }): Promise<Settings> {
     if (patch.defaultAgentId && patch.defaultAgentId !== (await this.getChatAgent())?.id) {
       throw invalid("チャット用エージェントは 1 体で固定です。モデルやプロンプトを変えるには、そのエージェントを編集してください");
     }
@@ -278,7 +285,9 @@ export class ConfigService {
       if (bot?.kind !== "bot") throw notFound("bot", patch.mainBotId);
       if (bot.groupId !== MAIN_GROUP_ID) throw invalid("メインにできるのは、メイングループの Bot だけです");
     }
+    if (patch.approvalJudge?.modelId) await this.getModel(patch.approvalJudge.modelId);
     await this.stores.settings.update({
+      ...(patch.approvalJudge !== undefined ? { approvalJudge: patch.approvalJudge ?? undefined } : {}),
       ...(patch.timezone ? { timezone: patch.timezone } : {}),
       ...(patch.mainBotId !== undefined ? { mainBotId: patch.mainBotId ?? undefined } : {}),
     });

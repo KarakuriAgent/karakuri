@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { argsSummary, toolCallViews } from "../src/chat/toolCalls";
+import { cleanPolicies, describeRule } from "../src/lib/policy";
+import { argsSummary, showArgs, toolCallViews } from "../src/chat/toolCalls";
 
 const msg = (id: string, role: string, parts: unknown[], meta = {}) => ({ id, role, parts, meta, sessionId: "s", createdAt: "" }) as any;
 const call = (callId: string, name = "t") => ({ type: "toolCall", callId, name, args: {} });
@@ -32,8 +33,29 @@ describe("toolCallViews", () => {
     expect(toolCallViews([msg("r", "tool", [result("9", "x")])], [], false).get("r")).toMatchObject([{ callId: "9", status: "done" }]);
   });
 
+  it("attaches a pending approval to the running call of the same chat", () => {
+    const ms = [user("u"), msg("a1", "assistant", [call("0"), call("1")])];
+    const approval = (sessionId: string) => ({ id: "x", callId: "1", sessionId, args: {} }) as any;
+    expect(toolCallViews(ms, [], true, [approval("s")]).get("a1")!.map((c) => c.pending?.id)).toEqual([undefined, "x"]);
+    expect(toolCallViews(ms, [], true, [approval("other")]).get("a1")![1]!.pending).toBeUndefined();
+    expect(toolCallViews(ms, [], false, [approval("s")]).get("a1")![1]!.pending).toBeUndefined();
+  });
+
+  it("reveals hidden characters in arguments", () => {
+    expect(showArgs({ a: "x\u202ey\u200b" })).toBe('{\n  "a": "x\\u202ey\\u200b"\n}');
+  });
+
   it("summarizes arguments", () => {
     expect(argsSummary({ n: 1, q: "東京\n天気" })).toBe("東京");
     expect(argsSummary(null)).toBeUndefined();
+  });
+});
+
+describe("policies", () => {
+  const rule = (arg: string, values: string[]) => ({ when: [{ arg, op: "is" as const, values }], action: "deny" as const });
+  it("cleans blank lines but refuses half-written conditions", () => {
+    expect(cleanPolicies({ t: { action: "allow", rules: [rule(" id ", ["a ", ""])] } }).t!.rules).toEqual([rule("id", ["a"])]);
+    for (const r of [rule("", ["a"]), rule("id", [" "])]) expect(() => cleanPolicies({ t: { action: "allow", rules: [r] } })).toThrow();
+    expect(describeRule(rule("id", ["a", "b"]))).toBe("id が a か b なら禁止");
   });
 });

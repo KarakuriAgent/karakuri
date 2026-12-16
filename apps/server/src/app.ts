@@ -6,6 +6,7 @@ import { streamSSE } from "hono/streaming";
 import { ZodError, type ZodType } from "zod";
 import {
   agentInputSchema,
+  approvalDecisionSchema,
   MAX_AVATAR_BYTES,
   avatarColorSchema,
   avatarSchema,
@@ -28,6 +29,7 @@ import {
   toolProviderUpdateSchema,
   toolSecretSchema,
   userInputSchema,
+  type ApprovalService,
   type BotService,
   type ChatService,
   type ConfigService,
@@ -47,6 +49,7 @@ export interface AppDeps {
   bots: BotService;
   memory: MemoryService;
   tools: ToolService;
+  approvals: ApprovalService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -205,6 +208,13 @@ export function createApp(d: AppDeps) {
   app.get("/v1/tool-outputs/:id", async (c) => {
     const text = await d.tools.output(c.req.param("id"));
     return c.text(text, 200, { "x-content-type-options": "nosniff" });
+  });
+
+  // ── approvals（承認を待つ道具の呼び出し） ─────────────
+  app.get("/v1/approvals", async (c) => c.json(await d.approvals.list()));
+  app.post("/v1/approvals/:id", async (c) => {
+    const b = await body(c, approvalDecisionSchema);
+    return c.json(await d.approvals.decide(c.req.param("id"), b.decision, b.note));
   });
 
   // ── groups（Bot がやりとりできる範囲） ────────────────

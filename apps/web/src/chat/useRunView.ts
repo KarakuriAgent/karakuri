@@ -14,6 +14,7 @@ export interface ToolActivity {
   isError?: boolean;
   /** 途中経過か結果 */
   content?: ChatMessage["parts"];
+  approval?: Extract<RunEvent, { type: "tool.completed" }>["approval"];
 }
 
 /** 会話と、実行中の様子。チャットと Bot で共通 */
@@ -62,7 +63,7 @@ export function useRunView() {
             setTools((t) => t.map((x) => (x.callId === e.callId && !x.done ? { ...x, content: e.partial.content } : x)));
             break;
           case "tool.completed":
-            setTools((t) => t.map((x) => (x.callId === e.callId ? { ...x, done: true, isError: e.isError, content: e.result.content } : x)));
+            setTools((t) => t.map((x) => (x.callId === e.callId ? { ...x, done: true, isError: e.isError, content: e.result.content, approval: e.approval } : x)));
             break;
           case "message.completed":
             setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));

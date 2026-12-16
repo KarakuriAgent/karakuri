@@ -13,7 +13,7 @@
 | POST | `/auth/logout` | ログアウト |
 | GET | `/auth/me` | セッションでログイン中のユーザー（未ログインなら 401） |
 | GET | `/v1/me` | 認証されたユーザー（セッションまたは Bearer） |
-| GET / PUT | `/v1/settings` | `defaultAgentId`（チャット用エージェントの ID。変更不可）、`mainBotId`（メイングループの Bot のみ。`null` で未指定）、`timezone`（IANA 名、例：`Asia/Tokyo`。既定はサーバーと同じ） |
+| GET / PUT | `/v1/settings` | `defaultAgentId`（チャット用エージェントの ID。変更不可）、`mainBotId`（メイングループの Bot のみ。`null` で未指定）、`approvalJudge`（自動判定。`{"modelId"?,"guide"?}`。`modelId` を省略すると Bot と同じモデル、`null` で既定に戻す）、`timezone`（IANA 名、例：`Asia/Tokyo`。既定はサーバーと同じ） |
 
 ### プロバイダー・モデル・カタログ
 
@@ -53,6 +53,24 @@
 
 Bot とエージェントの `tools` は `[{"providerId":"basic","include":["current_time"]}]` の形で、省略すると今の選択を保ちます。`include` に書いた道具だけが渡ります。
 
+### 道具の承認
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容 |
+| POST | `/v1/approvals/:id` | `{"decision":"approve"\|"deny","note"?}`。`note` は拒否の理由で、Bot に伝わる。もう決まっているときや再起動の後は 409 |
+
+使う前の扱いは `policies` で決めます。`PUT /v1/tool-providers/:id` ならすべての Bot に共通、Bot の `tools` の中ならその Bot だけです。省略すると今の値を保ち、`{}` で空にします。
+
+```json
+{"policies": {"act": {"action": "ask", "rules": [
+  {"when": [{"arg": "domain", "op": "is", "values": ["lock"]}], "action": "deny"}]}}}
+```
+
+- `action` は `allow`（許可）/ `auto`（別の AI が判定）/ `ask`（承認が必要）/ `deny`（禁止）。決めていない道具は、宣言がなければ `auto`
+- `op` は `is`（一致）か `like`（`*` を使った一致）。条件の判定の決まりと自動判定の中身は [docs/tool-approval.md](tool-approval.md) を参照
+- 承認の期限は 12 時間。待っている間、その Bot は次の仕事を始めません。`POST /v1/sessions/:id/messages` を SSE なしで呼ぶと、承認が済むまで応答が返りません
+
 ### Bot・Bot の会話・中期記憶
 
 | メソッド | パス | 説明 |
@@ -89,7 +107,7 @@ Bot とエージェントの `tools` は `[{"providerId":"basic","include":["cur
 実行は HTTP 接続から独立しています。SSE が途中で切れても実行は最後まで走り、結果は DB に保存されます。同じセッションで同時に実行できるのは 1 本までで、チャット（`/v1/sessions`）の 2 本目は `409`（`busy`）になります。
 
 - 実行イベント（`/v1/sessions/:id/messages`・`/v1/runs/:runId/events`）：
-  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `message.completed` / `run.completed` / `run.failed`
+  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `approval.requested` / `approval.resolved` / `message.completed` / `run.completed` / `run.failed`
 - 全チャット共通の SSE（`GET /v1/events`）：
   データ形式は `{agentId, sessionId?, event}` です。上記の実行イベントに加えて `inbox.updated` / `bot.state` / `chat.reset` / `memory.updating` / `memory.updated` / `memory.failed` が流れます。リプレイしないため、`ready` を受け取ってから `/v1/bots/:id/chat` や `/v1/bots` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつきます。
 
@@ -119,4 +137,4 @@ Bot とエージェントの `tools` は `[{"providerId":"basic","include":["cur
 - 思考の深さはエージェントの `thinkingLevel`（`off` / `minimal` / `low` / `medium` / `high` / `xhigh`）で指定します。モデルにない深さは、近いものに置き換わります
 - `discover` の `register` は、プロバイダーが返した項目（omlx ならコンテキスト長・最大出力・画像対応・思考の深さ）をすべて上書きします。**手動で変更した値も上書きされます。** 返ってこない項目（料金など）は現在値を残します。起動時の自動登録は新しいモデルを足すだけで、登録済みのモデルは変更しません
 - 道具の結果は、1 件につき 8,000 トークンかコンテキスト長の 1 割の小さい方まで、1 回の実行の合計で 4 割までに切り詰めます。道具は 120 秒で打ち切ります（詳細は [docs/tools.md](tools.md)）
-- 同じツール呼び出しが 3 回失敗するか、応答が 50 回に達した実行は止めて `run.failed` にします
+- 同じツール呼び出しが 3 回失敗するか、応答が 50 回に達した実行は止めて `run.failed` にします。自動判定の拒否が続けて 3 回か合計 20 回になったときも同じです

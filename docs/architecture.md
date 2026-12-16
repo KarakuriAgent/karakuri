@@ -34,7 +34,7 @@ apps/
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
 | `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`） | MCP、Web 検索、Home Assistant など |
 | `PromptContributor` | なし | skills の一覧、長期記憶など |
-| `HookProvider` | なし | ツール実行の権限確認 |
+| `HookProvider` | なし | ツール実行の記録など（承認と禁止は、フックではなく `ToolGate` が道具の包みの中で行う） |
 | 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |
 
 拡張は `createContainer(cfg, { toolDrivers, promptContributors, hookProviders })` で差し込み、道具は、種類（`ToolDriver`）からユーザーが提供元を登録し、`AgentProfile.tools` でエージェントごとに選びます。`AgentProfile.skills` は未実装です（Bot 間の `message_agent` のように設定の割り当てに依らないものは実行時に追加します）。
@@ -44,4 +44,4 @@ apps/
 - [docs/bot-memory.md](bot-memory.md) — 構造化メッセージ・思考の設定・会話の切り詰めと中期記憶
 - [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計
 - [docs/tools.md](tools.md) — 道具（ツール）の設計
-- [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認と禁止の設計（未実装）
+- [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計

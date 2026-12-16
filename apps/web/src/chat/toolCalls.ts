@@ -1,5 +1,5 @@
 // 道具の呼び出しと結果を 1 枚のカードにまとめる（純粋関数のみ）
-import type { ChatMessage } from "../lib/api";
+import type { ChatMessage, ToolApproval } from "../lib/api";
 import type { ToolActivity } from "./useRunView";
 
 type Part = ChatMessage["parts"][number];
@@ -13,12 +13,17 @@ export interface ToolCallView {
   status: "running" | "done" | "error" | "missing";
   content?: Part[];
   fullOutputId?: string;
+  /** 承認や禁止の印 */
+  approval?: ToolResultPart["approval"];
+  /** ユーザーの承認を待っている */
+  pending?: ToolApproval;
 }
 
-const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId"> => ({
+const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "approval"> => ({
   status: r.isError ? "error" : "done",
   content: r.content,
   fullOutputId: r.fullOutputId,
+  approval: r.approval,
 });
 
 /**
@@ -26,7 +31,7 @@ const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" 
  * callId は応答ごとに使い回すサーバーがあるので、結果は、それより前で一番近い同じ callId の呼び出しに付ける。
  * 呼び出しが読み込まれていない結果は、結果のメッセージの側に出す。
  */
-export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], running: boolean): Map<string, ToolCallView[]> {
+export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], running: boolean, approvals: ToolApproval[] = []): Map<string, ToolCallView[]> {
   const out = new Map<string, ToolCallView[]>();
   const open = new Map<string, ToolCallView>();
   let last: ChatMessage | undefined;
@@ -59,6 +64,8 @@ export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], run
       const a = live.find((x) => x.callId === c.callId);
       c.status = !a?.done ? "running" : a.isError ? "error" : "done";
       c.content = a?.content;
+      c.approval = a?.approval;
+      if (c.status === "running") c.pending = approvals.find((x) => x.callId === c.callId && x.sessionId === last!.sessionId);
     }
   }
   return out;
@@ -68,5 +75,12 @@ export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], run
 export function argsSummary(args: unknown): string | undefined {
   if (!args || typeof args !== "object") return undefined;
   const v = Object.values(args).find((x): x is string => typeof x === "string" && !!x.trim());
-  return v?.trim().split("\n")[0]!.slice(0, 200);
+  return v && reveal(v.trim().split("\n")[0]!.slice(0, 200));
 }
+
+/** 文字の向きを変えるものや見えない文字は、見た目を偽れるので \\u202e の形で出す */
+const reveal = (s: string) =>
+  s.replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/** 引数の全体 */
+export const showArgs = (args: unknown) => reveal(JSON.stringify(args, null, 2) ?? "");

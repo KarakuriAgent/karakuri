@@ -15,6 +15,7 @@ c.auth.startPurge();
 await c.seeder.run(cfg.localProviders);
 await c.tools.registerSystem();
 void c.tools.refreshAll();
+await c.approvals.recover(); // 順番待ちを再開する前に
 await c.bots.start();
 
 const app = createApp({
@@ -23,6 +24,7 @@ const app = createApp({
   bots: c.bots,
   memory: c.memory,
   tools: c.tools,
+  approvals: c.approvals,
   hub: c.hub,
   logger,
   auth: c.auth,

@@ -2,6 +2,8 @@
 import { createHmac } from "node:crypto";
 import {
   AgentSpecBuilder,
+  ApprovalJudge,
+  ApprovalService,
   BotService,
   ChatService,
   ConfigService,
@@ -19,6 +21,7 @@ import {
   type ModelCatalog,
   type PromptContributor,
   type Stores,
+  ToolGate,
   ToolService,
   type ToolDriver,
 } from "@karakuri/core";
@@ -39,6 +42,7 @@ export interface Container {
   bots: BotService;
   memory: MemoryService;
   tools: ToolService;
+  approvals: ApprovalService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
@@ -72,18 +76,21 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     clock: systemClock,
     logger,
   });
+  const hub = new EventHub();
+  const runs = new RunRegistry(hub);
+  const common = { stores, runs, ids: randomIds, clock: systemClock, logger };
+  const approvals = new ApprovalService(common);
+  const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), logger });
   const specBuilder = new AgentSpecBuilder({
     stores,
     ids: randomIds,
     clock: systemClock,
     logger,
     tools,
+    gate,
     promptContributors: o.promptContributors ?? [],
     hookProviders: o.hookProviders ?? [],
   });
-  const hub = new EventHub();
-  const runs = new RunRegistry(hub);
-  const common = { stores, runs, ids: randomIds, clock: systemClock, logger };
   const executor = new RunExecutor({ ...common, engine, specBuilder });
   const memory = new MemoryService({ ...common, engine, hub });
   const chat = new ChatService({ ...common, executor });
@@ -101,5 +108,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, approvals, hub, seeder, auth };
 }

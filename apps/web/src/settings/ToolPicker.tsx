@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { ToolBinding } from "../lib/api";
+import type { ToolBinding, ToolPolicy } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
+import { describeAction } from "../lib/policy";
+import { PolicyEditor } from "./PolicyEditor";
 import { Checkbox, cx } from "../components/ui";
 
 /** Bot が使う道具を 1 つずつ選ぶ */
@@ -10,9 +12,15 @@ export function ToolPicker({ value, onChange }: { value: ToolBinding[]; onChange
   const { toolProviders } = useApp();
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const chosen = (id: string) => value.find((b) => b.providerId === id)?.include ?? [];
+  const policiesOf = (id: string) => value.find((b) => b.providerId === id)?.policies ?? {};
   const set = (id: string, include: string[]) => {
     const rest = value.filter((b) => b.providerId !== id);
-    onChange(include.length ? [...rest, { providerId: id, include }] : rest);
+    const kept = Object.entries(policiesOf(id)).filter(([n]) => include.includes(n));
+    onChange(include.length ? [...rest, { providerId: id, include, policies: Object.fromEntries(kept) }] : rest);
+  };
+  const setPolicy = (id: string, name: string, p?: ToolPolicy) => {
+    const { [name]: _old, ...others } = policiesOf(id);
+    onChange(value.map((b) => (b.providerId === id ? { ...b, policies: p ? { ...others, [name]: p } : others } : b)));
   };
   const usable = toolProviders.filter((p) => p.enabled).flatMap((p) => p.tools.filter((t) => chosen(p.id).includes(t.name)));
 
@@ -65,6 +73,17 @@ export function ToolPicker({ value, onChange }: { value: ToolBinding[]; onChange
                   <li key={t.name}>
                     <Checkbox label={t.label ?? t.name} checked={sel.includes(t.name)} onChange={(on) => set(p.id, on ? [...sel, t.name] : sel.filter((n) => n !== t.name))} />
                     <p className="line-clamp-2 pl-6 text-xs text-zinc-500">{t.description}</p>
+                    {sel.includes(t.name) && (
+                      <div className="mt-1.5 pl-6">
+                        <PolicyEditor
+                          tool={t}
+                          value={policiesOf(p.id)[t.name]}
+                          inherit={`共通に合わせる（${describeAction(p.policies?.[t.name], t.defaultAction)}）`}
+                          locked={p.policies?.[t.name]?.action === "deny" && !p.policies[t.name]!.rules.length ? "設定の「道具」で、すべての Bot に禁止しています" : undefined}
+                          onChange={(v) => setPolicy(p.id, t.name, v)}
+                        />
+                      </div>
+                    )}
                   </li>
                 ))}
                 {missing.map((n) => (

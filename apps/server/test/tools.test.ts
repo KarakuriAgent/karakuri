@@ -75,7 +75,7 @@ describe("ToolRunner", () => {
     expect(sizes[0]).toBeGreaterThan(3000);
     expect(sizes[5]).toBeLessThanOrEqual(500);
     expect(sizes[5]).toBeGreaterThan(300);
-    expect((await stores.toolOutputs.get(runner.fullOutputs.get("c0")!))?.text).toBe(body);
+    expect((await stores.toolOutputs.get(runner.resultMeta.get("c0")!.fullOutputId!))?.text).toBe(body);
   });
 
   it("drops the link when a reused callId is not truncated, and survives failing storage", async () => {
@@ -83,14 +83,14 @@ describe("ToolRunner", () => {
     let body = "あ".repeat(9000);
     const tool = runner.wrap(spec(async () => text(body)));
     await tool.execute({}, ctx());
-    expect(runner.fullOutputs.has("c")).toBe(true);
+    expect(!!runner.resultMeta.get("c")?.fullOutputId).toBe(true);
     body = "短い";
     expect(await tool.execute({}, ctx())).toEqual(text("短い"));
-    expect(runner.fullOutputs.has("c")).toBe(false);
+    expect(!!runner.resultMeta.get("c")?.fullOutputId).toBe(false);
     stores.toolOutputs.save = async () => Promise.reject(new Error("disk full"));
     body = "あ".repeat(9000);
     expect((await tool.execute({}, ctx())).isError).toBeUndefined();
-    expect(runner.fullOutputs.has("c")).toBe(false);
+    expect(!!runner.resultMeta.get("c")?.fullOutputId).toBe(false);
   });
 
   it("drops images that do not fit", async () => {
@@ -167,7 +167,7 @@ describe.each([
       parseConfig: (raw) => raw,
       discover: async () => {
         if (down) throw new Error("接続できません");
-        return names.map((name) => ({ name, description: `${name} の説明`, inputSchema: { type: "object", properties: {} } }));
+        return names.map((name) => ({ name, description: `${name} の説明`, inputSchema: { type: "object", properties: {} }, defaultAction: "allow" }));
       },
       execute,
       close,
@@ -175,7 +175,7 @@ describe.each([
     faux = registerFauxProvider({ api: "faux-tools", provider: "faux", models: [{ id: "faux-1" }], tokensPerSecond: 100000 });
     const authSessions = new MemoryAuthSessionStore();
     c = createContainer(cfg, { stores: makeStores(), authSessions, logger: silent, toolDrivers: [basicTools(), driver] });
-    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, approvals: c.approvals, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
     const { token } = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
     call = async (method, path, body) => {
       const res = await app.request(path, {

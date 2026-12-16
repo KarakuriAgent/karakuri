@@ -40,7 +40,7 @@ interface ToolProviderConfig {
   check?: { at: string; error?: string };  // 最後に取得を試した結果
 }
 
-interface ToolDefinition { name: string; label?: string; description: string; inputSchema: JSONSchema }
+interface ToolDefinition { name: string; label?: string; description: string; inputSchema: JSONSchema }  // 使う前の扱い（defaultAction）は docs/tool-approval.md
 
 /** AgentProfile.tools。今の include? / exclude? から変える */
 interface ToolBinding { providerId: string; include: string[] }  // 提供元での元の名前

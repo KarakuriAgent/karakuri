@@ -68,6 +68,8 @@ export type RunControl = Pick<RunHandle, "abort" | "steer">;
 interface ActiveRun {
   channel: RunChannel;
   handle?: RunControl;
+  /** ユーザーの承認を待っている道具の数 */
+  held: number;
 }
 
 /** 実行中の run を管理する。セッションごとに同時実行は 1 本まで */
@@ -86,6 +88,7 @@ export class RunRegistry {
     const cur = this.bySession.get(sessionId);
     if (cur && !cur.channel.isFinished) throw busy(`セッション '${sessionId}' は実行中です（run ${cur.channel.runId}）`);
     const run: ActiveRun = {
+      held: 0,
       channel: new RunChannel(runId, sessionId, (event) => {
         this.hub?.publish({ sessionId, agentId, event });
         if (isTerminalEvent(event)) this.notifyIdle();
@@ -130,6 +133,19 @@ export class RunRegistry {
     return true;
   }
 
+  /** 承認を待つ間は、モデルを使わないので実行中に数えない（何時間も、ほかの Bot の記憶の更新を止めないため） */
+  hold(runId: string): void {
+    const run = this.byRun.get(runId);
+    if (!run) return;
+    run.held++;
+    this.notifyIdle();
+  }
+
+  resume(runId: string): void {
+    const run = this.byRun.get(runId);
+    if (run) run.held--;
+  }
+
   /** どのチャットも実行中でなくなるまで待つ（signal で打ち切れる） */
   async whenIdle(signal: AbortSignal): Promise<void> {
     while (!signal.aborted && this.isBusy()) {
@@ -146,7 +162,7 @@ export class RunRegistry {
   }
 
   private isBusy(): boolean {
-    return [...this.bySession.values()].some((r) => !r.channel.isFinished);
+    return [...this.bySession.values()].some((r) => !r.channel.isFinished && !r.held);
   }
 
   private notifyIdle(): void {

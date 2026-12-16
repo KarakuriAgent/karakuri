@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, CircleAlert, Folder, Loader2, MoreHorizontal, OctagonX, Pencil, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, Folder, Hand, Loader2, MoreHorizontal, OctagonX, Pencil, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { api, type BotState, type BotView, type Session } from "../lib/api";
 import { navigate } from "../lib/router";
@@ -9,7 +9,8 @@ import { GroupForm } from "../bots/GroupForm";
 import { AgentForm } from "../settings/AgentForm";
 
 function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; onNavigate(): void }) {
-  const { reloadSessions, report } = useApp();
+  const { reloadSessions, report, approvals } = useApp();
+  const asking = approvals.some((a) => a.sessionId === s.id);
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(s.title ?? "");
@@ -56,6 +57,7 @@ function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; o
           active ? "bg-zinc-300/70 font-medium dark:bg-[#262626]" : "text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/60",
         )}
       >
+        {asking && <Asking className="mr-2 inline align-[-2px]" />}
         {s.title || "新しいチャット"}
       </a>
       <button
@@ -104,6 +106,8 @@ function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; o
   );
 }
 
+const Asking = ({ className }: { className?: string }) => <Hand className={cx("size-3.5 shrink-0 text-amber-500", className)} aria-label="承認待ち" />;
+
 function BotItem({ bot, active, star, label, onNavigate }: { bot: BotView; active: boolean; star?: boolean; label?: string; onNavigate(): void }) {
   const path = `/b/${encodeURIComponent(bot.id)}`;
   return (
@@ -120,18 +124,21 @@ function BotItem({ bot, active, star, label, onNavigate }: { bot: BotView; activ
       <Avatar agent={bot} working={bot.state.running} className="size-7 text-xs" />
       <span className="min-w-0 flex-1 truncate">{label ?? bot.name}</span>
       {star && <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="メイン" />}
-      <StateMark states={[bot.state]} hideUnread={active} />
+      <StateMark bots={[bot]} hideUnread={active} />
     </a>
   );
 }
 
 /** 実行中・失敗・新着の印。複数の Bot をまとめて表すこともある */
-function StateMark({ states, hideUnread }: { states: BotState[]; hideUnread?: boolean }) {
+function StateMark({ bots, hideUnread }: { bots: BotView[]; hideUnread?: boolean }) {
+  const { approvals } = useApp();
+  const states: BotState[] = bots.map((b) => b.state);
+  const asking = approvals.some((a) => bots.some((b) => b.id === a.agentId));
   const unread = !hideUnread && states.some((s) => s.unread);
   const failed = unread && states.some((s) => s.unread && s.error);
   return (
     <>
-      {states.some((s) => s.running || s.waiting > 0) && <Loader2 className="size-3.5 shrink-0 animate-spin text-zinc-400" aria-label="実行中" />}
+      {asking ? <Asking /> : states.some((s) => s.running || s.waiting > 0) && <Loader2 className="size-3.5 shrink-0 animate-spin text-zinc-400" aria-label="実行中" />}
       {failed ? (
         <CircleAlert className="size-3.5 shrink-0 text-red-500" aria-label="失敗" />
       ) : (
@@ -166,7 +173,8 @@ export function Sidebar({
   const [form, setForm] = useState<"new-group" | "edit-group" | "new-bot" | null>(null);
   const group = groups.find((g) => g.id === groupId);
   const main = bots.find((b) => b.id === settings.mainBotId);
-  const statesOf = (list: BotView[]) => list.filter((b) => b.id !== botId || !b.state.unread).map((b) => b.state);
+  /** 開いている Bot の新着は数えない */
+  const marked = (list: BotView[]) => list.map((b) => (b.id === botId ? { ...b, state: { ...b.state, unread: false } } : b));
   const busy = bots.some((b) => b.state.running || b.state.waiting > 0);
 
   const q = query.trim().toLowerCase();
@@ -210,7 +218,7 @@ export function Sidebar({
           <div className="px-3 pt-4">
             <button className={cx(row, hover, "text-zinc-600 dark:text-zinc-400")} onClick={() => onGroup(undefined)}>
               <ChevronLeft className="size-5 shrink-0" /> <span className="flex-1">戻る</span>
-              <StateMark states={statesOf(bots.filter((b) => b.groupId !== group.id)).filter((s) => s.unread)} />
+              <StateMark bots={marked(bots.filter((b) => b.groupId !== group.id)).map((b) => ({ ...b, state: { ...b.state, running: false, waiting: 0 } }))} />
             </button>
           </div>
           <nav className="flex-1 overflow-y-auto px-3 pb-3" aria-label={group.name}>
@@ -251,7 +259,7 @@ export function Sidebar({
                 <Folder className="mx-1 size-5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{g.name}</span>
                 {/* メインの Bot の印は、上の「メインチャット」に出ている */}
-                <StateMark states={statesOf(bots.filter((b) => b.groupId === g.id && b.id !== main?.id))} />
+                <StateMark bots={marked(bots.filter((b) => b.groupId === g.id && b.id !== main?.id))} />
                 <ChevronRight className="size-4 shrink-0 text-zinc-400" />
               </button>
             ))}

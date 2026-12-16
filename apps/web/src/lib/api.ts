@@ -1,8 +1,8 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings, ToolBinding, ToolField, ToolProviderView } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings, ToolAction, ToolApproval, ToolBinding, ToolField, ToolPolicy, ToolProviderView } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolBinding, ToolProviderView };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolPolicy, ToolProviderView };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
 export type Me = { sub: string; email?: string; name?: string; via: string };
@@ -62,7 +62,7 @@ export const api = {
   logout: () => json<{ ok: boolean }>("POST", "/auth/logout"),
 
   settings: () => json<Settings>("GET", "/v1/settings"),
-  updateSettings: (s: { timezone?: string; mainBotId?: string | null }) => json<Settings>("PUT", "/v1/settings", s),
+  updateSettings: (s: { timezone?: string; mainBotId?: string | null; approvalJudge?: Settings["approvalJudge"] | null }) => json<Settings>("PUT", "/v1/settings", s),
 
   catalogProviders: () => json<CatalogProvider[]>("GET", "/v1/catalog/providers"),
 
@@ -90,11 +90,14 @@ export const api = {
   toolKinds: () => json<ToolKind[]>("GET", "/v1/tool-kinds"),
   toolProviders: () => json<ToolProviderView[]>("GET", "/v1/tool-providers"),
   createToolProvider: (p: Pick<ToolProviderView, "id" | "kind" | "name" | "config">) => json<ToolProviderView>("POST", "/v1/tool-providers", p),
-  updateToolProvider: (id: string, p: Partial<Pick<ToolProviderView, "name" | "enabled" | "config">>) => json<ToolProviderView>("PUT", `/v1/tool-providers/${enc(id)}`, p),
+  updateToolProvider: (id: string, p: Partial<Pick<ToolProviderView, "name" | "enabled" | "config" | "policies">>) => json<ToolProviderView>("PUT", `/v1/tool-providers/${enc(id)}`, p),
   deleteToolProvider: (id: string) => json<void>("DELETE", `/v1/tool-providers/${enc(id)}`),
   setToolSecret: (id: string, name: string, value: string) => json<void>("PUT", `/v1/tool-providers/${enc(id)}/secrets/${enc(name)}`, { value }),
   refreshTools: (id: string) => json<ToolProviderView>("POST", `/v1/tool-providers/${enc(id)}/refresh`),
   toolOutput: async (id: string) => (await raw("GET", `/v1/tool-outputs/${enc(id)}`)).text(),
+
+  approvals: () => json<ToolApproval[]>("GET", "/v1/approvals"),
+  decideApproval: (id: string, decision: "approve" | "deny", note?: string) => json<ToolApproval>("POST", `/v1/approvals/${enc(id)}`, { decision, ...(note ? { note } : {}) }),
 
   groups: () => json<BotGroup[]>("GET", "/v1/groups"),
   createGroup: (name: string) => json<BotGroup>("POST", "/v1/groups", { name }),

@@ -1,6 +1,6 @@
 import { notFound } from "../domain/errors.js";
 import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type RunEvent, type Session, type UserInput } from "../domain/types.js";
-import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores } from "../ports/index.js";
+import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores, ToolResultMeta } from "../ports/index.js";
 import { visibleHistory } from "./context-window.js";
 import { defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage } from "./message-format.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
@@ -28,14 +28,23 @@ export interface StartedRun {
 const MAX_TURNS = 50;
 /** まったく同じツール呼び出しが、この回数失敗したら止める */
 const MAX_SAME_FAILURES = 3;
+/** 自動判定の拒否が、続けてか合計でこの回数になったら止める。少しずつ変えて試し続けるのを防ぐ */
+const MAX_AUTO_DENIALS = { inRow: 3, total: 20 };
 
 /** ツールの呼び出しを繰り返して終わらない実行を見つける。止めるべきなら理由を返す */
 function loopGuard(): (e: RunEvent) => string | undefined {
   const calls = new Map<string, string>();
   const failures = new Map<string, number>();
   let turns = 0;
+  let inRow = 0;
+  let denied = 0;
   return (e) => {
     if (e.type === "tool.started") calls.set(e.callId, JSON.stringify([e.name, e.args]));
+    if (e.type === "tool.completed" && e.approval?.status === "auto-approved") inRow = 0;
+    if (e.type === "tool.completed" && e.approval?.status === "auto-denied") {
+      denied++;
+      if (++inRow >= MAX_AUTO_DENIALS.inRow || denied >= MAX_AUTO_DENIALS.total) return `自動判定で ${inRow >= MAX_AUTO_DENIALS.inRow ? `続けて ${inRow}` : `合計 ${denied}`} 回拒否されたため、実行を止めました`;
+    }
     if (e.type === "tool.completed" && e.isError) {
       const key = calls.get(e.callId) ?? e.callId;
       const n = (failures.get(key) ?? 0) + 1;
@@ -49,16 +58,16 @@ function loopGuard(): (e: RunEvent) => string | undefined {
   };
 }
 
-/** 切り詰めた結果に、全文の ID を付ける。モデルに渡す native には入れない */
-function withFullOutputs(m: ChatMessage, outputs: ReadonlyMap<string, string>): ChatMessage {
-  if (m.role !== "tool" || !outputs.size) return m;
-  return {
-    ...m,
-    parts: m.parts.map((p) => {
-      const fullOutputId = p.type === "toolResult" ? outputs.get(p.callId) : undefined;
-      return fullOutputId ? { ...p, fullOutputId } : p;
-    }),
-  } as ChatMessage;
+/** 道具の結果に、全文の ID と承認の印を付ける。モデルに渡す native には入れない */
+function withResultMeta<E extends { type: string }>(e: E | RunEvent, meta: ReadonlyMap<string, ToolResultMeta>): E | RunEvent {
+  const ev = e as RunEvent;
+  if (ev.type === "tool.completed") {
+    const approval = meta.get(ev.callId)?.approval;
+    return approval ? { ...ev, approval } : ev;
+  }
+  if (ev.type !== "message.completed" || ev.message.role !== "tool") return e;
+  const parts = ev.message.parts.map((p) => (p.type === "toolResult" ? { ...p, ...meta.get(p.callId) } : p));
+  return { ...ev, message: { ...ev.message, parts } };
 }
 
 /** モデルに渡す直前の状態 */
@@ -202,7 +211,7 @@ export class RunExecutor {
       const guard = loopGuard();
       let stopped: string | undefined;
       for await (const raw of handle.events) {
-        const e = raw.type === "message.completed" ? { ...raw, message: withFullOutputs(raw.message, spec.fullOutputs) } : raw;
+        const e = withResultMeta(raw, spec.resultMeta);
         if (e.type === "input.consumed") {
           const consumed = await req.onInputConsumed?.(e.inputId);
           if (!consumed) continue;

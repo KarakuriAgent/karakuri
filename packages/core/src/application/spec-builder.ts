@@ -15,6 +15,7 @@ import type {
 } from "../ports/index.js";
 import { effectiveWindow } from "./context-window.js";
 import { ToolRunner } from "./tool-runner.js";
+import type { ToolGate } from "./tool-gate.js";
 import type { ToolService } from "./tool-service.js";
 
 export const providerSecretRef = (providerId: string) => `provider:${providerId}`;
@@ -25,6 +26,7 @@ export interface SpecBuilderDeps {
   clock: Clock;
   logger: Logger;
   tools?: Pick<ToolService, "collect">;
+  gate: ToolGate;
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
   env?: Record<string, string | undefined>;
@@ -53,7 +55,7 @@ export class AgentSpecBuilder {
     const ctx: ResolveContext = { agent, model, provider, sessionId };
 
     const { ids, clock, logger } = this.deps;
-    const runner = new ToolRunner({ outputs: stores.toolOutputs, ids, clock, logger }, effectiveWindow(model, provider));
+    const runner = new ToolRunner({ outputs: stores.toolOutputs, ids, clock, logger }, effectiveWindow(model, provider), this.deps.gate.open(agent.id));
 
     return {
       agentId: agent.id,
@@ -64,7 +66,7 @@ export class AgentSpecBuilder {
       thinkingLevel: model.reasoning ? agent.thinkingLevel : "off",
       params: agent.params ?? {},
       tools: (await this.collectTools(agent, extras.tools)).map((t) => runner.wrap(t)),
-      fullOutputs: runner.fullOutputs,
+      resultMeta: runner.resultMeta,
       hooks: await this.collectHooks(ctx),
     };
   }

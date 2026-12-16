@@ -76,11 +76,17 @@ export class ToolService {
   }
 
   update(id: string, patch: ToolProviderUpdate): Promise<ToolProviderView> {
+    const { policies, ...rest } = patch;
+    if (policies && Object.values(rest).every((v) => v === undefined)) {
+      // 決まりは呼ばれるたびに読むので、つないだものは閉じない
+      return this.lock.run(id, async () => this.view(await this.d.stores.toolProviders.upsert({ ...(await this.load(id)), policies })));
+    }
     return this.change(id, async (p) => ({
       ...p,
       name: patch.name ?? p.name,
       enabled: patch.enabled ?? p.enabled,
       config: patch.config ? this.driver(p.kind).parseConfig(patch.config) : p.config,
+      ...(policies ? { policies } : {}),
     }));
   }
 
@@ -147,11 +153,15 @@ export class ToolService {
     });
   }
 
-  /** システムの道具がなければ登録する。無効にしてあるものは、そのままにする */
+  /** システムの道具がなければ登録し、あれば定義を今のものにする。無効にしてあるものは、そのままにする */
   async registerSystem(): Promise<void> {
     for (const { kind, label } of this.d.drivers.filter((x) => x.system)) {
       const all = await this.d.stores.toolProviders.list();
-      if (all.some((p) => p.kind === kind)) continue;
+      const cur = all.find((p) => p.kind === kind);
+      if (cur) {
+        if (cur.enabled) await this.refresh(cur.id);
+        continue;
+      }
       if (all.some((p) => p.id === kind)) {
         this.d.logger.warn("system tool id is taken", { kind });
         continue;

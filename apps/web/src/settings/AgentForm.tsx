@@ -5,6 +5,7 @@ import { readAvatar } from "../lib/avatar";
 import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
+import { cleanPolicies } from "../lib/policy";
 import { closestLevel, thinkingOptions } from "../lib/thinking";
 import { ToolPicker } from "./ToolPicker";
 import { Button, Checkbox, Field, Input, Modal, numOrUndef, Select, Textarea } from "../components/ui";
@@ -83,7 +84,7 @@ export function AgentForm({
         thinkingLevel: closestLevel(model, thinking),
         systemPrompt: prompt,
         params: params.temperature === undefined && params.maxTokens === undefined ? undefined : params,
-        tools: tools.filter((b) => toolProviders.some((p) => p.id === b.providerId)),
+        tools: tools.filter((b) => toolProviders.some((p) => p.id === b.providerId)).map((b) => ({ ...b, policies: cleanPolicies(b.policies ?? {}) })),
         skills: initial?.skills ?? [],
         ...(isBot ? { description: description.trim(), groupId, messaging } : {}),
       };

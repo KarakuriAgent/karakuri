@@ -1,4 +1,4 @@
-import type { BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolOutput, ToolOutputRepo } from "@karakuri/core";
+import type { BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
 
 import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS } from "@karakuri/core";
 
@@ -53,8 +53,35 @@ class MemoryToolOutputRepo implements ToolOutputRepo {
   }
 }
 
+class MemoryApprovalRepo implements ToolApprovalRepo {
+  private readonly items = new Map<string, ToolApproval>();
+  async save(a: ToolApproval) {
+    this.items.set(a.id, clone(a));
+  }
+  async get(id: string) {
+    const v = this.items.get(id);
+    return v ? clone(v) : null;
+  }
+  async listPending() {
+    return [...this.items.values()].filter((a) => a.status === "pending").map(clone);
+  }
+  async settle(id: string, patch: Parameters<ToolApprovalRepo["settle"]>[1]) {
+    const cur = this.items.get(id);
+    if (cur?.status !== "pending") return null;
+    const next = { ...cur, ...patch };
+    this.items.set(id, next);
+    return clone(next);
+  }
+  deleteBySession(sessionId: string) {
+    for (const a of [...this.items.values()]) if (a.sessionId === sessionId) this.items.delete(a.id);
+  }
+}
+
 class MemoryMessageRepo implements MessageRepo {
-  constructor(private readonly outputs: MemoryToolOutputRepo) {}
+  constructor(
+    private readonly outputs: MemoryToolOutputRepo,
+    private readonly approvals: MemoryApprovalRepo,
+  ) {}
   private readonly items: ChatMessage[] = [];
   async append(messages: ChatMessage[]) {
     for (const m of messages) {
@@ -78,6 +105,7 @@ class MemoryMessageRepo implements MessageRepo {
   async deleteBySession(sessionId: string) {
     for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i]!.sessionId === sessionId) this.items.splice(i, 1);
     this.outputs.deleteBySession(sessionId);
+    this.approvals.deleteBySession(sessionId);
   }
 }
 
@@ -166,6 +194,7 @@ export function createMemoryStores(): Stores {
   void groups.upsert({ id: MAIN_GROUP_ID, name: "メイン", order: 0, createdAt: new Date().toISOString() });
   const sessions = new MemorySessionRepo();
   const toolOutputs = new MemoryToolOutputRepo();
+  const approvals = new MemoryApprovalRepo();
   return {
     providers: new MemoryRepo(),
     models: new MemoryRepo(),
@@ -173,9 +202,10 @@ export function createMemoryStores(): Stores {
     groups,
     toolProviders: new MemoryRepo(),
     toolOutputs,
+    approvals,
     sessions,
     memory: new MemoryBotMemoryRepo(sessions),
-    messages: new MemoryMessageRepo(toolOutputs),
+    messages: new MemoryMessageRepo(toolOutputs, approvals),
     inbox: new MemoryInboxRepo(),
     settings: new MemorySettingsRepo(),
     secrets: new MemorySecretStore(),

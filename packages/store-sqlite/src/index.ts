@@ -19,6 +19,8 @@ import type {
   Settings,
   SettingsRepo,
   Stores,
+  ToolApproval,
+  ToolApprovalRepo,
   ToolOutput,
   ToolOutputRepo,
   ToolProviderConfig,
@@ -74,6 +76,12 @@ const MIGRATIONS: string[] = [
   CREATE TABLE tool_outputs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE INDEX tool_outputs_session ON tool_outputs(session_id);
   UPDATE agents SET doc = json_set(doc, '$.tools', json('[]')) WHERE json_array_length(doc, '$.tools') > 0;
+  `,
+  // 道具を使う前の承認
+  `
+  CREATE TABLE tool_approvals (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL, status TEXT NOT NULL, doc TEXT NOT NULL);
+  CREATE INDEX tool_approvals_session ON tool_approvals(session_id);
+  CREATE INDEX tool_approvals_status ON tool_approvals(status, seq);
   `,
 ];
 
@@ -184,6 +192,7 @@ class SqliteMessageRepo implements MessageRepo {
     try {
       this.db.prepare("DELETE FROM messages WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM tool_outputs WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM tool_approvals WHERE session_id = ?").run(sessionId);
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");
@@ -200,6 +209,26 @@ class SqliteToolOutputRepo implements ToolOutputRepo {
   async get(id: string): Promise<ToolOutput | null> {
     const r = this.db.prepare("SELECT id, session_id AS sessionId, text, created_at AS createdAt FROM tool_outputs WHERE id = ?").get(id);
     return r ? ({ ...r } as unknown as ToolOutput) : null;
+  }
+}
+
+class SqliteApprovalRepo implements ToolApprovalRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  async save(a: ToolApproval): Promise<void> {
+    this.db.prepare("INSERT INTO tool_approvals(id, session_id, status, doc) VALUES (?, ?, ?, ?)").run(a.id, a.sessionId, a.status, JSON.stringify(a));
+  }
+  async get(id: string): Promise<ToolApproval | null> {
+    const r = this.db.prepare("SELECT doc FROM tool_approvals WHERE id = ?").get(id) as { doc: string } | undefined;
+    return r ? JSON.parse(r.doc) : null;
+  }
+  async listPending(): Promise<ToolApproval[]> {
+    return (this.db.prepare("SELECT doc FROM tool_approvals WHERE status = 'pending' ORDER BY seq").all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
+  }
+  async settle(id: string, patch: Parameters<ToolApprovalRepo["settle"]>[1]): Promise<ToolApproval | null> {
+    const r = this.db
+      .prepare("UPDATE tool_approvals SET status = ?, doc = json_patch(doc, ?) WHERE id = ? AND status = 'pending' RETURNING doc")
+      .get(patch.status, JSON.stringify(patch), id) as { doc: string } | undefined;
+    return r ? JSON.parse(r.doc) : null;
   }
 }
 
@@ -335,6 +364,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     groups: new DocRepo<BotGroup>(db, "groups"),
     toolProviders: new DocRepo<ToolProviderConfig>(db, "tool_providers"),
     toolOutputs: new SqliteToolOutputRepo(db),
+    approvals: new SqliteApprovalRepo(db),
     sessions: new SqliteSessionRepo(db),
     messages: new SqliteMessageRepo(db),
     inbox: new SqliteInboxRepo(db),

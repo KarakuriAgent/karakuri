@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────────────────────
 import type {
   AgentProfile,
+  ApprovalMark,
   BotGroup,
   ChatMessage,
   InboxItem,
@@ -16,6 +17,7 @@ import type {
   ThinkingConfig,
   ThinkingControl,
   ThinkingLevel,
+  ToolApproval,
   ToolDefinition,
   ToolField,
   ToolOutput,
@@ -76,12 +78,18 @@ export interface ResolvedAgentSpec {
   thinkingLevel: ThinkingLevel;
   params: { temperature?: number; maxTokens?: number };
   tools: ToolSpec[];
-  /** 切り詰めた結果の callId → 全文の ID（実行中に増える） */
-  fullOutputs: ReadonlyMap<string, string>;
+  /** 道具の結果に足す情報（callId ごと。実行中に増える）。モデルには渡さない */
+  resultMeta: ReadonlyMap<string, ToolResultMeta>;
   hooks: RunHooks;
 }
 
 // ── ツール（MCP / skills / 自作ツールの共通形） ─────────────
+
+export interface ToolResultMeta {
+  /** 切り詰めた結果の全文の ID */
+  fullOutputId?: string;
+  approval?: ApprovalMark;
+}
 
 export type JSONSchema = Record<string, unknown>;
 
@@ -252,12 +260,21 @@ export interface ToolOutputRepo {
   get(id: string): Promise<ToolOutput | null>;
 }
 
+export interface ToolApprovalRepo {
+  save(approval: ToolApproval): Promise<void>;
+  get(id: string): Promise<ToolApproval | null>;
+  /** 古い順 */
+  listPending(): Promise<ToolApproval[]>;
+  /** pending のときだけ書き換える。そうでなければ null */
+  settle(id: string, patch: Pick<ToolApproval, "status" | "note" | "decidedAt">): Promise<ToolApproval | null>;
+}
+
 export interface MessageRepo {
   append(messages: ChatMessage[]): Promise<void>;
   listBySession(sessionId: string): Promise<ChatMessage[]>;
   /** 新しい方から limit 件（返す並びは古い順）。before はその ID より前。before が無ければ null */
   page(sessionId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean } | null>;
-  /** 切り詰めた結果の全文（ToolOutput）も一緒に消す */
+  /** 切り詰めた結果の全文（ToolOutput）と承認の記録も一緒に消す */
   deleteBySession(sessionId: string): Promise<void>;
 }
 
@@ -284,6 +301,7 @@ export interface Stores {
   memory: MemoryRepo;
   toolProviders: ToolProviderRepo;
   toolOutputs: ToolOutputRepo;
+  approvals: ToolApprovalRepo;
   settings: SettingsRepo;
   secrets: SecretStore;
 }

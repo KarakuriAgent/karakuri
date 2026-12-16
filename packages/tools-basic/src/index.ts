@@ -15,6 +15,7 @@ export function basicTools(opts: { clock?: Clock; timezone?: () => Promise<strin
       {
         name: "current_time",
         label: "現在時刻",
+        defaultAction: "allow",
         description:
           "今の日時を調べる。メッセージの受信日時（at）で足りるときは使わない。長い作業の途中で今の時刻が必要なときや、ほかの地域の時刻を知りたいときに使う。",
         inputSchema: {

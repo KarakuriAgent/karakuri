@@ -1,6 +1,7 @@
-// すべての道具にかける共通の包み：制限時間・中断・途中経過の間引き・長い結果の切り詰め
-import type { Clock, IdGenerator, Logger, ToolContext, ToolOutputRepo, ToolResult, ToolSpec } from "../ports/index.js";
+// すべての道具にかける共通の包み：承認と禁止・制限時間・中断・途中経過の間引き・長い結果の切り詰め
+import type { Clock, IdGenerator, Logger, ToolContext, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
 import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
+import type { GateCheck } from "./tool-gate.js";
 
 export const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
 /** 1 件の上限 */
@@ -26,7 +27,7 @@ const headChars = (s: string, n: number) => s.slice(0, n > 0 && n < s.length && 
 const tailFrom = (s: string, from: number) => s.slice(from > 0 && from < s.length && isLow(s.charCodeAt(from)) ? from + 1 : from);
 
 /** 見積もりが maxTokens に収まるよう、前と後ろを残して間を省く。収まっていればそのまま返す */
-export function truncateText(text: string, maxTokens: number): string {
+export function truncateText(text: string, maxTokens: number, hint = "。続きが必要なら、範囲や条件を絞って呼び直してください"): string {
   if (estimateTokens(text) <= maxTokens) return text;
   const budget = Math.max(0, maxTokens - MARKER_TOKENS);
   const cost = (i: number) => (text.charCodeAt(i) < 128 ? 0.25 : 1);
@@ -45,7 +46,7 @@ export function truncateText(text: string, maxTokens: number): string {
   const head = headChars(text, end);
   const tail = tailFrom(text, start);
   const n = (v: number) => v.toLocaleString("en-US");
-  return `${head}\n[… 省略：全 ${n(text.length)} 文字のうち ${n(head.length + tail.length)} 文字だけを表示。続きが必要なら、範囲や条件を絞って呼び直してください …]\n${tail}`;
+  return `${head}\n[… 省略：全 ${n(text.length)} 文字のうち ${n(head.length + tail.length)} 文字だけを表示${hint} …]\n${tail}`;
 }
 
 export interface ToolRunnerDeps {
@@ -59,12 +60,13 @@ export interface ToolRunnerDeps {
 export class ToolRunner {
   private remaining: number;
   private readonly perResult: number;
-  /** 切り詰めた結果の callId → 全文の ID。callId は使い回されることがあり、新しい方で上書きする */
-  readonly fullOutputs = new Map<string, string>();
+  /** callId ごとの、結果に足す情報。callId は使い回されることがあり、新しい方で上書きする */
+  readonly resultMeta = new Map<string, ToolResultMeta>();
 
   constructor(
     private readonly d: ToolRunnerDeps,
     window: number,
+    private readonly gate?: GateCheck,
   ) {
     this.perResult = Math.min(MAX_RESULT_TOKENS, Math.floor(window * RESULT_RATIO));
     this.remaining = Math.floor(window * RUN_RATIO);
@@ -73,10 +75,16 @@ export class ToolRunner {
   wrap(spec: ToolSpec): ToolSpec {
     return {
       ...spec,
-      execute: async (args, ctx) => {
+      execute: async (raw, ctx) => {
+        this.resultMeta.delete(ctx.callId);
         let result: ToolResult;
         try {
-          result = await runLimited(spec, args, ctx);
+          // 判定したものと実行するものがずれないよう、複製した引数だけを使う
+          const args = structuredClone(raw);
+          const g = await this.gate?.(spec, args, ctx);
+          if (g?.mark) this.resultMeta.set(ctx.callId, { approval: g.mark });
+          // 承認を待つ時間は、制限時間に含めない
+          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, ctx);
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
@@ -98,7 +106,6 @@ export class ToolRunner {
     const note = dropped ? [{ type: "text" as const, text: `[画像 ${dropped} 枚は、長さの上限を超えるため省略しました]` }] : [];
     this.remaining -= estimateTokens(text) + kept.length * IMAGE_TOKENS;
 
-    this.fullOutputs.delete(ctx.callId);
     if (text !== full) await this.save(full, ctx);
     // details は誰も読まないので、DB に残さない
     const content = text === full && !dropped ? r.content : [...(text ? [{ type: "text" as const, text }] : []), ...kept, ...note];
@@ -111,7 +118,7 @@ export class ToolRunner {
     try {
       const id = this.d.ids.next("out");
       await this.d.outputs.save({ id, sessionId: ctx.sessionId, text, createdAt: this.d.clock.now().toISOString() });
-      this.fullOutputs.set(ctx.callId, id);
+      this.resultMeta.set(ctx.callId, { ...this.resultMeta.get(ctx.callId), fullOutputId: id });
     } catch (e) {
       this.d.logger.warn("tool output not saved", { callId: ctx.callId, error: String(e) });
     }

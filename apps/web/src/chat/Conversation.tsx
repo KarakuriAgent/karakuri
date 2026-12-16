@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { AlertTriangle, ArrowDown, Loader2, Menu, MoreHorizontal, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowDown, Hand, Loader2, Menu, MoreHorizontal, X, type LucideIcon } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { cx } from "../components/ui";
 import { accentOf } from "../lib/avatar";
@@ -58,7 +58,9 @@ function timeLabel(m: ChatMessage, prev?: ChatMessage): string | undefined {
 
 /** 見出し・会話・入力欄。チャットと Bot で共通の見た目 */
 export function Conversation(p: ConversationProps) {
-  const { bots } = useApp();
+  const { bots, approvals } = useApp();
+  const sessionId = p.messages[0]?.sessionId;
+  const waiting = approvals.filter((a) => a.sessionId === sessionId);
   const scroller = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [menu, setMenu] = useState(false);
@@ -72,9 +74,9 @@ export function Conversation(p: ConversationProps) {
     if (atBottom) el.scrollTop = el.scrollHeight;
     else if (anchor.current.first !== first) el.scrollTop = el.scrollHeight - anchor.current.fromBottom;
     anchor.current = { first, fromBottom: el.scrollHeight - el.scrollTop };
-  }, [p.messages, p.draft, p.tools, p.tail, first, atBottom]);
+  }, [p.messages, p.draft, p.tools, p.tail, approvals, first, atBottom]);
 
-  const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running), [p.messages, p.tools, p.running]);
+  const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running, approvals), [p.messages, p.tools, p.running, approvals]);
   const toolRunning = [...calls.values()].some((cs) => cs.some((c) => c.status === "running"));
 
   const isEmpty = !p.loading && p.messages.length === 0 && !p.running && !p.tail;
@@ -95,7 +97,11 @@ export function Conversation(p: ConversationProps) {
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-32 items-start justify-between bg-linear-to-b from-white via-white/70 to-transparent px-3 pt-3 *:pointer-events-auto dark:from-[#191919] dark:via-[#191919]/70">
         <button className={cx(round, "relative md:invisible")} onClick={p.onOpenSidebar} aria-label="メニューを開く">
           <Menu className="size-5" />
-          {bots.some((b) => b.state.unread) && <span className="absolute top-0 right-0 size-2.5 rounded-full bg-blue-500" aria-label="新着あり" />}
+          {approvals.length > waiting.length ? (
+            <span className="absolute top-0 right-0 size-2.5 rounded-full bg-amber-500" role="img" aria-label="ほかの会話に承認待ちあり" />
+          ) : (
+            bots.some((b) => b.state.unread) && <span className="absolute top-0 right-0 size-2.5 rounded-full bg-blue-500" role="img" aria-label="新着あり" />
+          )}
         </button>
         {p.agent && (
           <button className="absolute top-3 left-1/2 flex max-w-[55%] -translate-x-1/2 flex-col items-center" onClick={p.onAgent} title={`${p.agent.name} の設定`}>
@@ -189,6 +195,14 @@ export function Conversation(p: ConversationProps) {
           )}
           <div className="mx-auto w-full max-w-3xl">
             {errorBanner}
+            {waiting[0] && (
+              <button
+                className="mb-2 flex w-full items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-left text-sm text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                onClick={() => scroller.current?.querySelector(`[data-approval="${waiting[0]!.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
+              >
+                <Hand className="size-4 shrink-0" /> 承認待ちです{waiting.length > 1 && `（${waiting.length} 件）`}。許可か拒否を選ぶと、続きが進みます
+              </button>
+            )}
             {composer}
             <p className="mt-2 hidden text-center text-xs text-zinc-400 sm:block">Enter で送信 · Shift+Enter で改行</p>
           </div>

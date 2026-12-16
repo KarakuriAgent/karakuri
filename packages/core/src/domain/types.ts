@@ -55,11 +55,37 @@ export interface ModelConfig {
   cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
 
+/** 道具を使う前の扱い。右ほど厳しい（auto は別の AI が、ask はユーザーが決める） */
+export type ToolAction = "allow" | "auto" | "ask" | "deny";
+
+export interface ToolCondition {
+  /** 引数の名前。入れ子は "data.code" */
+  arg: string;
+  /** is: 一致 / like: * を使った一致 */
+  op: "is" | "like";
+  /** どれか 1 つに当てはまればよい */
+  values: string[];
+}
+
+/** when をすべて満たしたら当てはまる */
+export interface ToolRule {
+  when: ToolCondition[];
+  action: ToolAction;
+}
+
+export interface ToolPolicy {
+  /** どの条件にも当てはまらないとき */
+  action: ToolAction;
+  rules: ToolRule[];
+}
+
 /** Bot が使う道具。後から増えた道具は、選ぶまで使えない */
 export interface ToolBinding {
   providerId: string;
   /** 提供元での元の名前 */
   include: string[];
+  /** この Bot だけの決まり（道具の名前ごと）。なければ共通に合わせる */
+  policies?: Record<string, ToolPolicy>;
 }
 
 export interface ToolDefinition {
@@ -68,6 +94,8 @@ export interface ToolDefinition {
   description: string;
   /** JSON Schema */
   inputSchema: Record<string, unknown>;
+  /** 共通の決まりがないときの扱い。省略は auto */
+  defaultAction?: Exclude<ToolAction, "deny">;
 }
 
 /** 道具の提供元。種類（kind）ごとの動きは ToolDriver が持つ */
@@ -83,6 +111,8 @@ export interface ToolProviderConfig {
   secrets: string[];
   /** 最後に取得できた一覧 */
   tools: ToolDefinition[];
+  /** すべての Bot に共通の決まり（道具の名前ごと） */
+  policies?: Record<string, ToolPolicy>;
   /** 最後に取得を試した結果 */
   check?: { at: string; error?: string };
 }
@@ -151,6 +181,8 @@ export interface Settings {
   seededProviders?: string[];
   /** モデルに渡す日時のタイムゾーン（IANA 名）。既定はサーバーのもの */
   timezone?: string;
+  /** 自動判定。modelId を省略すると、呼び出した Bot と同じモデルを使う */
+  approvalJudge?: { modelId?: string; guide?: string };
 }
 
 export interface Session {
@@ -169,6 +201,31 @@ export interface Session {
   updatedAt: string;
 }
 
+/** 道具の結果に残す、承認や禁止の印。blocked は設定で禁止、auto-* は AI の判定 */
+export interface ApprovalMark {
+  status: "approved" | "denied" | "expired" | "cancelled" | "blocked" | "auto-approved" | "auto-denied";
+  /** 拒否や判定の理由 */
+  note?: string;
+}
+
+/** ユーザーの承認を待つ道具の呼び出し */
+export interface ToolApproval {
+  id: string;
+  agentId: string;
+  sessionId: string;
+  runId: string;
+  callId: string;
+  /** モデルに見せる名前 */
+  tool: string;
+  /** 許可すると、この内容のまま実行する */
+  args: unknown;
+  status: "pending" | "approved" | "denied" | "expired" | "cancelled";
+  note?: string;
+  createdAt: string;
+  expiresAt: string;
+  decidedAt?: string;
+}
+
 // ── メッセージ ──────────────────────────────────────────────
 
 export type Part =
@@ -176,7 +233,7 @@ export type Part =
   | { type: "image"; mimeType: string; data: string }
   | { type: "thinking"; text: string }
   | { type: "toolCall"; callId: string; name: string; args: unknown }
-  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string };
+  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string; /** 決まりによる扱い */ approval?: ApprovalMark };
 
 export interface Usage {
   input: number;
@@ -308,7 +365,9 @@ export type RunEvent =
   | { type: "thinking.delta"; runId: string; messageId: string; delta: string }
   | { type: "tool.started"; runId: string; callId: string; name: string; args: unknown }
   | { type: "tool.updated"; runId: string; callId: string; partial: { content: Part[] } }
-  | { type: "tool.completed"; runId: string; callId: string; result: { content: Part[] }; isError: boolean }
+  | { type: "tool.completed"; runId: string; callId: string; result: { content: Part[] }; isError: boolean; approval?: ApprovalMark }
+  | { type: "approval.requested"; runId: string; approval: ToolApproval }
+  | { type: "approval.resolved"; runId: string; approval: ToolApproval }
   | { type: "message.completed"; runId: string; message: ChatMessage }
   | { type: "run.completed"; runId: string; usage: Usage }
   | { type: "run.failed"; runId: string; error: string; aborted?: boolean };
