@@ -1,8 +1,9 @@
-import { type InputResponses, isInputRequiredResult, LOG_LEVEL_META_KEY, type Tool } from "@modelcontextprotocol/client";
+import { type InputResponses, isInputRequiredResult, LOG_LEVEL_META_KEY, type Tool, UrlElicitationRequiredError } from "@modelcontextprotocol/client";
 import { externalText, invalid, KarakuriError, type ToolContext, type ToolDefinition, type ToolDriver, type ToolLogLine, type ToolProviderRuntime, type ToolResult } from "@karakuri/core";
 import { Connections, sessionLost, type Connection } from "./connections.js";
 import { fromCall, fromPrompt, fromResource } from "./content.js";
-import { askFailure, callFailure, checkFailure, connectFailure, isRefusal, NeedsInput } from "./failures.js";
+import { askFailure, callFailure, checkFailure, connectFailure, Declined, isRefusal, NeedsInput } from "./failures.js";
+import { type Asker, elicit, sample } from "./requests.js";
 
 /** 制限時間は core の包みが決める。SDK の既定（60 秒）が先に切れないようにする */
 const NO_TIMEOUT_MS = 24 * 3600_000;
@@ -46,17 +47,29 @@ const toDefinition = (t: Tool): ToolDefinition => {
 };
 
 const MAX_ROUNDS = 10;
+/** 中断しても、サーバーはしばらく動いていることがある。その間に届いた質問を、次の呼び出しのものと間違えない */
+const LINGER_MS = 60_000;
 
 /** 途中で何かを求められたら、答えて送り直す。前の要求は実行されずに終わっているので、二重にはならない */
-async function answering<R>(c: Connection, send: (more: { inputResponses?: InputResponses; requestState?: string }) => Promise<R>): Promise<R> {
+async function answering<R>(c: Connection, by: Asker, send: (more: { inputResponses?: InputResponses; requestState?: string }) => Promise<R>): Promise<R> {
   let more: { inputResponses?: InputResponses; requestState?: string } = {};
   for (let n = 0; n <= MAX_ROUNDS; n++) {
-    const r: unknown = await send(more);
+    let r: unknown;
+    try {
+      r = await send(more);
+    } catch (e) {
+      // 先に URL での操作が要ると断られた（2025-11-25 版）
+      if (!(e instanceof UrlElicitationRequiredError) || !e.elicitations.length) throw e;
+      for (const q of e.elicitations) if ((await elicit(by, { ...q, mode: "url" })).action !== "accept") throw new NeedsInput();
+      continue;
+    }
     if (!isInputRequiredResult(r)) return r as R;
     const inputResponses: InputResponses = {};
     for (const [key, q] of Object.entries(r.inputRequests ?? {})) {
-      if (q.method !== "roots/list" || !c.roots) throw new NeedsInput();
-      inputResponses[key] = { roots: c.roots };
+      if (q.method === "elicitation/create") inputResponses[key] = await elicit(by, q.params);
+      else if (q.method === "sampling/createMessage") inputResponses[key] = await sample(by, q.params);
+      else if (q.method === "roots/list" && c.roots) inputResponses[key] = { roots: c.roots };
+      else throw new NeedsInput();
     }
     more = { inputResponses, ...(r.requestState === undefined ? {} : { requestState: r.requestState }) };
   }
@@ -103,7 +116,14 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
       let conn: Connection | undefined;
       try {
         conn = await connect(p);
-        return await fn(conn, { timeout: ASK_TIMEOUT_MS });
+        const me: Asker = {};
+        const { active } = conn;
+        active.add(me);
+        try {
+          return await fn(conn, { timeout: ASK_TIMEOUT_MS });
+        } finally {
+          active.delete(me);
+        }
       } catch (e) {
         if (isInvalid(e)) throw e;
         if (conn && !isRefusal(e) && !(e instanceof NeedsInput)) await connections.drop(p.id, conn);
@@ -130,6 +150,9 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
       }
       // つないでいる間に中断されたら、送らない
       ctx.signal?.throwIfAborted();
+      const { active } = conn;
+      const me: Asker = { ask: ctx.ask, generate: ctx.generate };
+      active.add(me);
       try {
         return await fn(conn, {
           timeout: NO_TIMEOUT_MS,
@@ -139,9 +162,12 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
         });
       } catch (e) {
         if (ctx.signal?.aborted) throw e;
-        if (!isRefusal(e)) await connections.drop(p.id, conn);
+        if (!isRefusal(e) && !(e instanceof NeedsInput) && !(e instanceof Declined)) await connections.drop(p.id, conn);
         if (!retried && sessionLost(conn, e)) continue;
         return callFailure(p.name, e);
+      } finally {
+        if (ctx.signal?.aborted) setTimeout(() => active.delete(me), LINGER_MS).unref();
+        else active.delete(me);
       }
     }
   };
@@ -200,9 +226,9 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
       if (tool === READ.name) {
         const uri = typeof args.uri === "string" ? args.uri.trim() : "";
         if (!uri) throw invalid("uri を指定してください");
-        return run(p, ctx, async (c, o) => fromResource(await answering(c, (more) => c.client.readResource({ uri, ...more }, { ...o, cacheMode: "refresh", allowInputRequired: true }))));
+        return run(p, ctx, async (c, o) => fromResource(await answering(c, ctx, (more) => c.client.readResource({ uri, ...more }, { ...o, cacheMode: "refresh", allowInputRequired: true }))));
       }
-      return run(p, ctx, async (c, o) => fromCall(await answering(c, (more) => c.client.callTool({ name: tool, arguments: args, ...logMeta(c), ...more }, { ...o, allowInputRequired: true }))));
+      return run(p, ctx, async (c, o) => fromCall(await answering(c, ctx, (more) => c.client.callTool({ name: tool, arguments: args, ...logMeta(c), ...more }, { ...o, allowInputRequired: true }))));
     },
     prompts: {
       list: (p) =>
@@ -215,7 +241,7 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
           })),
         ),
       get: (p, name, args) =>
-        ask(p, async (c, o) => fromPrompt(await answering(c, (more) => c.client.getPrompt({ name, arguments: args, ...more }, { ...o, allowInputRequired: true })))),
+        ask(p, async (c, o) => fromPrompt(await answering(c, {}, (more) => c.client.getPrompt({ name, arguments: args, ...more }, { ...o, allowInputRequired: true })))),
       complete: (p, q) =>
         ask(p, async ({ client }, o) => {
           if (!client.getServerCapabilities()?.completions) return [];

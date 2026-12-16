@@ -1,5 +1,5 @@
 // 道具の呼び出しと結果を 1 枚のカードにまとめる（純粋関数のみ）
-import type { ChatMessage, ToolApproval } from "../lib/api";
+import type { ChatMessage, ToolApproval, ToolQuestion } from "../lib/api";
 import type { ToolActivity } from "./useRunView";
 
 type Part = ChatMessage["parts"][number];
@@ -17,6 +17,8 @@ export interface ToolCallView {
   approval?: ToolResultPart["approval"];
   /** ユーザーの承認を待っている */
   pending?: ToolApproval;
+  /** 途中の質問に、ユーザーの答えを待っている */
+  question?: ToolQuestion;
 }
 
 const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "approval"> => ({
@@ -31,7 +33,7 @@ const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" 
  * callId は応答ごとに使い回すサーバーがあるので、結果は、それより前で一番近い同じ callId の呼び出しに付ける。
  * 呼び出しが読み込まれていない結果は、結果のメッセージの側に出す。
  */
-export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], running: boolean, approvals: ToolApproval[] = []): Map<string, ToolCallView[]> {
+export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], running: boolean, approvals: ToolApproval[] = [], questions: ToolQuestion[] = []): Map<string, ToolCallView[]> {
   const out = new Map<string, ToolCallView[]>();
   const open = new Map<string, ToolCallView>();
   let last: ChatMessage | undefined;
@@ -65,7 +67,10 @@ export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], run
       c.status = !a?.done ? "running" : a.isError ? "error" : "done";
       c.content = a?.content;
       c.approval = a?.approval;
-      if (c.status === "running") c.pending = approvals.find((x) => x.callId === c.callId && x.sessionId === last!.sessionId);
+      if (c.status !== "running") continue;
+      const mine = (x: ToolApproval | ToolQuestion) => x.callId === c.callId && x.sessionId === last!.sessionId;
+      c.pending = approvals.find(mine);
+      c.question = questions.find(mine);
     }
   }
   return out;
@@ -79,7 +84,7 @@ export function argsSummary(args: unknown): string | undefined {
 }
 
 /** 文字の向きを変えるものや見えない文字は、見た目を偽れるので \\u202e の形で出す */
-const reveal = (s: string) =>
+export const reveal = (s: string) =>
   s.replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 /** コマンドの実行なら、コマンドとそれ以外の引数に分ける。読みやすくするだけで、何も省かない */

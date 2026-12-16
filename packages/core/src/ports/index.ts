@@ -11,7 +11,11 @@ import type {
   MemoryItem,
   MemoryRevision,
   ModelConfig,
+  ModelReply,
+  ModelRequest,
   ProviderConfig,
+  QuestionAnswer,
+  QuestionRequest,
   RunEvent,
   Session,
   Settings,
@@ -120,6 +124,10 @@ export interface ToolContext {
   /** 結果がこの長さ（estimateTokens）を超えると、間が省かれる。自分で区切れる道具だけが使う */
   maxResultTokens?: number;
   onUpdate?(partial: ToolResult): void;
+  /** ユーザーに質問する。答えを待つ間は、制限時間を止める */
+  ask?(q: QuestionRequest, signal?: AbortSignal): Promise<QuestionAnswer>;
+  /** その Bot のモデルを 1 回使う。断られたら undefined */
+  generate?(r: ModelRequest, signal?: AbortSignal): Promise<ModelReply | undefined>;
 }
 
 export interface ToolResult {

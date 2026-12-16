@@ -42,6 +42,8 @@ const loginFailure = (name: string, e: unknown): string | undefined =>
 
 /** まだ答えられない種類の頼みごとをされた */
 export class NeedsInput extends Error {}
+/** モデルの利用を断った */
+export class Declined extends Error {}
 
 const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
@@ -84,7 +86,8 @@ export function callFailure(name: string, e: unknown): ToolResult {
   if (isRefusal(e)) return fail(`「${name}」がエラーを返しました（${e.code}）。${externalText(e.message)}`);
   const login = loginFailure(name, e);
   if (login) return fail(login);
-  if (e instanceof NeedsInput) return fail(`「${name}」が途中で追加の入力を求めましたが、まだ対応していません。操作は完了していません`);
+  if (e instanceof NeedsInput) return fail(`「${name}」が途中で求めた入力に、答えられませんでした。操作は完了していません`);
+  if (e instanceof Declined) return fail(`「${name}」が AI のモデルを使おうとしましたが、許可されませんでした。操作は完了していません`);
   const status = httpStatus(e);
   if (status === 401) return fail(AUTH(name));
   if (status === 403) return fail(SCOPE);

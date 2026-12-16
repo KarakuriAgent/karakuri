@@ -9,8 +9,8 @@ import { GroupForm } from "../bots/GroupForm";
 import { AgentForm } from "../settings/AgentForm";
 
 function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; onNavigate(): void }) {
-  const { reloadSessions, report, approvals } = useApp();
-  const asking = approvals.some((a) => a.sessionId === s.id);
+  const { reloadSessions, report, approvals, questions } = useApp();
+  const asking = [...approvals, ...questions].some((a) => a.sessionId === s.id);
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(s.title ?? "");
@@ -106,7 +106,7 @@ function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; o
   );
 }
 
-const Asking = ({ className }: { className?: string }) => <Hand className={cx("size-3.5 shrink-0 text-amber-500", className)} aria-label="承認待ち" />;
+const Asking = ({ className }: { className?: string }) => <Hand className={cx("size-3.5 shrink-0 text-amber-500", className)} aria-label="返事待ち" />;
 
 function BotItem({ bot, active, star, label, onNavigate }: { bot: BotView; active: boolean; star?: boolean; label?: string; onNavigate(): void }) {
   const path = `/b/${encodeURIComponent(bot.id)}`;
@@ -131,9 +131,9 @@ function BotItem({ bot, active, star, label, onNavigate }: { bot: BotView; activ
 
 /** 実行中・失敗・新着の印。複数の Bot をまとめて表すこともある */
 function StateMark({ bots, hideUnread }: { bots: BotView[]; hideUnread?: boolean }) {
-  const { approvals } = useApp();
+  const { approvals, questions } = useApp();
   const states: BotState[] = bots.map((b) => b.state);
-  const asking = approvals.some((a) => bots.some((b) => b.id === a.agentId));
+  const asking = [...approvals, ...questions].some((a) => bots.some((b) => b.id === a.agentId));
   const unread = !hideUnread && states.some((s) => s.unread);
   const failed = unread && states.some((s) => s.unread && s.error);
   return (

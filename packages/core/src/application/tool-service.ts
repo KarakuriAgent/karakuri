@@ -108,13 +108,13 @@ export class ToolService {
   }
 
   update(id: string, patch: ToolProviderUpdate): Promise<ToolProviderView> {
-    const { policies, expose, ...rest } = patch;
+    const { policies, expose, sampling, ...rest } = patch;
     const own = (p: ToolProviderConfig): ToolProviderConfig => {
       const { expose: cur, ...q } = p;
       const next = expose === undefined ? cur : (expose ?? undefined);
-      return { ...q, ...(policies ? { policies } : {}), ...(next ? { expose: [...new Set(next)] } : {}) };
+      return { ...q, ...(sampling ? { sampling } : {}), ...(policies ? { policies } : {}), ...(next ? { expose: [...new Set(next)] } : {}) };
     };
-    if ((policies || expose !== undefined) && Object.values(rest).every((v) => v === undefined)) {
+    if ((policies || sampling || expose !== undefined) && Object.values(rest).every((v) => v === undefined)) {
       // 決まりと絞り込みは呼ばれるたびに読むので、つないだものは閉じない
       return this.lock.run(id, async () => this.view(await this.d.stores.toolProviders.upsert(own(await this.load(id)))));
     }

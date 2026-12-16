@@ -2,7 +2,7 @@
 import type { AgentProfile, ApprovalSummary, ChatMessage } from "../domain/types.js";
 import type { AgentEngine, IdGenerator, Logger, Stores, ToolContext, ToolSpec } from "../ports/index.js";
 import { effectiveWindow, estimateTokens } from "./context-window.js";
-import { makeApiKeyResolver } from "./spec-builder.js";
+import { oneShot } from "./one-shot.js";
 import { truncateText } from "./tool-runner.js";
 
 const TIMEOUT_MS = 30_000;
@@ -189,35 +189,8 @@ export class ApprovalJudge {
     const maxTokens = Math.min(model.maxTokens, MAX_OUTPUT_TOKENS);
     if (estimateTokens(instruction) + estimateTokens(text) + maxTokens > effectiveWindow(model, provider)) throw new CannotAsk("内容が長く、判定に使うモデルに入りません");
 
-    signal.throwIfAborted();
-    const handle = this.d.engine.start({
-      runId: this.d.ids.next("jdg"),
-      sessionId: `judge_${ctx.sessionId}`, // Bot の会話のキャッシュと混ぜない
-      spec: {
-        agentId: agent.id,
-        model,
-        provider,
-        getApiKey: makeApiKeyResolver(provider, stores.secrets, this.d.env ?? process.env),
-        systemPrompt: instruction,
-        thinkingLevel: "off",
-        params: { maxTokens },
-        tools: [],
-        resultMeta: new Map(),
-        hooks: {},
-      },
-      history: [],
-      input: { text },
-    });
-    const onAbort = () => handle.abort();
-    signal.addEventListener("abort", onAbort, { once: true });
-    try {
-      const r = await handle.done;
-      if (r.error || r.aborted) throw new Error(r.error ?? "aborted");
-      const last = r.messages.findLast((m) => m.role === "assistant");
-      if (last?.meta.stopReason === "length") throw new CannotAsk("判定の答えが途中で切れました");
-      return last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("") ?? "";
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-    }
+    const r = await oneShot(this.d, { agent, model, provider, runPrefix: "jdg", sessionId: `judge_${ctx.sessionId}`, system: instruction, text, maxTokens, signal });
+    if (r.truncated) throw new CannotAsk("判定の答えが途中で切れました");
+    return r.text;
   }
 }

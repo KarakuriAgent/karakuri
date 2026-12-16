@@ -6,6 +6,8 @@ import {
   AgentSpecBuilder,
   ApprovalJudge,
   ApprovalService,
+  Interactions,
+  QuestionService,
   BotService,
   ChatService,
   ConfigService,
@@ -51,6 +53,7 @@ export interface Container {
   tools: ToolService;
   skills: SkillService;
   approvals: ApprovalService;
+  questions: QuestionService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
@@ -103,6 +106,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     // chat と bots は、この後で作る
     ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? (await bots.send(a.agentId, { text })).inboxId : chat.ask(a.sessionId, { text })),
   });
+  const questions = new QuestionService({ runs, ids: randomIds, clock: systemClock });
   const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), tools, logger });
   const specBuilder = new AgentSpecBuilder({
     stores,
@@ -112,6 +116,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     tools,
     skills,
     gate,
+    interactions: new Interactions({ stores, engine, ids: randomIds, questions }),
     promptContributors: o.promptContributors ?? [],
     hookProviders: o.hookProviders ?? [],
   });
@@ -132,5 +137,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, approvals, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, approvals, questions, hub, seeder, auth };
 }

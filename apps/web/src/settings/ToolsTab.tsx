@@ -124,6 +124,15 @@ export function ToolsTab() {
           {open === p.id && (
             <CommonPolicies key={JSON.stringify([p.policies ?? {}, p.expose ?? null])} provider={p} />
           )}
+          {open === p.id && p.prompts && (
+            <Field className="mt-3" label="AI モデルの利用" hint="道具の途中で、サーバーが Bot の AI モデルを使いたいと言ってきたとき。会話の内容は渡しません">
+              <Select className="max-w-xs" value={p.sampling ?? "ask"} disabled={busy === p.id} onChange={(e) => void run(p.id, () => api.updateToolProvider(p.id, { sampling: e.target.value as NonNullable<ToolProviderView["sampling"]> }))}>
+                <option value="ask">毎回たずねる（送る文章を見て決める）</option>
+                <option value="allow">たずねずに使わせる</option>
+                <option value="deny">使わせない</option>
+              </Select>
+            </Field>
+          )}
           <ServerExtras provider={p} />
         </Card>
       ))}

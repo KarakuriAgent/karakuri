@@ -1,6 +1,7 @@
 // すべての道具にかける共通の包み：承認と禁止・制限時間・中断・途中経過の間引き・長い結果の切り詰め
 import type { Clock, IdGenerator, Logger, ToolContext, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
 import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
+import type { Interact, Interaction } from "./interactions.js";
 import type { GateCheck } from "./tool-gate.js";
 
 export const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
@@ -67,6 +68,7 @@ export class ToolRunner {
     private readonly d: ToolRunnerDeps,
     window: number,
     private readonly gate?: GateCheck,
+    private readonly interact?: Interact,
   ) {
     this.perResult = Math.min(MAX_RESULT_TOKENS, Math.floor(window * RESULT_RATIO));
     this.remaining = Math.floor(window * RUN_RATIO);
@@ -84,7 +86,7 @@ export class ToolRunner {
           const g = await this.gate?.(spec, args, ctx);
           if (g?.mark) this.resultMeta.set(ctx.callId, { approval: g.mark });
           // 承認を待つ時間は、制限時間に含めない
-          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow() });
+          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow() }, this.interact?.(spec, ctx));
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
@@ -130,12 +132,29 @@ export class ToolRunner {
 }
 
 /** 道具の実装が signal を無視しても、制限時間と中断で必ず戻る */
-async function runLimited(spec: ToolSpec, args: unknown, ctx: ToolContext): Promise<ToolResult> {
+async function runLimited(spec: ToolSpec, args: unknown, ctx: ToolContext, interaction?: Interaction): Promise<ToolResult> {
   const ms = spec.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
   const ac = new AbortController();
+  const over = new AbortController();
+  const asking = AbortSignal.any([ac.signal, over.signal]);
   const updates = throttle(ctx.onUpdate);
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
+  let expire = () => {};
+  const clock = stopwatch(ms, () => expire());
+  const paused = async <T>(fn: () => Promise<T>): Promise<T> => {
+    clock.pause();
+    try {
+      return await fn();
+    } finally {
+      clock.resume();
+    }
+  };
+  const ask: Partial<Pick<ToolContext, "ask" | "generate">> = interaction
+    ? {
+        ask: (q, s) => paused(() => interaction.ask(q, s ? AbortSignal.any([asking, s]) : asking)),
+        generate: (r, s) => paused(() => interaction.generate(r, s ? AbortSignal.any([asking, s]) : asking)),
+      }
+    : {};
   try {
     return await Promise.race([
       new Promise<never>((_, reject) => {
@@ -146,19 +165,46 @@ async function runLimited(spec: ToolSpec, args: unknown, ctx: ToolContext): Prom
         onAbort = () => stop("中断しました");
         if (ctx.signal?.aborted) return onAbort();
         ctx.signal?.addEventListener("abort", onAbort, { once: true });
-        timer = setTimeout(() => stop(`${Math.round(ms / 1000)} 秒以内に終わりませんでした。処理は続いている可能性があります`), ms);
+        expire = () => stop(`${Math.round(ms / 1000)} 秒以内に終わりませんでした。処理は続いている可能性があります`);
+        clock.resume();
       }),
       // 中断済みなら始めない
       (async () => {
         ac.signal.throwIfAborted();
-        return spec.execute(args, { ...ctx, signal: ac.signal, onUpdate: updates.push });
+        return spec.execute(args, { ...ctx, ...ask, signal: ac.signal, onUpdate: updates.push });
       })(),
     ]);
   } finally {
-    clearTimeout(timer);
+    clock.close();
+    over.abort(); // 戻った後に残った質問を取り消す
     if (onAbort) ctx.signal?.removeEventListener("abort", onAbort);
     updates.close();
   }
+}
+
+/** 止められるタイマー。最初は止まっている。並んだ質問がすべて終わるまで進まない */
+function stopwatch(ms: number, fire: () => void) {
+  let left = ms;
+  let stops = 1;
+  let started = 0;
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    pause: () => {
+      if (stops++ || closed) return;
+      clearTimeout(timer);
+      left -= Date.now() - started;
+    },
+    resume: () => {
+      if (--stops || closed) return;
+      started = Date.now();
+      timer = setTimeout(fire, Math.max(0, left));
+    },
+    close: () => {
+      closed = true;
+      clearTimeout(timer);
+    },
+  };
 }
 
 /** 末尾だけを、1 秒に 1 回まで流す（イベントは再接続用にすべて保持されるため） */

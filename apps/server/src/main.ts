@@ -26,6 +26,7 @@ const app = createApp({
   tools: c.tools,
   skills: c.skills,
   approvals: c.approvals,
+  questions: c.questions,
   hub: c.hub,
   logger,
   auth: c.auth,

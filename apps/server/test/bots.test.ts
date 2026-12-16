@@ -31,7 +31,7 @@ const cfg: ServerConfig = {
 function setup(stores: Stores) {
   const authSessions = new MemoryAuthSessionStore();
   const c = createContainer(cfg, { stores, authSessions, logger: silent });
-  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
   const login = authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
   const request = async (method: string, path: string, body?: unknown) =>
     app.request(path, {

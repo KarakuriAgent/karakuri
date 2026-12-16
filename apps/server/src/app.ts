@@ -10,6 +10,7 @@ import {
   agentInputSchema,
   agentSkillsSchema,
   approvalDecisionSchema,
+  questionAnswerSchema,
   MAX_AVATAR_BYTES,
   avatarColorSchema,
   avatarSchema,
@@ -37,6 +38,7 @@ import {
   toolSecretSchema,
   userInputSchema,
   type ApprovalService,
+  type QuestionService,
   type BotService,
   type ChatService,
   type ConfigService,
@@ -59,6 +61,7 @@ export interface AppDeps {
   tools: ToolService;
   skills: SkillService;
   approvals: ApprovalService;
+  questions: QuestionService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -307,6 +310,13 @@ export function createApp(d: AppDeps) {
   app.get("/v1/tool-outputs/:id", async (c) => {
     const text = await d.tools.output(c.req.param("id"));
     return c.text(text, 200, { "x-content-type-options": "nosniff" });
+  });
+
+  // ── questions（道具の途中の質問） ─────────────────────
+  app.get("/v1/questions", (c) => c.json(d.questions.list()));
+  app.post("/v1/questions/:id", async (c) => {
+    d.questions.answer(c.req.param("id"), await body(c, questionAnswerSchema));
+    return c.body(null, 204);
   });
 
   // ── approvals（承認を待つ道具の呼び出し） ─────────────

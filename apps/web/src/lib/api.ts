@@ -1,8 +1,8 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, QuestionField, RunEvent, ServerEvent, Session, Settings, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, QuestionField, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -101,7 +101,7 @@ export const api = {
   toolKinds: () => json<ToolKind[]>("GET", "/v1/tool-kinds"),
   toolProviders: () => json<ToolProviderView[]>("GET", "/v1/tool-providers"),
   createToolProvider: (p: Pick<ToolProviderView, "id" | "kind" | "name" | "config">) => json<ToolProviderView>("POST", "/v1/tool-providers", p),
-  updateToolProvider: (id: string, p: Partial<Pick<ToolProviderView, "name" | "enabled" | "config" | "policies">> & { /** null ですべて */ expose?: string[] | null }) => json<ToolProviderView>("PUT", `/v1/tool-providers/${enc(id)}`, p),
+  updateToolProvider: (id: string, p: Partial<Pick<ToolProviderView, "name" | "enabled" | "config" | "policies" | "sampling">> & { /** null ですべて */ expose?: string[] | null }) => json<ToolProviderView>("PUT", `/v1/tool-providers/${enc(id)}`, p),
   deleteToolProvider: (id: string) => json<void>("DELETE", `/v1/tool-providers/${enc(id)}`),
   setToolSecret: (id: string, name: string, value: string) => json<void>("PUT", `/v1/tool-providers/${enc(id)}/secrets/${enc(name)}`, { value }),
   refreshTools: (id: string) => json<ToolProviderView>("POST", `/v1/tool-providers/${enc(id)}/refresh`),
@@ -135,6 +135,8 @@ export const api = {
   putSkillFile: (name: string, path: string, data: Blob, etag?: string) => raw("PUT", skillFile(name, path), data, etag ? { "if-match": etag } : {}),
   deleteSkillFile: (name: string, path: string) => json<void>("DELETE", skillFile(name, path)),
 
+  questions: () => json<ToolQuestion[]>("GET", "/v1/questions"),
+  answerQuestion: (id: string, action: "accept" | "decline", values?: Record<string, unknown>) => json<void>("POST", `/v1/questions/${enc(id)}`, { action, ...(values ? { values } : {}) }),
   approvals: () => json<ToolApproval[]>("GET", "/v1/approvals"),
   /** remember は approval.remember の番号 */
   decideApproval: (id: string, decision: "approve" | "deny", o: { note?: string; remember?: number } = {}) => json<DecidedApproval>("POST", `/v1/approvals/${enc(id)}`, { decision, ...o }),

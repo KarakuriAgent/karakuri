@@ -140,6 +140,7 @@ export const toolProviderUpdateSchema = toolProviderInputSchema.omit({ id: true,
     policies: toolPoliciesSchema,
     /** null ですべてに戻す */
     expose: z.array(z.string().min(1).max(200)).max(1000).nullable(),
+    sampling: z.enum(["ask", "allow", "deny"]),
   })
   .partial();
 export type ToolProviderUpdate = z.infer<typeof toolProviderUpdateSchema>;
@@ -147,6 +148,7 @@ export const approvalDecisionSchema = z.union([
   z.object({ decision: z.enum(["approve", "deny"]), note: z.string().max(1000).optional(), /** ToolApproval.remember の番号。登録しないなら省略 */ remember: z.number().int().min(0).optional() }),
   z.object({ decision: z.literal("question"), text: z.string().trim().min(1).max(20_000) }),
 ]);
+export const questionAnswerSchema = z.object({ action: z.enum(["accept", "decline"]), values: z.record(z.string(), z.unknown()).optional() });
 const promptArgsSchema = z.record(z.string(), z.string().max(20_000)).default({});
 export const toolPromptSchema = z.object({ name: z.string().min(1), args: promptArgsSchema });
 export const toolPromptCompleteSchema = toolPromptSchema.extend({ arg: z.string().min(1), value: z.string().max(20_000) });

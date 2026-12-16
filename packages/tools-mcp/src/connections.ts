@@ -1,6 +1,7 @@
 import { Client, type AuthProvider, type ClientOptions, type FetchLike, type Root, SdkHttpError, SSEClientTransport, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import { StdioClientTransport, type StdioServerParameters } from "@modelcontextprotocol/client/stdio";
 import { httpStatus } from "./failures.js";
+import { type Asker, elicit, sample } from "./requests.js";
 
 /** 結果の形は確かめない。実行は済んでいるので、失敗に見せるとやり直しを招く */
 const acceptAll = {
@@ -23,10 +24,18 @@ export interface Connection {
   readonly roots?: Root[];
   /** 古い仕様で、サーバーがセッションを覚えている */
   readonly session: boolean;
+  /** 動いている呼び出し。古い仕様の頼みごとには、どの呼び出しの分かが書かれていない */
+  readonly active: Set<Asker>;
 }
 
 async function start(transport: Transport, o: { timeout: number; probeMs?: number; roots?: Root[] }): Promise<Connection> {
   const { roots } = o;
+  const active = new Set<Asker>();
+  /** 1 つだけ動いているときだけ、その分とみなす。違う会話に質問を出さないため */
+  const only = () => {
+    if (active.size !== 1) throw new Error("Cannot tell which call this request belongs to");
+    return [...active][0]!;
+  };
   const client = new Client(
     { name: "karakuri", version: "0.1.0" },
     {
@@ -34,10 +43,12 @@ async function start(transport: Transport, o: { timeout: number; probeMs?: numbe
       inputRequired: { autoFulfill: false },
       jsonSchemaValidator: acceptAll,
       logger: quiet,
-      ...(roots ? { capabilities: { roots: {} } } : {}),
+      capabilities: { elicitation: { form: {}, url: {} }, sampling: {}, ...(roots ? { roots: {} } : {}) },
     },
   );
   if (roots) client.setRequestHandler("roots/list", () => ({ roots }));
+  client.setRequestHandler("elicitation/create", (r, c) => elicit(only(), r.params, c.mcpReq.signal));
+  client.setRequestHandler("sampling/createMessage", (r, c) => sample(only(), r.params, c.mcpReq.signal));
   try {
     await client.connect(transport, { timeout: o.timeout });
   } catch (e) {
@@ -46,6 +57,7 @@ async function start(transport: Transport, o: { timeout: number; probeMs?: numbe
   }
   return {
     client,
+    active,
     ...(roots ? { roots } : {}),
     get session() {
       return !!transport.sessionId;

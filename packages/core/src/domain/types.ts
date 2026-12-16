@@ -132,6 +132,8 @@ export interface ToolProviderConfig {
   changedTools?: string[];
   /** Bot に見せる道具。省略はすべて */
   expose?: string[];
+  /** 提供元に Bot のモデルを使わせるか。省略は ask */
+  sampling?: "ask" | "allow" | "deny";
   /** 最後に取得を試した結果 */
   check?: { at: string; error?: string };
 }
@@ -307,6 +309,50 @@ export interface ToolApproval {
   decidedAt?: string;
 }
 
+/** 質問の項目 1 つ */
+export type QuestionField = { name: string; label: string; description?: string; required: boolean } & (
+  | { type: "text"; format?: "email" | "uri" | "date" | "date-time"; minLength?: number; maxLength?: number; default?: string }
+  | { type: "number"; integer: boolean; min?: number; max?: number; default?: number }
+  | { type: "boolean"; default?: boolean }
+  | { type: "select"; options: { value: string; label: string }[]; default?: string }
+  | { type: "multi"; options: { value: string; label: string }[]; minItems?: number; maxItems?: number; default?: string[] }
+);
+
+/** form は入力、url はそのページでの操作、model は Bot のモデルを使ってよいか */
+export type QuestionRequest =
+  | { type: "form"; message: string; fields: QuestionField[] }
+  | { type: "url"; message: string; url: string }
+  | { type: "model"; system?: string; text: string; images?: { mimeType: string; data: string }[] };
+
+/** 道具の途中で、ユーザーの答えを待っている質問。保存はしない */
+export interface ToolQuestion {
+  id: string;
+  agentId: string;
+  sessionId: string;
+  runId: string;
+  callId: string;
+  providerId: string;
+  /** 聞いている提供元の名前 */
+  from: string;
+  request: QuestionRequest;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export type QuestionAnswer = { action: "accept"; values?: Record<string, unknown> } | { action: "decline" } | { action: "cancel" };
+
+/** 提供元がモデルに頼む文章 */
+export interface ModelRequest {
+  system?: string;
+  messages: { role: "user" | "assistant"; text: string; images?: { mimeType: string; data: string }[] }[];
+  maxTokens: number;
+}
+export interface ModelReply {
+  text: string;
+  model: string;
+  truncated: boolean;
+}
+
 // ── メッセージ ──────────────────────────────────────────────
 
 export type Part =
@@ -450,6 +496,8 @@ export type RunEvent =
   | { type: "approval.requested"; runId: string; approval: ToolApproval }
   | { type: "approval.updated"; runId: string; approval: ToolApproval }
   | { type: "approval.resolved"; runId: string; approval: ToolApproval }
+  | { type: "question.asked"; runId: string; question: ToolQuestion }
+  | { type: "question.resolved"; runId: string; questionId: string }
   | { type: "message.completed"; runId: string; message: ChatMessage }
   | { type: "run.completed"; runId: string; usage: Usage }
   | { type: "run.failed"; runId: string; error: string; aborted?: boolean };

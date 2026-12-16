@@ -27,7 +27,7 @@ const cfg: ServerConfig = {
 function setup(fetchFn?: typeof fetch) {
   const authSessions = new MemoryAuthSessionStore();
   const c = createContainer(cfg, { stores: createMemoryStores(), authSessions, logger: silent, catalog: new PiModelCatalog(fetchFn) });
-  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+  const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
   // ログイン済みのセッションを直接作る（OIDC のフローは oidc.test.ts で確認）
   const login = authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {

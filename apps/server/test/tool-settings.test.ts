@@ -58,7 +58,7 @@ describe("per-bot tool settings", () => {
     await stores.models.upsert({ id: "m", providerId: "p", modelId: "m", name: "m", contextWindow: 32768, maxTokens: 1000, reasoning: false, input: ["text"] });
     await c.tools.create({ id: "fake", kind: "fake", name: "fake" });
     await c.tools.refresh("fake");
-    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
     const { token } = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
     call = async (method, path, body) => {
       const r = await app.request(path, { method, headers: { origin: ORIGIN, cookie: `${SESSION_COOKIE}=${token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

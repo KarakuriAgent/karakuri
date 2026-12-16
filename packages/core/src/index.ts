@@ -15,6 +15,8 @@ export * from "./application/skill-service.js";
 export * from "./application/tool-gate.js";
 export * from "./application/approval-service.js";
 export * from "./application/approval-judge.js";
+export * from "./application/question-service.js";
+export * from "./application/interactions.js";
 export * from "./application/config-service.js";
 export * from "./application/message-format.js";
 export * from "./application/context-window.js";

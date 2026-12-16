@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { withColors } from "./avatar";
-import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type SkillView, type ToolApproval, type ToolProviderView } from "./api";
+import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type SkillView, type ToolApproval, type ToolProviderView, type ToolQuestion } from "./api";
 
 type Toast = { id: number; kind: "info" | "error" | "success"; text: string };
 
@@ -20,6 +20,9 @@ interface AppState {
   /** 承認を待っている道具の呼び出し（すべての会話の分。古い順） */
   approvals: ToolApproval[];
   reloadApprovals(): Promise<void>;
+  /** 道具の途中で、答えを待っている質問（すべての会話の分。古い順） */
+  questions: ToolQuestion[];
+  reloadQuestions(): Promise<void>;
   loaded: boolean;
   reloadConfig(): Promise<void>;
   reloadSessions(): Promise<void>;
@@ -49,6 +52,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [bots, setBots] = useState<BotView[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [approvals, setApprovals] = useState<ToolApproval[]>([]);
+  const [questions, setQuestions] = useState<ToolQuestion[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const seq = useRef(0);
@@ -81,6 +85,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const reloadApprovals = useCallback(async () => setApprovals(await api.approvals()), []);
+  const reloadQuestions = useCallback(async () => setQuestions(await api.questions()), []);
 
   const onEvent = useCallback((fn: EventListener) => {
     listeners.current.add(fn);
@@ -112,7 +117,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (ready) {
               failures = 0;
               setBots(await withColors(await api.bots()));
-              await reloadApprovals();
+              await Promise.all([reloadApprovals(), reloadQuestions()]);
             } else if (e.event.type === "bot.state") {
               const { state } = e.event;
               setBots((cur) => cur.map((b) => (b.id === e.agentId ? { ...b, state } : b)));
@@ -125,9 +130,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
             } else if (e.event.type === "approval.resolved") {
               const { id } = e.event.approval;
               setApprovals((cur) => cur.filter((a) => a.id !== id));
+            } else if (e.event.type === "question.asked") {
+              const { question } = e.event;
+              setQuestions((cur) => [...cur.filter((q) => q.id !== question.id), question]);
+            } else if (e.event.type === "question.resolved") {
+              const { questionId } = e.event;
+              setQuestions((cur) => cur.filter((q) => q.id !== questionId));
             } else if (e.event.type === "run.completed" || e.event.type === "run.failed") {
               const { runId } = e.event;
               setApprovals((cur) => (cur.some((a) => a.runId === runId) ? cur.filter((a) => a.runId !== runId) : cur));
+              setQuestions((cur) => (cur.some((q) => q.runId === runId) ? cur.filter((q) => q.runId !== runId) : cur));
             }
             for (const fn of [...listeners.current]) fn(ready ? "ready" : (e as ServerEvent));
           }
@@ -150,7 +162,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("online", check);
     };
-  }, [loaded, me, reloadApprovals]);
+  }, [loaded, me, reloadApprovals, reloadQuestions]);
 
   const reloadSessions = useCallback(async () => setSessions(await api.sessions()), []);
 
@@ -168,8 +180,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [reloadConfig, reloadSessions, report]);
 
   const value = useMemo(
-    () => ({ me, settings, providers, models, agents, groups, toolProviders, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
-    [me, settings, providers, models, agents, groups, toolProviders, skills, bots, sessions, approvals, reloadApprovals, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
+    () => ({ me, settings, providers, models, agents, groups, toolProviders, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
+    [me, settings, providers, models, agents, groups, toolProviders, skills, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
   );
 
   return (

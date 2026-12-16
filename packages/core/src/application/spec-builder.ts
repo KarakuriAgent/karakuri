@@ -14,6 +14,7 @@ import type {
   ToolSpec,
 } from "../ports/index.js";
 import { effectiveWindow } from "./context-window.js";
+import type { Interactions } from "./interactions.js";
 import type { SkillService } from "./skill-service.js";
 import { ToolRunner } from "./tool-runner.js";
 import type { ToolGate } from "./tool-gate.js";
@@ -29,6 +30,7 @@ export interface SpecBuilderDeps {
   tools?: Pick<ToolService, "collect">;
   skills?: Pick<SkillService, "tool">;
   gate: ToolGate;
+  interactions?: Interactions;
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
   env?: Record<string, string | undefined>;
@@ -57,7 +59,7 @@ export class AgentSpecBuilder {
     const ctx: ResolveContext = { agent, model, provider, sessionId };
 
     const { ids, clock, logger } = this.deps;
-    const runner = new ToolRunner({ outputs: stores.toolOutputs, ids, clock, logger }, effectiveWindow(model, provider), this.deps.gate.open(agent.id));
+    const runner = new ToolRunner({ outputs: stores.toolOutputs, ids, clock, logger }, effectiveWindow(model, provider), this.deps.gate.open(agent.id), this.deps.interactions?.open(agent.id));
 
     return {
       agentId: agent.id,

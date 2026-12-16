@@ -3,6 +3,7 @@ import { Ban, Check, ChevronRight, CircleSlash, Hand, Loader2, MessageCircleQues
 import { api, ApiError, type ChatMessage, type ToolApproval } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, cx, Input } from "../components/ui";
+import { QuestionCard } from "./QuestionCard";
 import { argsSummary, commandOf, showArgs, skillOf, type ToolCallView } from "./toolCalls";
 
 const textOf = (parts: ChatMessage["parts"] = []) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
@@ -153,8 +154,9 @@ function Summary({ approval: { summary, reasons } }: { approval: ToolApproval })
 export function ToolCard({ call, title }: { call: ToolCallView; title?: string }) {
   const { toolProviders, report } = useApp();
   const [toggled, setOpen] = useState<boolean>();
-  const { pending, approval } = call;
-  const open = toggled ?? !!pending; // 承認待ちは最初から開く
+  const { pending, approval, question } = call;
+  const waiting = !!pending || !!question;
+  const open = toggled ?? waiting; // 返事を待つものは最初から開く
   const [full, setFull] = useState<string>();
   const [loading, setLoading] = useState(false);
   const { status } = call;
@@ -179,10 +181,10 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
   };
 
   return (
-    <div data-approval={pending?.id} className={cx("mt-2 w-fit max-w-full rounded-xl border text-[13px] sm:max-w-[85%]", pending ? "border-amber-400 dark:border-amber-600" : "border-zinc-200 dark:border-zinc-800")}>
+    <div data-waiting={pending?.id ?? question?.id} className={cx("mt-2 w-fit max-w-full rounded-xl border text-[13px] sm:max-w-[85%]", waiting ? "border-amber-400 dark:border-amber-600" : "border-zinc-200 dark:border-zinc-800")}>
       <button className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-zinc-600 dark:text-zinc-400" onClick={() => setOpen(!open)} aria-expanded={open}>
-        {pending ? (
-          <Hand className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="承認待ち" />
+        {waiting ? (
+          <Hand className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label={pending ? "承認待ち" : "答え待ち"} />
         ) : refused ? (
           <Ban className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="実行していません" />
         ) : status === "running" ? (
@@ -196,8 +198,8 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
         )}
         <span className="shrink-0 font-medium">{label}</span>
         {summary && <span className={cx("min-w-0 truncate", status === "error" && !refused ? "text-red-600 dark:text-red-400" : "text-zinc-500")}>{summary}</span>}
-        {(pending || approval) && <span className={cx("ml-auto shrink-0 pl-2 text-xs", pending || refused ? "text-amber-700 dark:text-amber-400" : "text-zinc-400")}>{pending ? "承認待ち" : MARKS[approval!.status]}</span>}
-        <ChevronRight className={cx(!pending && !approval && "ml-auto", "size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        {(waiting || approval) && <span className={cx("ml-auto shrink-0 pl-2 text-xs", waiting || refused ? "text-amber-700 dark:text-amber-400" : "text-zinc-400")}>{pending ? "承認待ち" : question ? "答え待ち" : MARKS[approval!.status]}</span>}
+        <ChevronRight className={cx(!waiting && !approval && "ml-auto", "size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
       </button>
       {open && (
         <div className="space-y-2 border-t border-zinc-200 p-3 dark:border-zinc-800">
@@ -219,6 +221,8 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
           {!pending && approval?.note && <p className="text-xs text-zinc-500 [overflow-wrap:anywhere]">{approval.status.startsWith("auto-") ? "AI の判断" : "理由"}：{approval.note}</p>}
           {pending ? (
             <Decision key={pending.id} approval={pending} />
+          ) : question ? (
+            <QuestionCard key={question.id} question={question} />
           ) : (
           <div>
             <p className="mb-1 text-xs text-zinc-500">{status === "running" ? "途中経過" : full !== undefined ? "結果の全文" : "結果"}</p>
