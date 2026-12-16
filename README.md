@@ -111,3 +111,4 @@ pnpm start
 - [docs/bot-memory.md](docs/bot-memory.md) — 構造化メッセージ・思考の設定・中期記憶の設計と測定結果
 - [docs/bot-ui.md](docs/bot-ui.md) — メインの Bot・グループ・画面の設計
 - [docs/tools.md](docs/tools.md) — 道具（ツール）の設計
+- [docs/tool-approval.md](docs/tool-approval.md) — 道具を使う前の承認と禁止の設計（未実装）

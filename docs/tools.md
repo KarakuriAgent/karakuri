@@ -215,7 +215,7 @@ interface ToolField { name: string; label: string; type: "text" | "url" | "numbe
 
 | Issue | 使うところ |
 |---|---|
-| #2 承認と禁止 | `HookProvider.beforeToolCall` と `ToolSpec.origin`。待っている時間は、道具の制限時間に含まれない |
+| #2 承認と禁止 | 包み（`ToolRunner`）と `ToolSpec.origin`。待っている時間は、道具の制限時間に含まれない。設計は [docs/tool-approval.md](tool-approval.md) |
 | #3 コマンド・#13 ファイル | `ToolBinding` に Bot ごとの設定を足す。`agentId` は今回から渡す |
 | #5 Web 検索 | 結果の中の指示に従わせない対策は #5 で行う。#1 の時点では、外の文章を読む道具がない |
 | #7 MCP | `ToolDriver` を 1 つ足す。`close` で接続を閉じる。OAuth のトークンも `tool:<ID>:` に置く |
