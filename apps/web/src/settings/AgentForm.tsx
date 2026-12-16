@@ -9,6 +9,7 @@ import { cleanCommandSettings, type CommandSettings } from "../lib/command";
 import { cleanPolicies } from "../lib/policy";
 import { closestLevel, thinkingOptions } from "../lib/thinking";
 import { AgentJudge } from "./JudgeCard";
+import { SkillPicker } from "./SkillPicker";
 import { ToolPicker } from "./ToolPicker";
 import { Button, Checkbox, Field, Input, Modal, numOrUndef, Select, Textarea } from "../components/ui";
 
@@ -55,6 +56,7 @@ export function AgentForm({
   const [temp, setTemp] = useState(String(initial?.params?.temperature ?? ""));
   const [maxTok, setMaxTok] = useState(String(initial?.params?.maxTokens ?? ""));
   const [tools, setTools] = useState(initial?.tools ?? []);
+  const [skills, setSkills] = useState(initial?.skills ?? []);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [judge, setJudge] = useState(initial?.approvalJudge ?? {});
   const [busy, setBusy] = useState(false);
@@ -94,7 +96,7 @@ export function AgentForm({
           ...(b.settings && toolProviders.find((p) => p.id === b.providerId)?.kind === "command" ? { settings: cleanCommandSettings(b.settings) } : {}),
         })),
         approvalJudge: judge.modelId !== undefined || judge.guide?.trim() ? judge : null,
-        skills: initial?.skills ?? [],
+        skills,
         ...(isBot ? { description: description.trim(), groupId, messaging } : {}),
       };
       const { updateAgent, createAgent } = isBot ? { updateAgent: api.updateBot, createAgent: api.createBot } : api;
@@ -233,7 +235,7 @@ export function AgentForm({
       </div>
       <ToolPicker value={tools} onChange={setTools} agentId={initial?.id} secrets={secrets} onSecrets={setSecrets} />
       {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
-      <div className="rounded-lg border border-dashed border-zinc-300 px-3 py-2.5 text-sm text-zinc-500 dark:border-zinc-700">スキルは今後のバージョンで設定できるようになります。</div>
+      <SkillPicker value={skills} onChange={setSkills} canRun={tools.some((b) => b.include.includes("run_command"))} />
     </Modal>
   );
 }

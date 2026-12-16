@@ -187,6 +187,48 @@ export interface AgentToolContext {
   agentId: string;
   settings: Record<string, unknown>;
   agentSecret(name: string): Promise<string | undefined>;
+  /** その Bot が選んだスキル。1 つもなければ undefined */
+  skills?: SkillAccess;
+}
+
+/** スキルのスクリプトを動かすために、コマンドに足すもの */
+export interface SkillAccess {
+  /** 選んだスキルのフォルダと、スクリプト用の Python。読むだけ */
+  readPaths: string[];
+  /** PATH の先頭に足す場所 */
+  bin?: string;
+}
+
+// ── スキル（手順書） ───────────────────────────────────
+
+export interface SkillEntry {
+  /** フォルダ名 */
+  name: string;
+  description: string;
+  dir: string;
+  /** 使えない理由。あれば Bot には渡さない */
+  error?: string;
+}
+
+export interface SkillFile {
+  path: string;
+  size: number;
+}
+
+/** スキルの置き場所。正はファイルで、呼ぶたびに読む。形とパスの検査も受け持つ */
+export interface SkillStore {
+  readonly root: string;
+  list(): Promise<SkillEntry[]>;
+  /** SKILL.md も含む */
+  files(dir: string): Promise<SkillFile[]>;
+  read(dir: string, file: string): Promise<Uint8Array>;
+  /** すべて書けたときだけ現れる。戻り値は、取り込まなかったファイル */
+  add(name: string, files: { path: string; data: Uint8Array }[]): Promise<string[]>;
+  write(dir: string, file: string, data: Uint8Array): Promise<void>;
+  deleteFile(dir: string, file: string): Promise<void>;
+  delete(dir: string): Promise<void>;
+  /** スクリプト用の Python（venv）。ユーザーが用意していなければ undefined */
+  venv(): Promise<string | undefined>;
 }
 
 export interface ToolAssessment {

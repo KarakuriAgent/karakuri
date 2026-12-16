@@ -12,6 +12,7 @@
     "@hono/node-server": "^2.1.13",
     "@karakuri/core": "workspace:*",
     "@karakuri/engine-pi": "workspace:*",
+    "@karakuri/skills-fs": "workspace:*",
     "@karakuri/store-memory": "workspace:*",
     "@karakuri/store-sqlite": "workspace:*",
     "@karakuri/tools-basic": "workspace:*",

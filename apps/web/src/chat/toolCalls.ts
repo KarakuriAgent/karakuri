@@ -91,5 +91,12 @@ export function commandOf(name: string, args: unknown): { command: string; cwd?:
   return { command: raw(command), ...(cwd ? { cwd: raw(cwd) } : {}), rest };
 }
 
+/** 手順書を読むときの、スキルと付属のファイルの名前 */
+export function skillOf(name: string, args: unknown): string | undefined {
+  if (name !== "read_skill" || !args || typeof args !== "object") return undefined;
+  const { name: skill, file } = args as Record<string, unknown>;
+  return typeof skill === "string" ? reveal([skill, ...(typeof file === "string" && file ? [file] : [])].join(" / ").slice(0, 200)) : undefined;
+}
+
 /** 引数の全体 */
 export const showArgs = (args: unknown) => reveal(JSON.stringify(args, null, 2) ?? "");

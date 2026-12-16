@@ -100,6 +100,7 @@ interface SandboxProcess {
 | **常に禁止**：karakuri のデータ（`cfg.dataDir`、`cfg.dbPath`）、karakuri のソースと `.env`、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.config/gh`、`~/Library/Keychains` | × | × |
 | それ以外（ホームの残りなど） | × | × |
 
+- スキルを選んだ Bot では、そのスキルのフォルダだけを読める。`cfg.dataDir` の禁止は、`skills` を除く中身のすべてに分かれる（[skills.md の 6 章](skills.md#6-スクリプトを動かす)）。`cfg.dataDir` を含むフォルダは、設定に指定できない
 - 「常に禁止」は、上の階層を許可しても効く（MXC の `deniedPaths` は最も優先される）。設定画面で禁止の場所そのものを選んだら、保存時に断る
 - karakuri のソースも禁止にする。書き換えられると、次の再起動で囲いの外のコードとして動くため。karakuri 自体を Bot に直させるときは、別の場所に clone する
 - 中身を読めない場所でも、名前を知っていれば、あるかどうかと大きさは分かる。「常に禁止」の場所ではそれも分からない
@@ -118,7 +119,7 @@ interface SandboxProcess {
 
 親の環境変数は渡さない。`.env` の値やモデルの API キーは、karakuri のプロセスにあっても届かない。渡すのは次だけ。
 
-- `PATH`（`/opt/homebrew/bin` とシステムの場所）、`HOME`（作業フォルダ）、`TMPDIR`、`LANG`、`TERM`、`CURL_CA_BUNDLE`（[10 章](#10-実機で確かめたこと)）
+- `PATH`（`/opt/homebrew/bin` とシステムの場所。スキル用の `.venv` があれば、その `bin` を先頭に足す）、`HOME`（作業フォルダ）、`TMPDIR`、`LANG`、`TERM`、`CURL_CA_BUNDLE`（[10 章](#10-実機で確かめたこと)）
 - Bot の設定の `env`
 
 `HOME` が作業フォルダなので、ユーザーの `~/.gitconfig` などは読まれない。

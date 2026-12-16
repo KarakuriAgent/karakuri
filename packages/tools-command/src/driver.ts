@@ -56,6 +56,8 @@ const STOP: ToolDefinition = {
 export interface CommandToolsOptions {
   /** どの設定でも触れない場所（karakuri のデータとソース） */
   protectedPaths: string[];
+  /** スキルの置き場所。protectedPaths の中にあってよい */
+  skillsDir?: string;
   workRoot?: string;
   sandbox?: CommandSandbox;
 }
@@ -67,14 +69,14 @@ interface RunArgs {
   background: boolean;
 }
 
-function parseRun(raw: unknown, s: CommandSettings): RunArgs {
+function parseRun(raw: unknown, s: CommandSettings, skillPaths: string[]): RunArgs {
   const a = (raw ?? {}) as Record<string, unknown>;
   if (typeof a.command !== "string" || !a.command.trim()) throw invalid("command に、実行するコマンドを指定してください");
   if (a.command.length > MAX_COMMAND_CHARS) throw invalid(`コマンドは ${MAX_COMMAND_CHARS} 文字までにしてください。長いものはファイルに書いてから実行してください`);
   if (a.command.includes("\0")) throw invalid("コマンドに使えない文字が入っています");
   const timeoutS = a.timeout_seconds === undefined || a.timeout_seconds === null ? DEFAULT_TIMEOUT_S : Number(a.timeout_seconds);
   if (!Number.isInteger(timeoutS) || timeoutS < 1 || timeoutS > MAX_TIMEOUT_S) throw invalid(`timeout_seconds は 1 以上 ${MAX_TIMEOUT_S} 以下の整数で指定してください`);
-  return { command: a.command, cwd: resolveCwd(a.cwd, s), timeoutS, background: a.background === true };
+  return { command: a.command, cwd: resolveCwd(a.cwd, s, skillPaths), timeoutS, background: a.background === true };
 }
 
 const statusText = (j: Job): string =>
@@ -110,7 +112,10 @@ const toDetail = (j: Job): ToolJob => ({ ...toView(j), output: j.run?.output.las
 /** コマンドの実行。囲いの中でだけ動かし、囲えないときは実行しない */
 export function commandTools(o: CommandToolsOptions): ToolDriver {
   const sandbox = o.sandbox ?? new MxcSandbox();
-  const settingsOptions = { workRoot: o.workRoot, protectedPaths: o.protectedPaths };
+  const settingsOptions = { workRoot: o.workRoot, protectedPaths: o.protectedPaths, skillsDir: o.skillsDir };
+  const runnerOptions = { sandbox, protectedPaths: o.protectedPaths, skillsDir: o.skillsDir };
+  /** 承認の判断では、スキルの中ならどこでもよい。その Bot が選んだものかは、実行するときに確かめる */
+  const anySkill = o.skillsDir ? [o.skillsDir] : [];
   const running = new Map<Running, string>();
   const jobs = new JobStore();
   const reply = (text: string) => ({ content: [{ type: "text" as const, text }] });
@@ -142,7 +147,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
       if (typeof command !== "string") return undefined;
       let at = "";
       try {
-        at = resolveCwd(cwd, s);
+        at = resolveCwd(cwd, s, anySkill);
       } catch {
         // 場所の間違いは、実行するときに Bot に伝える
       }
@@ -153,7 +158,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
         if (tool !== RUN.name) return undefined;
         const s = asSettings(settings);
         const { command, cwd } = raw as RunArgs;
-        return rememberOptions(command, resolveCwd(cwd, s), s);
+        return rememberOptions(command, resolveCwd(cwd, s, anySkill), s);
       },
       apply: (settings, change) => {
         const next = applyChange(asSettings(settings), change as CommandChange);
@@ -174,10 +179,10 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
       }
       if (tool !== RUN.name) throw invalid(`'${tool}' という道具はありません`);
       const settings = asSettings(ctx.settings);
-      const args = parseRun(raw, settings);
+      const args = parseRun(raw, settings, ctx.skills?.readPaths ?? []);
       if (args.background) {
         const job = await jobs.start(ctx.agentId, args, () =>
-          startCommand({ ...args, settings, agentSecret: ctx.agentSecret, timeoutMs: BACKGROUND_MAX_MS }, { sandbox, protectedPaths: o.protectedPaths }),
+          startCommand({ ...args, settings, agentSecret: ctx.agentSecret, skills: ctx.skills, timeoutMs: BACKGROUND_MAX_MS }, runnerOptions),
         );
         return reply(`裏で動かし始めました。job_id: ${job.id}`);
       }
@@ -188,10 +193,11 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
           ...args,
           settings,
           agentSecret: ctx.agentSecret,
+          skills: ctx.skills,
           timeoutMs: args.timeoutS * 1000,
           onOutput: () => started && ctx.onUpdate?.({ content: [{ type: "text", text: started.output.last(PROGRESS_CHARS) }] }),
         },
-        { sandbox, protectedPaths: o.protectedPaths },
+        runnerOptions,
       );
       started = p;
       running.set(p, ctx.agentId);

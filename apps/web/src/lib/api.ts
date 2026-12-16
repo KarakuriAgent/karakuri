@@ -15,6 +15,9 @@ export type BotChat = Session & { activeRunId: string | null; pending: InboxItem
 export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
 export type TestResult = { modelId: string; ok: boolean; latencyMs: number; text?: string; error?: string };
 
+export type SkillView = { name: string; description: string; tokens: number; error?: string; usedBy: string[]; scripts: boolean };
+export type SkillDetail = SkillView & { content: string; revision: string; files: { path: string; size: number }[] };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -31,11 +34,13 @@ export function redirectToLogin() {
 }
 
 async function raw(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  // フォームとファイルは、そのまま送る
+  const asIs = body instanceof FormData || body instanceof Blob;
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { ...(body !== undefined && !asIs ? { "content-type": "application/json" } : {}), ...headers },
+    body: asIs ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401) {
     redirectToLogin();
@@ -57,6 +62,7 @@ async function json<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 const enc = encodeURIComponent;
+const skillFile = (name: string, path: string) => `/v1/skills/${enc(name)}/files/${path.split("/").map(enc).join("/")}`;
 
 export const api = {
   me: () => json<Me>("GET", "/v1/me"),
@@ -100,6 +106,28 @@ export const api = {
   setToolSecret: (id: string, name: string, value: string) => json<void>("PUT", `/v1/tool-providers/${enc(id)}/secrets/${enc(name)}`, { value }),
   refreshTools: (id: string) => json<ToolProviderView>("POST", `/v1/tool-providers/${enc(id)}/refresh`),
   toolOutput: async (id: string) => (await raw("GET", `/v1/tool-outputs/${enc(id)}`)).text(),
+
+  skills: () => json<{ root: string; skills: SkillView[] }>("GET", "/v1/skills"),
+  skill: (name: string) => json<SkillDetail>("GET", `/v1/skills/${enc(name)}`),
+  createSkill: (name: string, content: string) => json<SkillDetail>("POST", "/v1/skills", { name, content }),
+  /** 項目の名前が、スキルのフォルダからの相対パスになる */
+  uploadSkill: (name: string, files: { path: string; file: File }[]) => {
+    const form = new FormData();
+    form.set("name", name);
+    for (const f of files) form.set(f.path, f.file);
+    return json<SkillDetail & { skipped: string[] }>("POST", "/v1/skills", form);
+  },
+  /** revision が今のものと違えば 409 */
+  updateSkill: (name: string, content: string, revision: string) => json<SkillDetail>("PUT", `/v1/skills/${enc(name)}`, { content, revision }),
+  deleteSkill: (name: string) => json<void>("DELETE", `/v1/skills/${enc(name)}`),
+  /** text は、文字のファイルでなければ undefined */
+  skillFile: async (name: string, path: string) => {
+    const r = await raw("GET", skillFile(name, path));
+    const isText = r.headers.get("content-type")?.startsWith("text/");
+    return { text: isText ? await r.text() : undefined, etag: r.headers.get("etag") ?? undefined };
+  },
+  putSkillFile: (name: string, path: string, data: Blob, etag?: string) => raw("PUT", skillFile(name, path), data, etag ? { "if-match": etag } : {}),
+  deleteSkillFile: (name: string, path: string) => json<void>("DELETE", skillFile(name, path)),
 
   approvals: () => json<ToolApproval[]>("GET", "/v1/approvals"),
   /** remember は approval.remember の番号 */

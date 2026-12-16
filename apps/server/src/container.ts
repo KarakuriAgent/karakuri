@@ -22,19 +22,21 @@ import {
   type Logger,
   type ModelCatalog,
   type PromptContributor,
+  SkillService,
   type Stores,
   ToolGate,
   ToolService,
   type ToolDriver,
 } from "@karakuri/core";
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
+import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools } from "@karakuri/tools-basic";
 import { commandTools } from "@karakuri/tools-command";
 import { webTools } from "@karakuri/tools-web";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
-import type { ServerConfig } from "./config.js";
+import { skillsDir, type ServerConfig } from "./config.js";
 
 export interface Container {
   logger: Logger;
@@ -46,6 +48,7 @@ export interface Container {
   bots: BotService;
   memory: MemoryService;
   tools: ToolService;
+  skills: SkillService;
   approvals: ApprovalService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
@@ -60,7 +63,7 @@ export interface ContainerOverrides {
   authSessions?: AuthSessionStore;
   /** 道具の種類。省略時は組み込みのもの */
   toolDrivers?: ToolDriver[];
-  // 将来の拡張（skills / 権限）はここに差し込む
+  // 将来の拡張はここに差し込む
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
 }
@@ -68,7 +71,8 @@ export interface ContainerOverrides {
 /** コマンドから常に隠す場所。ソースも、書き換えられると次の起動で囲いの外のコードとして動くため */
 function protectedPaths(cfg: ServerConfig): string[] {
   const db = cfg.dbPath === ":memory:" ? [] : ["", "-wal", "-shm", "-journal"].map((x) => resolve(cfg.dbPath + x));
-  return [resolve(cfg.dataDir), ...db, fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, "")];
+  // スキルを選んだ Bot では、dataDir は skills を除く中身に分かれる。鍵は、まだなくても必ず入れる
+  return [resolve(cfg.dataDir), resolve(cfg.dataDir, "master.key"), ...db, fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, "")];
 }
 
 export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): Container {
@@ -79,9 +83,12 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const engine = o.engine ?? new PiAgentEngine({ ids: randomIds });
   const catalog = o.catalog ?? new PiModelCatalog();
 
+  const skillRoot = resolve(skillsDir(cfg.dataDir));
+  const skills = new SkillService({ store: new FsSkillStore(skillRoot), stores, logger });
   const tools = new ToolService({
     stores,
-    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), commandTools({ protectedPaths: protectedPaths(cfg) })],
+    skills,
+    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
     clock: systemClock,
     logger,
   });
@@ -102,6 +109,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     clock: systemClock,
     logger,
     tools,
+    skills,
     gate,
     promptContributors: o.promptContributors ?? [],
     hookProviders: o.hookProviders ?? [],
@@ -123,5 +131,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, approvals, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, approvals, hub, seeder, auth };
 }

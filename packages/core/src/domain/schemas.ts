@@ -92,6 +92,13 @@ const toolPolicySchema = z.object({
 });
 const toolPoliciesSchema = z.record(z.string().min(1), toolPolicySchema);
 
+const skillNames = z.array(z.string().min(1).max(255)).max(500);
+export const agentSkillsSchema = z.object({ skills: skillNames });
+
+/** 形の詳しい検査は SkillStore が行う */
+export const skillCreateSchema = z.object({ name: z.string().min(1), content: z.string() });
+export const skillUpdateSchema = z.object({ content: z.string(), revision: z.string().optional() });
+
 export const agentInputSchema = z.object({
   id,
   name: z.string().min(1),
@@ -114,7 +121,8 @@ export const agentInputSchema = z.object({
     .optional(),
   /** 省略時は今の値を保ち、null で消す。modelId は、省略が共通に合わせる、null がこのエージェントと同じモデル */
   approvalJudge: z.object({ modelId: id.nullable().optional(), guide: z.string().trim().max(4000).optional() }).nullable().optional(),
-  skills: z.array(z.string()).default([]),
+  /** 省略時は今の値を保つ */
+  skills: skillNames.optional(),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
 

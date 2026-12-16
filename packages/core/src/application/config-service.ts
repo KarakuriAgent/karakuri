@@ -236,6 +236,7 @@ export class ConfigService {
     const next = await this.stores.agents.upsert({
       ...rest,
       tools,
+      skills: [...new Set(input.skills ?? prev?.skills ?? [])],
       kind,
       ...(avatar ? { avatar } : {}),
       ...(approvalJudge ? { approvalJudge } : {}),
@@ -258,6 +259,11 @@ export class ConfigService {
   async setAvatar(id: string, avatar: AgentProfile["avatar"] | null): Promise<AgentProfile> {
     const { avatar: _old, ...rest } = await this.getAgent(id);
     return this.stores.agents.upsert({ ...rest, ...(avatar ? { avatar } : {}) });
+  }
+
+  /** 使うスキルだけを変える。今はない名前も保存できる（一時的に消えただけのことがある） */
+  async setSkills(id: string, skills: string[]): Promise<AgentProfile> {
+    return this.stores.agents.upsert({ ...(await this.getAgent(id)), skills: [...new Set(skills)] });
   }
 
   async getChatAgent(): Promise<AgentProfile | undefined> {

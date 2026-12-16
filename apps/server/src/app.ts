@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -6,6 +7,7 @@ import { streamSSE } from "hono/streaming";
 import { ZodError, type ZodType } from "zod";
 import {
   agentInputSchema,
+  agentSkillsSchema,
   approvalDecisionSchema,
   MAX_AVATAR_BYTES,
   avatarColorSchema,
@@ -25,6 +27,8 @@ import {
   sessionCreateSchema,
   sessionUpdateSchema,
   settingsInputSchema,
+  skillCreateSchema,
+  skillUpdateSchema,
   toolProviderInputSchema,
   toolProviderUpdateSchema,
   toolSecretSchema,
@@ -39,6 +43,7 @@ import {
   type RunChannel,
   type RunEvent,
   type ServerEvent,
+  type SkillService,
   type ToolService,
 } from "@karakuri/core";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
@@ -49,6 +54,7 @@ export interface AppDeps {
   bots: BotService;
   memory: MemoryService;
   tools: ToolService;
+  skills: SkillService;
   approvals: ApprovalService;
   hub: EventHub;
   logger: Logger;
@@ -57,6 +63,9 @@ export interface AppDeps {
   webDir?: string;
   version: string;
 }
+
+/** 1 つのスキルの上限（20 MB）に、multipart の区切りの分を足したもの */
+const MAX_SKILL_REQUEST_BYTES = 22 * 1024 * 1024;
 
 const STATUS: Record<KarakuriError["code"], 400 | 401 | 404 | 409 | 502> = {
   invalid: 400,
@@ -189,6 +198,54 @@ export function createApp(d: AppDeps) {
   });
   app.delete("/v1/agents/:id/avatar", async (c) => {
     await d.config.setAvatar(c.req.param("id"), null);
+    return c.body(null, 204);
+  });
+
+  /** 使うスキルだけを変える */
+  app.put("/v1/agents/:id/skills", async (c) => c.json(await d.config.setSkills(c.req.param("id"), (await body(c, agentSkillsSchema)).skills)));
+
+  // ── skills ───────────────────────────────────────────
+  app.use("/v1/skills/*", bodyLimit({ maxSize: MAX_SKILL_REQUEST_BYTES, onError: () => { throw new KarakuriError("invalid", "送る量が多すぎます。1 つのスキルは合計 20 MB までです"); } }));
+  app.get("/v1/skills", async (c) => c.json(await d.skills.list()));
+  /** JSON なら SKILL.md だけ。multipart なら、name と、項目の名前を相対パスにしたファイル */
+  app.post("/v1/skills", async (c) => {
+    if (!c.req.header("content-type")?.startsWith("multipart/form-data")) {
+      const { name, content } = await body(c, skillCreateSchema);
+      return c.json(await d.skills.add(name, [{ path: "SKILL.md", data: new TextEncoder().encode(content) }]), 201);
+    }
+    const form = await c.req.formData().catch(() => {
+      throw new KarakuriError("invalid", "multipart/form-data として解釈できません");
+    });
+    let name = "";
+    const files: { path: string; data: Uint8Array }[] = [];
+    for (const [key, value] of form.entries()) {
+      if (typeof value !== "string") files.push({ path: key, data: new Uint8Array(await value.arrayBuffer()) });
+      else if (key === "name") name = value;
+    }
+    return c.json(await d.skills.add(name, files), 201);
+  });
+  app.get("/v1/skills/:name", async (c) => c.json(await d.skills.get(c.req.param("name"))));
+  app.put("/v1/skills/:name", async (c) => {
+    const { content, revision } = await body(c, skillUpdateSchema);
+    return c.json(await d.skills.update(c.req.param("name"), content, revision));
+  });
+  app.delete("/v1/skills/:name", async (c) => {
+    await d.skills.delete(c.req.param("name"));
+    return c.body(null, 204);
+  });
+  /** 版は ETag で返し、If-Match で送られたものと違えば 409 にする */
+  app.get("/v1/skills/:name/files/:path{.+}", async (c) => {
+    const f = await d.skills.readFile(c.req.param("name"), c.req.param("path"));
+    // 中身はユーザーが置いたもの。ブラウザに HTML として開かせない
+    return c.body(Buffer.from(f.data), 200, { "content-type": f.text ? "text/plain; charset=utf-8" : "application/octet-stream", "x-content-type-options": "nosniff", etag: `"${f.revision}"` });
+  });
+  app.put("/v1/skills/:name/files/:path{.+}", async (c) => {
+    const revision = c.req.header("if-match")?.replace(/^(W\/)?"(.*)"$/, "$2");
+    const r = await d.skills.writeFile(c.req.param("name"), c.req.param("path"), new Uint8Array(await c.req.arrayBuffer()), revision);
+    return c.json(r, 200, { etag: `"${r.revision}"` });
+  });
+  app.delete("/v1/skills/:name/files/:path{.+}", async (c) => {
+    await d.skills.deleteFile(c.req.param("name"), c.req.param("path"));
     return c.body(null, 204);
   });
 

@@ -68,6 +68,26 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 
 種類 `web` の `config` は、`{"engine":"searxng","url":"..."}`・`{"engine":"brave"}`（キーは `secrets/braveApiKey`）・`{"engine":"none"}`（ページの読み取りだけ）のどれかです。
 
+### スキル（手順書）
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/v1/skills` | 置き場所（`root`）と一覧（`skills`）。`tokens` は毎回の会話に足す長さ、`error` は使えない理由、`usedBy` は選んでいる Bot の名前、`scripts` はスクリプトが付いているか |
+| POST | `/v1/skills` | 追加。JSON `{"name","content"}`（`content` は `SKILL.md` の全文）か、`multipart/form-data`（下の例）。同じ名前は 409 |
+| GET / DELETE | `/v1/skills/:name` | 全文（`content`）・版（`revision`）・付属のファイル（`files`）／削除。選んでいる Bot があれば 409 |
+| PUT | `/v1/skills/:name` | `{"content","revision"?}` で `SKILL.md` を更新。`revision` が今の版と違えば 409 |
+| GET / PUT / DELETE | `/v1/skills/:name/files/<パス>` | 付属のファイルの取得・保存（中身をそのまま送る）・削除。版は `ETag`。`If-Match` を付けると、違う版なら 409 |
+| PUT | `/v1/agents/:id/skills` | `{"skills":["pdf"]}` で、使うスキルだけを変える（Bot も同じ） |
+
+Bot とエージェントの `skills` でも変えられ、省略すると今の選択を保ちます。`SKILL.md` は、先頭の `---` の間に `description` が必要です。1 ファイル 1 MB、1 つのスキルで合計 20 MB・1,000 ファイルまでです。
+
+フォルダごと追加するときは、項目の名前を相対パスにします。`.git` や `.DS_Store` のような `.` で始まるものなどは取り込まず、`skipped` で返します。
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
+  -F name=pdf -F 'SKILL.md=@pdf/SKILL.md' -F 'scripts/read.py=@pdf/scripts/read.py'
+```
+
 ### 道具の承認
 
 | メソッド | パス | 説明 |

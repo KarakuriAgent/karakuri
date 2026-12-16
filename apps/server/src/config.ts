@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LocalProviderCandidate } from "@karakuri/core";
 
+export const skillsDir = (dataDir: string) => join(dataDir, "skills");
+
 export interface ServerConfig {
   host: string;
   port: number;
@@ -63,6 +65,8 @@ export const KNOWN_LOCAL_PROVIDERS: Record<string, LocalProviderCandidate> = {
 export function loadConfig(env: Record<string, string | undefined> = process.env): ServerConfig {
   const dataDir = env.KARAKURI_DATA_DIR ?? join(homedir(), ".karakuri");
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+
+  mkdirSync(skillsDir(dataDir), { recursive: true, mode: 0o700 }); // 最初は空。ユーザーが後から足す
 
   const secretKeyB64 = env.KARAKURI_SECRET_KEY ?? readOrCreate(join(dataDir, "master.key"), () => randomBytes(32).toString("base64"));
   const secretKey = Buffer.from(secretKeyB64, "base64");

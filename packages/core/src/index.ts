@@ -8,6 +8,7 @@ export * from "./application/spec-builder.js";
 export * from "./application/tool-runner.js";
 export * from "./application/tool-service.js";
 export * from "./application/tool-policy.js";
+export * from "./application/skill-service.js";
 export * from "./application/tool-gate.js";
 export * from "./application/approval-service.js";
 export * from "./application/approval-judge.js";

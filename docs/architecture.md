@@ -11,6 +11,7 @@ packages/
   tools-basic/   設定のいらない組み込みの道具（現在時刻）
   tools-web/     Web 検索（SearXNG・Brave Search）とページの読み取り
   tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行。macOS のみ）
+  skills-fs/     スキル（手順書）をフォルダから読み書きする
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
   store-memory/  テスト用のインメモリ実装
 apps/
@@ -20,7 +21,7 @@ apps/
 
 ## 依存の向き
 
-依存の向きは `server → (engine-pi | store-* | tools-*) → core` の一方向だけです。
+依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs) → core` の一方向だけです。
 
 - `packages/core` は `pi-agent-core` や `pi-ai` を import しません
 - 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
@@ -36,11 +37,12 @@ apps/
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
 | `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`） | MCP、Home Assistant など |
 | `CommandSandbox`（コマンドの囲い） | `MxcSandbox`（macOS の Seatbelt。専用の子プロセスで動かす） | VM、Linux など |
-| `PromptContributor` | なし | skills の一覧、長期記憶など |
+| `SkillStore`（スキルの置き場所） | `FsSkillStore`（`packages/skills-fs`。`~/.karakuri/skills` のフォルダ） | |
+| `PromptContributor` | なし | 長期記憶など |
 | `HookProvider` | なし | ツール実行の記録など（承認と禁止は、フックではなく `ToolGate` が道具の包みの中で行う） |
 | 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |
 
-拡張は `createContainer(cfg, { toolDrivers, promptContributors, hookProviders })` で差し込み、道具は、種類（`ToolDriver`）からユーザーが提供元を登録し、`AgentProfile.tools` でエージェントごとに選びます。`AgentProfile.skills` は未実装です（Bot 間の `message_agent` のように設定の割り当てに依らないものは実行時に追加します）。
+拡張は `createContainer(cfg, { toolDrivers, promptContributors, hookProviders })` で差し込み、道具は、種類（`ToolDriver`）からユーザーが提供元を登録し、`AgentProfile.tools` でエージェントごとに選びます。スキルは `AgentProfile.skills` で選び、1 つでもあれば `SkillService` が道具 `read_skill` を足します（Bot 間の `message_agent` と同じく、提供元を持たない道具です）。
 
 ## 関連する設計ドキュメント
 
@@ -49,3 +51,4 @@ apps/
 - [docs/tools.md](tools.md) — 道具（ツール）の設計
 - [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
 - [docs/command-execution.md](command-execution.md) — コマンド実行の設計
+- [docs/skills.md](skills.md) — スキル（手順書）の設計

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { withColors } from "./avatar";
-import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type ToolApproval, type ToolProviderView } from "./api";
+import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type SkillView, type ToolApproval, type ToolProviderView } from "./api";
 
 type Toast = { id: number; kind: "info" | "error" | "success"; text: string };
 
@@ -12,6 +12,9 @@ interface AppState {
   agents: AgentProfile[];
   groups: BotGroup[];
   toolProviders: ToolProviderView[];
+  skills: SkillView[];
+  /** スキルの置き場所 */
+  skillsRoot: string;
   bots: BotView[];
   sessions: Session[];
   /** 承認を待っている道具の呼び出し（すべての会話の分。古い順） */
@@ -42,6 +45,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [groups, setGroups] = useState<BotGroup[]>([]);
   const [toolProviders, setToolProviders] = useState<ToolProviderView[]>([]);
+  const [skills, setSkills] = useState<{ root: string; skills: SkillView[] }>({ root: "", skills: [] });
   const [bots, setBots] = useState<BotView[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [approvals, setApprovals] = useState<ToolApproval[]>([]);
@@ -65,13 +69,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const reloadConfig = useCallback(async () => {
-    const [s, p, m, a, g, b, t] = await Promise.all([api.settings(), api.providers(), api.models(), api.agents(), api.groups(), api.bots(), api.toolProviders()]);
+    const [s, p, m, a, g, b, t, k] = await Promise.all([api.settings(), api.providers(), api.models(), api.agents(), api.groups(), api.bots(), api.toolProviders(), api.skills()]);
     setSettings(s);
     setProviders(p);
     setModels(m);
     setAgents(await withColors(a));
     setGroups(g);
     setToolProviders(t);
+    setSkills(k);
     setBots(await withColors(b));
   }, []);
 
@@ -163,8 +168,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [reloadConfig, reloadSessions, report]);
 
   const value = useMemo(
-    () => ({ me, settings, providers, models, agents, groups, toolProviders, bots, sessions, approvals, reloadApprovals, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
-    [me, settings, providers, models, agents, groups, toolProviders, bots, sessions, approvals, reloadApprovals, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
+    () => ({ me, settings, providers, models, agents, groups, toolProviders, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
+    [me, settings, providers, models, agents, groups, toolProviders, skills, bots, sessions, approvals, reloadApprovals, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
   );
 
   return (

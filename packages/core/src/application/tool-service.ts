@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
 import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
-import type { Clock, Logger, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
+import type { Clock, Logger, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
 
@@ -29,6 +29,8 @@ export interface ToolServiceDeps {
   drivers: ToolDriver[];
   clock: Clock;
   logger: Logger;
+  /** Bot が選んだスキルのために、道具に足すもの */
+  skills?: { access(agent: AgentProfile): Promise<SkillAccess | undefined> };
 }
 
 /** 道具の提供元の管理と、Bot に渡す道具の組み立て */
@@ -223,10 +225,13 @@ export class ToolService {
             // 実行中に設定が変わることがあるので、呼ばれた時点のものを使う
             const now = await this.d.stores.toolProviders.get(p.id);
             if (!now?.enabled || now.kind !== p.kind) throw invalid("この道具は今は使えません");
+            const bot = await this.d.stores.agents.get(agent.id);
+            const skills = bot && (await this.d.skills?.access(bot));
             return driver.execute(this.runtime(now), name, args, {
               ...ctx,
               agentId: agent.id,
-              settings: (await this.d.stores.agents.get(agent.id))?.tools.find((b) => b.providerId === p.id)?.settings ?? {},
+              settings: bot?.tools.find((b) => b.providerId === p.id)?.settings ?? {},
+              ...(skills ? { skills } : {}),
               agentSecret: (n) => this.d.stores.secrets.get(agentSecretRef(agent.id, n)),
             });
           },

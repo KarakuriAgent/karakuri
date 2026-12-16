@@ -24,6 +24,7 @@ const app = createApp({
   bots: c.bots,
   memory: c.memory,
   tools: c.tools,
+  skills: c.skills,
   approvals: c.approvals,
   hub: c.hub,
   logger,

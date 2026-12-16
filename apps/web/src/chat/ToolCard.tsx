@@ -3,7 +3,7 @@ import { Ban, Check, ChevronRight, CircleSlash, Hand, Loader2, MessageCircleQues
 import { api, ApiError, type ChatMessage, type ToolApproval } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, cx, Input } from "../components/ui";
-import { argsSummary, commandOf, showArgs, type ToolCallView } from "./toolCalls";
+import { argsSummary, commandOf, showArgs, skillOf, type ToolCallView } from "./toolCalls";
 
 const textOf = (parts: ChatMessage["parts"] = []) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 const pre = "max-h-80 overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere] dark:bg-zinc-900";
@@ -158,14 +158,14 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
   const [full, setFull] = useState<string>();
   const [loading, setLoading] = useState(false);
   const { status } = call;
-  const label = title ?? toolProviders.flatMap((p) => p.tools).find((t) => t.callName === call.name)?.label ?? call.name;
+  const label = title ?? (call.name === "read_skill" ? "手順書を読む" : undefined) ?? toolProviders.flatMap((p) => p.tools).find((t) => t.callName === call.name)?.label ?? call.name;
   const text = textOf(call.content);
   const images = (call.content ?? []).filter((p) => p.type === "image");
   const args = pending ? pending.args : call.args; // 承認するのは、実際に実行する値
   const hasArgs = !!args && typeof args === "object" && Object.keys(args).length > 0;
   const command = commandOf(call.name, args);
   const refused = status === "error" && !!approval && approval.status !== "approved" && approval.status !== "auto-approved";
-  const summary = refused ? approval!.note : status === "error" ? text.trim().split("\n")[0] : status === "missing" ? "結果がありません" : argsSummary(args);
+  const summary = refused ? approval!.note : status === "error" ? text.trim().split("\n")[0] : status === "missing" ? "結果がありません" : (skillOf(call.name, args) ?? argsSummary(args));
 
   const loadFull = async () => {
     setLoading(true);

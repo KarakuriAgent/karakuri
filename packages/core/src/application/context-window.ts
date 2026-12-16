@@ -22,6 +22,20 @@ export function estimateTokens(s: string): number {
   return Math.ceil(ascii / 4) + (s.length - ascii);
 }
 
+/** start から、見積もりが maxTokens に収まるところまで。近くに行の境目があればそこで切る */
+export function sliceText(text: string, start: number, maxTokens: number): { text: string; end: number } {
+  const isLow = (i: number) => i < text.length && text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff;
+  if (isLow(start)) start++;
+  let end = start;
+  for (let used = 0; end < text.length && (used += text.charCodeAt(end) < 128 ? 0.25 : 1) <= maxTokens; ) end++;
+  if (end < text.length) {
+    const line = text.lastIndexOf("\n", end - 1) + 1;
+    if (line > start + (end - start) * 0.8) end = line;
+    else if (isLow(end)) end--;
+  }
+  return { text: text.slice(start, end), end };
+}
+
 /** 切り詰めの基準にするコンテキスト長 */
 export const effectiveWindow = (model: ModelConfig, provider: ProviderConfig) =>
   isLoopback(provider.baseUrl) ? Math.min(model.contextWindow, LOCAL_WINDOW) : model.contextWindow;

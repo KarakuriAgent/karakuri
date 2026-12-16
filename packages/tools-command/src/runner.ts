@@ -1,9 +1,9 @@
 // Bot の設定から囲いの条件を組み立てて、コマンドを 1 つ動かす
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { invalid } from "@karakuri/core";
+import { invalid, type SkillAccess } from "@karakuri/core";
 import { OutputCapture, SecretMasker, type Secret } from "./output.js";
 import type { CommandSandbox, OutputStream } from "./sandbox.js";
 import { isInside, userSecretPaths, type CommandSettings } from "./settings.js";
@@ -15,6 +15,7 @@ const CA_BUNDLE = `${HOMEBREW}/etc/ca-certificates/cert.pem`;
 export interface RunnerOptions {
   sandbox: CommandSandbox;
   protectedPaths: string[];
+  skillsDir?: string;
 }
 
 export interface RunRequest {
@@ -23,6 +24,7 @@ export interface RunRequest {
   settings: CommandSettings;
   agentSecret(name: string): Promise<string | undefined>;
   timeoutMs: number;
+  skills?: SkillAccess;
   onOutput?(): void;
 }
 
@@ -33,7 +35,7 @@ export interface Running {
 }
 
 /** 実際に動かす場所。囲いの中で読める場所に限る */
-export function resolveCwd(raw: unknown, s: CommandSettings): string {
+export function resolveCwd(raw: unknown, s: CommandSettings, skillPaths: string[] = []): string {
   if (raw !== undefined && raw !== null && typeof raw !== "string") throw invalid("cwd は文字で指定してください");
   let real: string;
   try {
@@ -42,7 +44,7 @@ export function resolveCwd(raw: unknown, s: CommandSettings): string {
   } catch {
     throw invalid(raw ? `cwd のフォルダが見つかりません: ${raw}` : `作業フォルダが見つかりません: ${s.workDir}`);
   }
-  if (![s.workDir, ...s.writePaths, ...s.readPaths].some((p) => isInside(real, p))) throw invalid(`cwd は、使えるフォルダの中にしてください: ${raw}`);
+  if (![s.workDir, ...s.writePaths, ...s.readPaths, ...skillPaths].some((p) => isInside(real, p))) throw invalid(`cwd は、使えるフォルダの中にしてください: ${raw}`);
   return real;
 }
 
@@ -58,9 +60,31 @@ async function unchanged(paths: string[]): Promise<string[]> {
 /** リンクをたどる前と後の両方を禁止にする */
 const bothForms = async (paths: string[]) => [...new Set((await Promise.all(paths.map(async (p) => [p, await realpath(p).catch(() => p)]))).flat())];
 
+/**
+ * スキルを読ませるために、置き場所を含む禁止の場所を「置き場所を除く中身のすべて」に分ける。
+ * ここで並べた後にできたファイルは入らないが、許可していない場所は、囲いの既定で読めない。
+ */
+async function exceptSkills(paths: string[], skillsDir: string): Promise<string[]> {
+  const split = async (p: string): Promise<string[]> => {
+    if (!isInside(skillsDir, p)) return [p];
+    if (isInside(p, skillsDir)) return [];
+    return (await Promise.all((await readdir(p)).map((n) => split(join(p, n))))).flat();
+  };
+  // リンクの形のままだと丸ごと禁止に戻るので、たどった先だけで比べる
+  return (await Promise.all(paths.map(async (p) => {
+    const real = await realpath(p).catch(() => p);
+    return isInside(skillsDir, real) ? split(real) : [p];
+  }))).flat();
+}
+
 export async function startCommand(r: RunRequest, o: RunnerOptions): Promise<Running> {
   const s = r.settings;
   const [writePaths, readPaths] = [await unchanged([s.workDir, ...s.writePaths]), await unchanged(s.readPaths)];
+  const skillPaths = r.skills?.readPaths ?? [];
+  const skillsDir = skillPaths.length && o.skillsDir ? await realpath(o.skillsDir) : undefined;
+  // 保存した後で、データの置き場所を変えたとき
+  const wide = skillsDir && [...writePaths, ...readPaths].find((p) => isInside(skillsDir, p));
+  if (wide) throw invalid(`karakuri のデータを含むフォルダが、使えるフォルダに入っています。Bot の設定から外してください: ${wide}`);
   const secrets: Secret[] = [];
   const own: Record<string, string> = {};
   for (const e of s.env) {
@@ -69,7 +93,8 @@ export async function startCommand(r: RunRequest, o: RunnerOptions): Promise<Run
     own[e.name] = value;
     if (e.secret) secrets.push({ name: e.name, value });
   }
-  const denyPaths = await bothForms([...o.protectedPaths, ...userSecretPaths()]);
+  const protectedPaths = skillsDir ? await exceptSkills(o.protectedPaths, skillsDir) : o.protectedPaths;
+  const denyPaths = await bothForms([...protectedPaths, ...userSecretPaths()]);
 
   const temp = await realpath(await mkdtemp(join(tmpdir(), "karakuri-run-")));
   const cleanup = () => rm(temp, { recursive: true, force: true }).catch(() => {});
@@ -91,11 +116,11 @@ export async function startCommand(r: RunRequest, o: RunnerOptions): Promise<Run
           TERM: "dumb",
           ...(existsSync(CA_BUNDLE) ? { CURL_CA_BUNDLE: CA_BUNDLE } : {}),
           ...own,
-          PATH: `${HOMEBREW}/bin:${HOMEBREW}/sbin:/usr/bin:/bin:/usr/sbin:/sbin`,
+          PATH: `${r.skills?.bin ? `${r.skills.bin}:` : ""}${HOMEBREW}/bin:${HOMEBREW}/sbin:/usr/bin:/bin:/usr/sbin:/sbin`,
           HOME: s.workDir,
           TMPDIR: temp,
         },
-        readPaths: [HOMEBREW, ...readPaths],
+        readPaths: [HOMEBREW, ...readPaths, ...skillPaths],
         writePaths: [...writePaths, temp],
         denyPaths,
         network: s.network,

@@ -3,7 +3,8 @@ import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateTokens, type ToolProviderRuntime } from "@karakuri/core";
-import { isPublicAddress, sliceText, webTools } from "../src/index.js";
+import { sliceText } from "@karakuri/core";
+import { isPublicAddress, webTools } from "../src/index.js";
 
 let server: Server;
 let base: string;

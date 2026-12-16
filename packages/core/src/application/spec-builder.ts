@@ -14,6 +14,7 @@ import type {
   ToolSpec,
 } from "../ports/index.js";
 import { effectiveWindow } from "./context-window.js";
+import type { SkillService } from "./skill-service.js";
 import { ToolRunner } from "./tool-runner.js";
 import type { ToolGate } from "./tool-gate.js";
 import type { ToolService } from "./tool-service.js";
@@ -26,6 +27,7 @@ export interface SpecBuilderDeps {
   clock: Clock;
   logger: Logger;
   tools?: Pick<ToolService, "collect">;
+  skills?: Pick<SkillService, "tool">;
   gate: ToolGate;
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
@@ -84,7 +86,9 @@ export class AgentSpecBuilder {
   private async collectTools(agent: AgentProfile, extra: ToolSpec[] = []): Promise<ToolSpec[]> {
     const names = new Set(extra.map((t) => t.name));
     const selected = (await this.deps.tools?.collect(agent)) ?? [];
-    return [...extra, ...selected.filter((t) => !names.has(t.name))];
+    const tools = [...extra, ...selected.filter((t) => !names.has(t.name))];
+    const skill = await this.deps.skills?.tool(agent, tools.some((t) => t.name === "run_command"));
+    return skill && !tools.some((t) => t.name === skill.name) ? [...tools, skill] : tools;
   }
 
   private async collectHooks(ctx: ResolveContext): Promise<RunHooks> {

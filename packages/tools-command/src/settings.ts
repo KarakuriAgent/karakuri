@@ -52,6 +52,8 @@ export interface SettingsOptions {
   workRoot?: string;
   /** どの設定でも触れない場所 */
   protectedPaths: string[];
+  /** スキルの置き場所。この上の階層も指定できない（スキルを動かせてしまい、データの新しいファイルも読めるため） */
+  skillsDir?: string;
 }
 
 /** 囲いでも常に禁止にする、ユーザーの秘密の置き場所 */
@@ -80,6 +82,7 @@ async function folder(raw: string, o: SettingsOptions): Promise<string> {
   }
   const home = await realpath(homedir());
   if (real === "/" || isInside(home, real)) throw invalid(`範囲が広すぎるため、指定できません: ${raw}`);
+  if (o.skillsDir && isInside(await realpath(o.skillsDir).catch(() => o.skillsDir!), real)) throw invalid(`karakuri のデータを含むフォルダなので、指定できません: ${raw}`);
   for (const x of [...o.protectedPaths, ...userSecretPaths()]) {
     if (isInside(real, await realpath(x).catch(() => x))) throw invalid(`常に禁止している場所なので、指定できません: ${raw}`);
   }
