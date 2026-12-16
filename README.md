@@ -2,7 +2,7 @@
 
 自分専用の AI エージェントを自分のマシンで動かすためのアプリです。API サーバーと、PC・スマホの両方から使える Web 画面で構成されています。
 
-現在開発中のため、使える道具（ツール）はまだ現在時刻の確認・Web 検索・ページの読み取り・コマンドの実行（macOS のみ。決めたフォルダの中だけ）で、MCP などは未実装です。今後の予定は [GitHub Issues](https://github.com/KarakuriAgent/karakuri/issues) で管理しています。
+現在開発中のため、使える道具（ツール）はまだ現在時刻の確認・Web 検索・ページの読み取り・コマンドの実行（macOS のみ）で、MCP などは未実装です。今後の予定は [GitHub Issues](https://github.com/KarakuriAgent/karakuri/issues) で管理しています。
 
 ## できること
 
@@ -27,7 +27,9 @@
 
 - 使う道具を、Bot の編集画面で 1 つずつ選べます（「現在時刻」は最初から入っています。追加や無効化は設定の「道具」から）
 - Web を検索し、ページの本文を読めます。検索の提供元は、自分で立てた SearXNG か Brave Search から選べます（[設定のしかた](docs/setup.md#web-検索を使う)）
+- Mac の上でコマンドを実行できます。読み書きできるのは Bot ごとの専用フォルダと、自分で足したフォルダだけです。時間のかかるものは裏で動かせます（[設定のしかた](docs/setup.md#コマンドを実行させる)）
 - 道具ごとに「許可・自動・承認が必要・禁止」を選べます。「自動」では別の AI が使う直前に判定し（判定の AI と目安は、共通と Bot ごとに設定できます）、「承認が必要」では会話のカードで許可か拒否を選びます
+- 承認のカードには、何をしようとしているかの AI の要約が付きます。「今後も許可・拒否」で登録したり、決める前に AI に質問したりもできます
 - 道具の実行中・結果・失敗は会話にカードで表示され、開くと引数と結果を読めます
 - 長い結果は、モデルには一部だけを渡して応答が重くなるのを防ぎます（全文は画面で読めます）
 
@@ -115,4 +117,4 @@ pnpm start
 - [docs/tools.md](docs/tools.md) — 道具（ツール）の設計
 - [docs/tool-approval.md](docs/tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
 - [docs/web-tools.md](docs/web-tools.md) — Web 検索とページの読み取りの設計
-- [docs/command-execution.md](docs/command-execution.md) — コマンド実行の設計（一部実装済み）
+- [docs/command-execution.md](docs/command-execution.md) — コマンド実行の設計

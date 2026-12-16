@@ -10,6 +10,7 @@ packages/
   engine-pi/     AgentEngine / ModelCatalog の pi 実装（pi-agent-core + pi-ai）
   tools-basic/   設定のいらない組み込みの道具（現在時刻）
   tools-web/     Web 検索（SearXNG・Brave Search）とページの読み取り
+  tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行。macOS のみ）
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
   store-memory/  テスト用のインメモリ実装
 apps/
@@ -33,8 +34,9 @@ apps/
 | `AgentEngine` | `PiAgentEngine`（1 実行ごとに `Agent` を作り、状態を持たない） | 別エンジン |
 | `ModelCatalog` | `PiModelCatalog`（`pi-ai` のカタログ + `/models` の探索） | |
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
-| `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`） | MCP、Home Assistant など |
-| `PromptContributor` | なし | skills の一覧、長期記憶など |
+| `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`） | MCP、Home Assistant など |
+| `CommandSandbox`（コマンドの囲い） | `MxcSandbox`（macOS の Seatbelt。専用の子プロセスで動かす） | VM、Linux など |
+| `PromptContributor` | `commandPrompt`（使えるフォルダなどを Bot に伝える） | skills の一覧、長期記憶など |
 | `HookProvider` | なし | ツール実行の記録など（承認と禁止は、フックではなく `ToolGate` が道具の包みの中で行う） |
 | 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |
 
@@ -46,3 +48,4 @@ apps/
 - [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計
 - [docs/tools.md](tools.md) — 道具（ツール）の設計
 - [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
+- [docs/command-execution.md](command-execution.md) — コマンド実行の設計

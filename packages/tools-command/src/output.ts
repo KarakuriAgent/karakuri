@@ -1,7 +1,6 @@
 // 出力の処理：秘密の値の置き換えと、長い出力の間引き（純粋な処理のみ）
 
-/** これより短い値は、無関係な文字まで消えるので置き換えない */
-export const MIN_SECRET_CHARS = 8;
+import { MIN_SECRET_CHARS } from "./catalog.js";
 
 export interface Secret {
   name: string;

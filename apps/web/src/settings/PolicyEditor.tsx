@@ -105,6 +105,9 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
           <button type="button" className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline dark:text-blue-400" onClick={add}>
             <Plus className="size-3.5" /> 条件を追加
           </button>
+          {tool.name === "run_command" && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">コマンドは、ここの条件で許可しないでください（「ls *」は「ls; rm -rf .」にも当てはまります）。下の「コマンドの設定」なら、1 つずつに分けて確かめます。</p>
+          )}
           <p className="text-xs text-zinc-500">いくつも当てはまるときは、一番厳しいものになります。引数が省略されて判断できないときも、厳しい方になります。</p>
         </div>
       )}

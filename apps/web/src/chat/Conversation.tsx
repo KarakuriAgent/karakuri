@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { AlertTriangle, ArrowDown, Hand, Loader2, Menu, MoreHorizontal, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowDown, Hand, Loader2, Menu, MoreHorizontal, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { cx } from "../components/ui";
 import { accentOf } from "../lib/avatar";
@@ -18,6 +18,8 @@ export interface ConversationProps {
   onAgent(): void;
   /** 名前の下に一時的に出す説明 */
   note?: string;
+  /** 名前の下に出し、押すと詳しく見られるもの */
+  status?: { label: string; onClick(): void };
   /** 右上のメニュー */
   menu: { label: string; icon: LucideIcon; danger?: boolean; onClick(): void }[];
   info?: string;
@@ -138,6 +140,14 @@ export function Conversation(p: ConversationProps) {
             <Avatar agent={p.agent} working={p.running} className="size-14 text-2xl" />
             <span className="relative -mt-1.5 max-w-full truncate rounded-full bg-zinc-200/90 px-3 py-0.5 text-[13px] font-medium backdrop-blur dark:bg-[#34383c]/90">{p.agent.name}</span>
             {p.note && <span className="mt-1 animate-pulse text-xs text-zinc-500">{p.note}</span>}
+          </button>
+        )}
+        {p.agent && p.status && (
+          <button
+            className={cx("absolute left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-zinc-200/90 px-3 py-1 text-xs text-zinc-700 backdrop-blur hover:bg-zinc-300 dark:bg-[#34383c]/90 dark:text-zinc-300 dark:hover:bg-[#44484c]", p.note ? "top-[7.25rem]" : "top-[5.75rem]")}
+            onClick={p.status.onClick}
+          >
+            <SquareTerminal className="size-3.5" /> {p.status.label}
           </button>
         )}
         <div className="relative">

@@ -1,8 +1,8 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings, ToolAction, ToolApproval, ToolBinding, ToolField, ToolPolicy, ToolProviderView } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolPolicy, ToolProviderView } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolPolicy, ToolProviderView };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolPolicy, ToolProviderView };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
@@ -88,6 +88,10 @@ export const api = {
   updateAgent: (id: string, a: AgentBody) => json<AgentProfile>("PUT", `/v1/agents/${enc(id)}`, a),
   deleteAgent: (id: string) => json<void>("DELETE", `/v1/agents/${enc(id)}`),
 
+  /** 道具に渡す秘密の値が、保存済みか。値は返らない */
+  agentSecrets: (id: string) => json<{ name: string; saved: boolean }[]>("GET", `/v1/agents/${enc(id)}/tool-secrets`),
+  setAgentSecret: (id: string, name: string, value: string) => json<void>("PUT", `/v1/agents/${enc(id)}/tool-secrets/${enc(name)}`, { value }),
+
   toolKinds: () => json<ToolKind[]>("GET", "/v1/tool-kinds"),
   toolProviders: () => json<ToolProviderView[]>("GET", "/v1/tool-providers"),
   createToolProvider: (p: Pick<ToolProviderView, "id" | "kind" | "name" | "config">) => json<ToolProviderView>("POST", "/v1/tool-providers", p),
@@ -117,6 +121,10 @@ export const api = {
   abortBot: (id: string) => json<{ aborted: boolean }>("POST", `/v1/bots/${enc(id)}/chat/abort`),
   readBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/read`),
   resetBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/reset`),
+
+  jobs: (bot: string) => json<ToolJob[]>("GET", `/v1/bots/${enc(bot)}/jobs`),
+  job: (bot: string, id: string) => json<ToolJob>("GET", `/v1/bots/${enc(bot)}/jobs/${enc(id)}`),
+  stopJob: (bot: string, id: string) => json<ToolJob>("POST", `/v1/bots/${enc(bot)}/jobs/${enc(id)}/stop`),
 
   memory: (bot: string) => json<MemoryItem[]>("GET", `/v1/bots/${enc(bot)}/memory`),
   addMemory: (bot: string, b: { text: string; due?: string }) => json<MemoryItem>("POST", `/v1/bots/${enc(bot)}/memory`, b),

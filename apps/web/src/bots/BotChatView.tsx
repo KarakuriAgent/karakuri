@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Brain, Clock, Pencil, RotateCcw } from "lucide-react";
+import { Brain, Clock, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingLabel } from "../lib/thinking";
 import { Conversation } from "../chat/Conversation";
 import { AgentForm } from "../settings/AgentForm";
+import { JobsPanel, useJobs } from "./JobsPanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { useBotChat } from "./useBotChat";
 
@@ -25,8 +26,10 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
   const bot = bots.find((b) => b.id === botId)!;
   const model = models.find((m) => m.id === bot.modelId);
   const chat = useBotChat(botId);
-  const [panel, setPanel] = useState<"edit" | "memory" | null>(null);
+  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | null>(null);
   const visible = useVisible();
+  const jobs = useJobs(bot, visible);
+  const runningJobs = jobs.list.filter((j) => j.status === "running").length;
 
   const unread = bot.state.unread && visible && !chat.loading;
   useEffect(() => {
@@ -67,8 +70,10 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
         onAgent={() => setPanel("edit")}
         info={`${groups.find((g) => g.id === bot.groupId)?.name} · ${model?.name ?? bot.modelId} · 思考 ${thinkingLabel(model, closestLevel(model, bot.thinkingLevel))}`}
         note={chat.organizing ? "記憶を整理しています…" : undefined}
+        status={runningJobs ? { label: `裏で ${runningJobs} 件のコマンドを実行中`, onClick: () => setPanel("jobs") } : undefined}
         menu={[
           { label: "今やっていること", icon: Brain, onClick: () => setPanel("memory") },
+          ...(jobs.list.length ? [{ label: "裏のコマンド", icon: SquareTerminal, onClick: () => setPanel("jobs") }] : []),
           { label: "Bot を編集", icon: Pencil, onClick: () => setPanel("edit") },
           { label: "会話をリセット", icon: RotateCcw, danger: true, onClick: () => void reset() },
         ]}
@@ -86,6 +91,7 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
         }}
       />
       {panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}
+      {panel === "jobs" && <JobsPanel bot={bot} jobs={jobs.list} reload={jobs.reload} onClose={() => setPanel(null)} />}
       {panel === "memory" && <MemoryPanel bot={bot} onClose={() => setPanel(null)} />}
     </>
   );

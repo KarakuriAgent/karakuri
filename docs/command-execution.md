@@ -1,6 +1,6 @@
 # 設計：コマンド実行
 
-状態：コマンドの実行（4〜7 章）と承認カードの拡張は実装済み。設定と、裏の処理の画面は未実装。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
+状態：実装済み。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
 
 [MXC](https://github.com/microsoft/mxc) 1.2.0 の囲いは、実機（macOS 27.2、Node.js 26）で確かめた。結果は [10 章](#10-実機で確かめたこと)。
 
@@ -244,18 +244,13 @@ assess?(tool: string, args: unknown, settings: Record<string, unknown>): { atLea
 - **`curl` だけ、一部のサイト（`example.com`）の証明書を確かめられない。** 囲いの中では macOS の証明書の仕組みに届かないため。`/opt/homebrew/etc/ca-certificates/cert.pem` があれば `CURL_CA_BUNDLE` に渡す。なければ一部のサイトで失敗する
 - **unbash は `sh -c '…'` の中、`sh` に渡すヒアドキュメントの中、`find -exec` の中を、別のコマンドとしては返さない。** 7 章のとおり自分でたどる。`r\m -r'f'` のような書き方は `rm -rf` として読める
 
-残り：brew で入れたほかの道具は、使うときに確かめる。
+残り：brew で入れたほかの道具は、使うときに確かめる。 MXC の利用状況の送信（telemetry）は、公式の README によると Windows だけで、macOS では何も送らない。
 
-## 11. 作る順番
+## 11. テスト
 
-1. 10 章の表を、macOS でだけ動くテストにする（MXC の版を上げるときに必ず通す）
-2. core：`ToolBinding.settings`、`parseBinding`、`assess`、`releaseAgent`、`agent:<ID>:env:` の秘密。承認カードの拡張（[tool-approval.md の 11 章](tool-approval.md#11-承認カードの拡張)）
-3. `packages/tools-command`：MXC の囲い、`run_command`、秘密の置き換え、危険の判定
-4. 裏での実行と API
-5. 画面：Bot の編集画面の設定、動いている処理の一覧、承認カード
-6. 実際の Bot で確認。README、`docs/api.md`、`docs/architecture.md`、`docs/setup.md` を更新
+MXC の版を上げるときは、必ず macOS で `pnpm test` を通す。`packages/tools-command/test/sandbox.test.ts` が、10 章の主な項目を本物の囲いで確かめる（ほかの OS では飛ばす）。インターネットへの接続と、`open` での脱出は、テストに入れていないので手で確かめる。
 
-テストで確かめること（囲いは偽物に差し替える）：
+囲いを偽物に差し替えて確かめること：
 
 - 囲いが使えないとき、コマンドは実行されず、Bot は返事をする
 - 区切れて届いた秘密の値も置き換わり、途中経過・結果・全文・API のどこにも出ない

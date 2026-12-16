@@ -243,6 +243,9 @@ importers:
       '@karakuri/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@karakuri/tools-command':
+        specifier: workspace:*
+        version: link:../../packages/tools-command
       '@tailwindcss/vite':
         specifier: ^4.3.5
         version: 4.3.5(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))

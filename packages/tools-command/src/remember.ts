@@ -1,6 +1,7 @@
 // 承認のカードの「今後許可・今後拒否」で、登録できる候補を作る
-import { analyze, baseName, dangerLabel, INTERPRETERS, SHELLS, type Piece } from "./analyze.js";
-import type { CommandRule, CommandSettings, DangerKind } from "./settings.js";
+import { analyze, baseName, type Piece } from "./analyze.js";
+import { DANGER_LABELS, INTERPRETERS, SHELLS, type DangerKind } from "./catalog.js";
+import type { CommandRule, CommandSettings } from "./settings.js";
 
 export type CommandChange = { rule: CommandRule } | { danger: DangerKind[]; action: "allow" | "deny" };
 export interface CommandOption {
@@ -41,11 +42,11 @@ export function rememberOptions(command: string, cwd: string, s: Pick<CommandSet
   const only = !unclear && pieces.length === 1 ? pieces[0] : undefined;
 
   const allow: CommandOption[] = [exact];
-  if (only && kinds.length) allow.push({ label: `${kinds.map((k) => `「${dangerLabel(k)}」`).join("と")}すべて`, settings: { danger: kinds, action: "allow" } });
+  if (only && kinds.length) allow.push({ label: `${kinds.map((k) => `「${DANGER_LABELS[k]}」`).join("と")}すべて`, settings: { danger: kinds, action: "allow" } });
   if (only?.plain && !kinds.length) {
     const prefix = prefixOf(only);
     // python などは中で何でもできるので、ここからは丸ごと許可させない
-    if (prefix && !SHELLS.has(prefix[0]!) && !INTERPRETERS.has(prefix[0]!)) allow.unshift(byPrefix(prefix, "allow"));
+    if (prefix && !SHELLS.includes(prefix[0]!) && !INTERPRETERS.includes(prefix[0]!)) allow.unshift(byPrefix(prefix, "allow"));
   }
   const prefixes = new Map<string, string[]>();
   for (const p of pieces) {

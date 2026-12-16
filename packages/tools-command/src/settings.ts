@@ -5,9 +5,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { invalid } from "@karakuri/core";
 import { z } from "zod";
-
-export const DANGER_KINDS = ["delete", "discard", "push", "publish", "remote-script"] as const;
-export type DangerKind = (typeof DANGER_KINDS)[number];
+import { DANGER_KINDS } from "./catalog.js";
 
 export const MAX_RULES = 500;
 

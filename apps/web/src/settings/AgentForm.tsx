@@ -5,6 +5,7 @@ import { readAvatar } from "../lib/avatar";
 import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
+import { cleanCommandSettings, type CommandSettings } from "../lib/command";
 import { cleanPolicies } from "../lib/policy";
 import { closestLevel, thinkingOptions } from "../lib/thinking";
 import { AgentJudge } from "./JudgeCard";
@@ -54,6 +55,7 @@ export function AgentForm({
   const [temp, setTemp] = useState(String(initial?.params?.temperature ?? ""));
   const [maxTok, setMaxTok] = useState(String(initial?.params?.maxTokens ?? ""));
   const [tools, setTools] = useState(initial?.tools ?? []);
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [judge, setJudge] = useState(initial?.approvalJudge ?? {});
   const [busy, setBusy] = useState(false);
   const model = models.find((m) => m.id === modelId);
@@ -86,13 +88,21 @@ export function AgentForm({
         thinkingLevel: closestLevel(model, thinking),
         systemPrompt: prompt,
         params: params.temperature === undefined && params.maxTokens === undefined ? undefined : params,
-        tools: tools.filter((b) => toolProviders.some((p) => p.id === b.providerId)).map((b) => ({ ...b, policies: cleanPolicies(b.policies ?? {}) })),
+        tools: tools.filter((b) => toolProviders.some((p) => p.id === b.providerId)).map((b) => ({
+          ...b,
+          policies: cleanPolicies(b.policies ?? {}),
+          ...(b.settings && toolProviders.find((p) => p.id === b.providerId)?.kind === "command" ? { settings: cleanCommandSettings(b.settings) } : {}),
+        })),
         approvalJudge: judge.modelId !== undefined || judge.guide?.trim() ? judge : null,
         skills: initial?.skills ?? [],
         ...(isBot ? { description: description.trim(), groupId, messaging } : {}),
       };
       const { updateAgent, createAgent } = isBot ? { updateAgent: api.updateBot, createAgent: api.createBot } : api;
       const saved = initial ? await updateAgent(initial.id, body) : await createAgent({ ...body, id: newId });
+      const known = new Set(body.tools!.flatMap((b) => ((b.settings as CommandSettings | undefined)?.env ?? []).flatMap((e) => (e.secret ? [e.name] : []))));
+      const failed: string[] = [];
+      for (const [name, value] of Object.entries(secrets)) if (value && known.has(name)) await api.setAgentSecret(saved.id, name, value).catch(() => failed.push(name));
+      if (failed.length) toast(`秘密の値を保存できませんでした：${failed.join("、")}。編集画面から入れ直してください`, "error");
       if (isBot && main && !isMain && groupId === MAIN_GROUP_ID) await api.updateSettings({ mainBotId: saved.id });
       await reloadConfig();
       if (isBot && !initial) navigate(`/b/${encodeURIComponent(saved.id)}`);
@@ -221,7 +231,7 @@ export function AgentForm({
           <Input inputMode="numeric" value={maxTok} onChange={(e) => setMaxTok(e.target.value)} />
         </Field>
       </div>
-      <ToolPicker value={tools} onChange={setTools} />
+      <ToolPicker value={tools} onChange={setTools} agentId={initial?.id} secrets={secrets} onSecrets={setSecrets} />
       {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
       <div className="rounded-lg border border-dashed border-zinc-300 px-3 py-2.5 text-sm text-zinc-500 dark:border-zinc-700">スキルは今後のバージョンで設定できるようになります。</div>
     </Modal>

@@ -4,11 +4,26 @@ import type { ToolBinding, ToolPolicy } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { describeAction } from "../lib/policy";
+import { CommandSettingsEditor } from "./CommandSettings";
 import { PolicyEditor } from "./PolicyEditor";
 import { Checkbox, cx } from "../components/ui";
 
 /** Bot が使う道具を 1 つずつ選ぶ */
-export function ToolPicker({ value, onChange }: { value: ToolBinding[]; onChange(v: ToolBinding[]): void }) {
+export function ToolPicker({
+  value,
+  onChange,
+  agentId,
+  secrets,
+  onSecrets,
+}: {
+  value: ToolBinding[];
+  onChange(v: ToolBinding[]): void;
+  /** まだ作っていなければ undefined */
+  agentId?: string;
+  /** 入力した秘密の値。保存するまで送らない */
+  secrets: Record<string, string>;
+  onSecrets(v: Record<string, string>): void;
+}) {
   const { toolProviders } = useApp();
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const chosen = (id: string) => value.find((b) => b.providerId === id)?.include ?? [];
@@ -16,7 +31,7 @@ export function ToolPicker({ value, onChange }: { value: ToolBinding[]; onChange
   const set = (id: string, include: string[]) => {
     const rest = value.filter((b) => b.providerId !== id);
     const kept = Object.entries(policiesOf(id)).filter(([n]) => include.includes(n));
-    onChange(include.length ? [...rest, { providerId: id, include, policies: Object.fromEntries(kept) }] : rest);
+    onChange(include.length ? [...rest, { ...value.find((b) => b.providerId === id), providerId: id, include, policies: Object.fromEntries(kept) }] : rest);
   };
   const setPolicy = (id: string, name: string, p?: ToolPolicy) => {
     const { [name]: _old, ...others } = policiesOf(id);
@@ -93,6 +108,15 @@ export function ToolPicker({ value, onChange }: { value: ToolBinding[]; onChange
                   </li>
                 ))}
               </ul>
+            )}
+            {isOpen && p.kind === "command" && sel.length > 0 && (
+              <CommandSettingsEditor
+                value={value.find((b) => b.providerId === p.id)?.settings ?? {}}
+                onChange={(settings) => onChange(value.map((b) => (b.providerId === p.id ? { ...b, settings } : b)))}
+                agentId={agentId}
+                secrets={secrets}
+                onSecrets={onSecrets}
+              />
             )}
           </div>
         );

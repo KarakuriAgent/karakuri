@@ -49,9 +49,20 @@
 | GET / PUT / DELETE | `/v1/tool-providers/:id` | 取得・更新（省略した項目は維持）・削除。使っている Bot があるときと、システムの道具（`system: true`）の削除は 409（`enabled: false` で無効化できる） |
 | PUT / DELETE | `/v1/tool-providers/:id/secrets/:name` | `{"value":"..."}` を暗号化して保存・削除。値は返さず、保存済みの名前だけを `secrets` で返す |
 | POST | `/v1/tool-providers/:id/refresh` | 道具の一覧を取り直す。登録や変更の後に呼ぶ。つながらなくても 200 で、理由は `check.error` |
+| GET | `/v1/agents/:id/tool-secrets` | `settings` で秘密にした項目の名前と、保存済みか（`[{"name","saved"}]`）。値は返さない |
+| PUT | `/v1/agents/:id/tool-secrets/:name` | `{"value":"..."}` を暗号化して保存。先に `settings` に項目が要る。項目や Bot を消すと、値も消える |
 | GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |
 
 Bot とエージェントの `tools` は `[{"providerId":"basic","include":["current_time"]}]` の形で、省略すると今の選択を保ちます。`include` に書いた道具だけが渡ります。
+
+Bot だけの設定がある種類では、`tools` の中に `settings` も書けます。省略すると今の値を保ちます。種類 `command` の `settings` は次の形で、書かなかった項目は既定になります（`workDir` は自動で作成、`danger` は `ask`）。詳しくは [docs/command-execution.md](command-execution.md#4-bot-ごとの設定) を参照してください。
+
+```json
+{"workDir": "/Users/me/karakuri-work/writer", "readPaths": [], "writePaths": [], "network": false,
+ "env": [{"name": "GH_TOKEN", "secret": true}, {"name": "LANG", "secret": false, "value": "C"}],
+ "danger": {"push": "allow"},
+ "commands": [{"prefix": ["docker", "build"], "action": "allow"}], "disabledSafe": []}
+```
 
 Bot とエージェントの `approvalJudge` は、自動判定のそのエージェントだけの設定（`{"modelId"?,"guide"?}`）で、`/v1/settings` の共通の設定に重ねます。`modelId` は、省略すると共通に合わせ、`null` ならそのエージェントと同じモデルを使います。`guide` は共通のものと両方を使います。`approvalJudge` 自体は、省略すると今の値を保ち、`null` で消します。
 
@@ -61,8 +72,9 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 
 | メソッド | パス | 説明 |
 |---|---|---|
-| GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容 |
-| POST | `/v1/approvals/:id` | `{"decision":"approve"\|"deny","note"?}`。`note` は拒否の理由で、Bot に伝わる。もう決まっているときや再起動の後は 409 |
+| GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容、`summary` は AI の要約（できるまでは省略。失敗は `{"error"}`）、`remember` は登録できる候補 |
+| POST | `/v1/approvals/:id` | `{"decision":"approve"\|"deny","note"?,"remember"?}`。`note` は拒否の理由で、Bot に伝わる。`remember` は、候補（`approve` なら `remember.allow`、`deny` なら `remember.deny`）の番号で、その Bot の設定に登録する。登録した内容は `remembered`、できなかった理由は `rememberError` で返る。もう決まっているときや再起動の後は 409 |
+| POST | `/v1/approvals/:id` | `{"decision":"question","text"}`。実行せずに、会話で質問する。同じ実行のほかの承認待ちも見送る |
 
 使う前の扱いは `policies` で決めます。`PUT /v1/tool-providers/:id` ならすべての Bot に共通、Bot の `tools` の中ならその Bot だけです。省略すると今の値を保ち、`{}` で空にします。
 
@@ -93,6 +105,8 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 | POST | `/v1/bots/:id/memory/refresh` | 今すぐ更新する（`202`。結果は `/v1/events`）。実行中なら `409` |
 | GET | `/v1/bots/:id/memory/revisions` | 更新の履歴。変更案と、却下した理由を含む |
 | POST | `/v1/bots/:id/memory/revisions/:revisionId/restore` | その更新の前の状態に戻す |
+| GET | `/v1/bots/:id/jobs`、`/v1/bots/:id/jobs/:jobId` | 裏で動かしたコマンドの一覧と、出力の末尾も含む詳細。メモリーの中だけにあり、再起動で消える |
+| POST | `/v1/bots/:id/jobs/:jobId/stop` | 裏のコマンドを止める |
 
 ### 話題ごとのチャット・SSE
 
@@ -111,7 +125,7 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 実行は HTTP 接続から独立しています。SSE が途中で切れても実行は最後まで走り、結果は DB に保存されます。同じセッションで同時に実行できるのは 1 本までで、チャット（`/v1/sessions`）の 2 本目は `409`（`busy`）になります。
 
 - 実行イベント（`/v1/sessions/:id/messages`・`/v1/runs/:runId/events`）：
-  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `approval.requested` / `approval.resolved` / `message.completed` / `run.completed` / `run.failed`
+  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `approval.requested` / `approval.updated`（要約が付いた） / `approval.resolved` / `message.completed` / `run.completed` / `run.failed`
 - 全チャット共通の SSE（`GET /v1/events`）：
   データ形式は `{agentId, sessionId?, event}` です。上記の実行イベントに加えて `inbox.updated` / `bot.state` / `chat.reset` / `memory.updating` / `memory.updated` / `memory.failed` が流れます。リプレイしないため、`ready` を受け取ってから `/v1/bots/:id/chat` や `/v1/bots` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつきます。
 

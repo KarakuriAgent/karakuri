@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": { ".": "./src/index.ts", "./catalog": "./src/catalog.ts" },
   "dependencies": {
     "@karakuri/core": "workspace:*",
     "@microsoft/mxc-sdk": "1.2.0",

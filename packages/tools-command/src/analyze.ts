@@ -2,7 +2,8 @@
 // 文字を見るだけの補助で、守りの本命は囲い（sandbox.ts）。
 import { strictest, type ToolAction, type ToolAssessment } from "@karakuri/core";
 import { forEachChild, parse, type Command, type Redirection, type SyntaxNode, type Word } from "unbash";
-import type { CommandSettings, DangerKind } from "./settings.js";
+import { DANGER_LABELS, INTERPRETERS, SAFE_COMMANDS, SHELLS, type DangerKind } from "./catalog.js";
+import type { CommandSettings } from "./settings.js";
 
 /** undefined は、実行するまで決まらない部分（$X など） */
 type Arg = string | undefined;
@@ -21,8 +22,6 @@ export interface Analysis {
 }
 
 const MAX_DEPTH = 8;
-export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
-export const INTERPRETERS = new Set(["python", "python3", "node", "perl", "ruby", "php"]);
 const FETCHERS = new Set(["curl", "wget"]);
 
 /** 後ろに書いたコマンドを動かすもの。値は、次の語を値として取るオプション */
@@ -174,7 +173,7 @@ class Walker {
     const plain = !node.prefix.some((p) => p.type === "Assignment") && !node.redirects.some(writesFile);
     this.add(words, plain, depth);
     // sh <<E や bash <<< '…'
-    if (SHELLS.has(baseName(words[0]) ?? "")) for (const r of node.redirects) this.input(r, depth);
+    if (SHELLS.includes(baseName(words[0]) ?? "")) for (const r of node.redirects) this.input(r, depth);
     // bash <(curl …)、sh -c "$(curl …)"、eval "$(curl …)"
     if (this.runsText(words) && this.fetches(node)) this.pieces.push({ words: [...words], kinds: ["remote-script"], plain: false });
   }
@@ -198,7 +197,7 @@ class Walker {
       if (name === "env" && split >= 0) this.unclear = true;
       if (inner.length) return this.add(inner, clean, depth + 1);
     }
-    if (name && SHELLS.has(name)) {
+    if (name && SHELLS.includes(name)) {
       const at = rest.findIndex((w) => !!w && /^-[a-z]*c[a-z]*$/i.test(w));
       if (at >= 0) {
         const src = rest.slice(at + 1).find((w) => w === undefined || !w.startsWith("-"));
@@ -229,7 +228,7 @@ class Walker {
       if (!readsProgram(words)) return;
       const before = nodes.slice(0, i);
       if (before.some((b) => this.fetches(b))) this.pieces.push({ words, kinds: ["remote-script"], plain: false });
-      if (!SHELLS.has(baseName(words[0]) ?? "")) return;
+      if (!SHELLS.includes(baseName(words[0]) ?? "")) return;
       const prev = before.at(-1)!;
       if (prev.type !== "Command") return;
       for (const r of prev.redirects) this.input(r, depth);
@@ -250,7 +249,7 @@ class Walker {
   private runsText(words: Arg[]): boolean {
     const [w] = unwrap(words);
     const name = baseName(w) ?? "";
-    return SHELLS.has(name) || INTERPRETERS.has(name) || name === "eval" || name === "source" || name === ".";
+    return SHELLS.includes(name) || INTERPRETERS.includes(name) || name === "eval" || name === "source" || name === ".";
   }
 
   private fetches(node: SyntaxNode): boolean {
@@ -281,8 +280,8 @@ function unwrap(words: Arg[]): Arg[] {
 function readsProgram(words: Arg[]): boolean {
   const name = baseName(words[0]) ?? "";
   const args = words.slice(1);
-  if (SHELLS.has(name)) return !args.some((a) => !!a && /^-[a-z]*c/i.test(a)) && (args.some((a) => !!a && /^-[a-z]*s/.test(a)) || args.every((a) => a?.startsWith("-")));
-  return INTERPRETERS.has(name) && (args.length === 0 || args[0] === "-");
+  if (SHELLS.includes(name)) return !args.some((a) => !!a && /^-[a-z]*c/i.test(a)) && (args.some((a) => !!a && /^-[a-z]*s/.test(a)) || args.every((a) => a?.startsWith("-")));
+  return INTERPRETERS.includes(name) && (args.length === 0 || args[0] === "-");
 }
 
 export function analyze(command: string): Analysis {
@@ -291,8 +290,6 @@ export function analyze(command: string): Analysis {
   return { pieces: w.pieces, unclear: w.unclear };
 }
 
-/** 読むだけの定番。最初から許可する（Bot ごとに 1 つずつ外せる） */
-export const SAFE_COMMANDS = ["ls", "pwd", "cd", "echo", "true", "cat", "head", "tail", "wc", "grep", "rg", "git status", "git log", "git diff", "git show"] as const;
 /** 別のコマンドを動かしたり、ファイルに書いたりできるオプション。git は長い名前を途中まで書いても受け付ける */
 const UNSAFE_OPTIONS: Record<string, RegExp> = { rg: /^--(pre|hostname-bin|search-zip)|^-[a-zA-Z]*z/, git: /^--(ou|ext|textc)/ };
 
@@ -305,14 +302,6 @@ function isSafe(p: Piece, disabled: string[]): boolean {
 }
 
 const startsWith = (words: Arg[], prefix: string[]) => prefix.every((x, i) => words[i] === x);
-const DANGER_LABELS: Record<DangerKind, string> = {
-  delete: "まとめて消すコマンド",
-  discard: "変更を捨てる、または履歴を書き換えるコマンド",
-  push: "外に送るコマンド",
-  publish: "外に公開するコマンド",
-  "remote-script": "取ってきたものをそのまま実行するコマンド",
-};
-export const dangerLabel = (k: DangerKind) => DANGER_LABELS[k];
 
 /** cwd は、実際に動かす場所の絶対パス */
 export function assessCommand(command: string, cwd: string, s: Pick<CommandSettings, "danger" | "commands" | "disabledSafe">): ToolAssessment | undefined {
