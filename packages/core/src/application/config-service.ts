@@ -21,6 +21,12 @@ function mergeDiscovered(found: DiscoveredModel, current: ModelConfig | undefine
   return { ...merged, ...(thinking ? { thinking, reasoning: true } : {}) };
 }
 
+/** 何も決めていなければ、設定なしにそろえる */
+function cleanJudge(j: AgentInput["approvalJudge"]): AgentProfile["approvalJudge"] {
+  const r = { ...(j?.modelId !== undefined ? { modelId: j.modelId } : {}), ...(j?.guide ? { guide: j.guide } : {}) };
+  return Object.keys(r).length ? r : undefined;
+}
+
 /** 決まりを省略したら今のものを保つ（消えて緩むのを防ぐ）。選んでいない道具の分は捨てる */
 function keepPolicies({ policies, ...b }: ToolBinding, prev: AgentProfile | null): ToolBinding {
   const all = policies ?? prev?.tools.find((x) => x.providerId === b.providerId)?.policies ?? {};
@@ -206,8 +212,11 @@ export class ConfigService {
     const prev = await this.stores.agents.get(input.id);
     if (opts.kind && prev && prev.kind !== opts.kind) throw conflict(`'${input.id}' はチャット用エージェントの ID です`);
     const kind = prev?.kind ?? opts.kind ?? ((await this.getChatAgent()) ? "bot" : "chat");
-    const { groupId: wanted, avatar: icon, ...rest } = input;
+    const { groupId: wanted, avatar: icon, approvalJudge: judge, ...rest } = input;
     const avatar = icon === undefined ? prev?.avatar : icon;
+    const approvalJudge = judge === undefined ? prev?.approvalJudge : cleanJudge(judge);
+    // 変えていなければ確かめない。判定用のモデルを消した後でも、ほかの項目を保存できるように
+    if (approvalJudge?.modelId && approvalJudge.modelId !== prev?.approvalJudge?.modelId) await this.getModel(approvalJudge.modelId);
     const groupId = wanted ?? prev?.groupId ?? MAIN_GROUP_ID;
     if (kind === "bot") {
       await this.getGroup(groupId);
@@ -223,6 +232,7 @@ export class ConfigService {
       tools: input.tools?.map((b) => keepPolicies(b, prev)) ?? prev?.tools ?? [],
       kind,
       ...(avatar ? { avatar } : {}),
+      ...(approvalJudge ? { approvalJudge } : {}),
       ...(kind === "bot" ? { groupId } : {}),
       description: input.description ?? prev?.description,
       messaging: input.messaging ?? prev?.messaging ?? true,

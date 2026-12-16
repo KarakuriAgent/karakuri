@@ -44,7 +44,7 @@
 
 | メソッド | パス | 説明 |
 |---|---|---|
-| GET | `/v1/tool-kinds` | 登録できる種類と、その設定項目（`fields`） |
+| GET | `/v1/tool-kinds` | 登録できる種類と、その設定項目（`fields`）。`type: "select"` の選択肢は `options`、ほかの項目の値で出し分けるものは `when` |
 | GET / POST | `/v1/tool-providers` | 提供元の一覧・登録（`{"id","kind","name","enabled"?,"config"?}`）。1 つしか登録できない種類の 2 つ目は 409 |
 | GET / PUT / DELETE | `/v1/tool-providers/:id` | 取得・更新（省略した項目は維持）・削除。使っている Bot があるときと、システムの道具（`system: true`）の削除は 409（`enabled: false` で無効化できる） |
 | PUT / DELETE | `/v1/tool-providers/:id/secrets/:name` | `{"value":"..."}` を暗号化して保存・削除。値は返さず、保存済みの名前だけを `secrets` で返す |
@@ -52,6 +52,10 @@
 | GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |
 
 Bot とエージェントの `tools` は `[{"providerId":"basic","include":["current_time"]}]` の形で、省略すると今の選択を保ちます。`include` に書いた道具だけが渡ります。
+
+Bot とエージェントの `approvalJudge` は、自動判定のそのエージェントだけの設定（`{"modelId"?,"guide"?}`）で、`/v1/settings` の共通の設定に重ねます。`modelId` は、省略すると共通に合わせ、`null` ならそのエージェントと同じモデルを使います。`guide` は共通のものと両方を使います。`approvalJudge` 自体は、省略すると今の値を保ち、`null` で消します。
+
+種類 `web` の `config` は、`{"engine":"searxng","url":"..."}`・`{"engine":"brave"}`（キーは `secrets/braveApiKey`）・`{"engine":"none"}`（ページの読み取りだけ）のどれかです。
 
 ### 道具の承認
 

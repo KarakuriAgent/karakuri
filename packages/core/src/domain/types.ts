@@ -128,9 +128,14 @@ export type ToolProviderView = Omit<ToolProviderConfig, "tools"> & {
 export interface ToolField {
   name: string;
   label: string;
-  type: "text" | "url" | "number" | "boolean" | "secret";
+  type: "text" | "url" | "number" | "boolean" | "secret" | "select";
+  /** 画面に出ているときだけ必須 */
   required?: boolean;
   hint?: string;
+  /** select の選択肢 */
+  options?: { value: string; label: string }[];
+  /** ほかの項目がこの値のときだけ画面に出す */
+  when?: { field: string; value: string };
 }
 
 /**
@@ -157,7 +162,16 @@ export interface AgentProfile {
   systemPrompt: string;
   params?: { temperature?: number; maxTokens?: number };
   tools: ToolBinding[];
+  /** 自動判定のうち、このエージェントだけの設定。共通の設定（Settings.approvalJudge）に重ねる */
+  approvalJudge?: AgentJudgeSettings;
   skills: string[];
+}
+
+export interface AgentJudgeSettings {
+  /** 省略は共通の設定に合わせる。null は、共通の設定に関わらず、このエージェントと同じモデル */
+  modelId?: string | null;
+  /** 共通の目安と一緒に渡す。食い違うときは、こちらを優先する */
+  guide?: string;
 }
 
 /** Bot のグループ。Bot がやりとりできるのは、同じグループの中だけ */

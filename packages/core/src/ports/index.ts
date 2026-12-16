@@ -110,6 +110,8 @@ export interface ToolContext {
   sessionId: string;
   callId: string;
   signal?: AbortSignal;
+  /** 結果がこの長さ（estimateTokens）を超えると、間が省かれる。自分で区切れる道具だけが使う */
+  maxResultTokens?: number;
   onUpdate?(partial: ToolResult): void;
 }
 

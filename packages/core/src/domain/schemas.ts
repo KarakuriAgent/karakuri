@@ -112,6 +112,8 @@ export const agentInputSchema = z.object({
     .refine((bs) => new Set(bs.map((b) => b.providerId)).size === bs.length, "同じ提供元が重複しています")
     // 省略時は今の値を保つ
     .optional(),
+  /** 省略時は今の値を保ち、null で消す。modelId は、省略が共通に合わせる、null がこのエージェントと同じモデル */
+  approvalJudge: z.object({ modelId: id.nullable().optional(), guide: z.string().trim().max(4000).optional() }).nullable().optional(),
   skills: z.array(z.string()).default([]),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;

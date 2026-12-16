@@ -84,7 +84,7 @@ export class ToolRunner {
           const g = await this.gate?.(spec, args, ctx);
           if (g?.mark) this.resultMeta.set(ctx.callId, { approval: g.mark });
           // 承認を待つ時間は、制限時間に含めない
-          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, ctx);
+          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow() });
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
@@ -93,8 +93,12 @@ export class ToolRunner {
     };
   }
 
+  private limitNow(): number {
+    return Math.max(MIN_RESULT_TOKENS, Math.min(this.perResult, this.remaining));
+  }
+
   private async limit(r: ToolResult, ctx: ToolContext): Promise<ToolResult> {
-    const limit = Math.max(MIN_RESULT_TOKENS, Math.min(this.perResult, this.remaining));
+    const limit = this.limitNow();
     const full = r.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n");
     const images = r.content.filter((c) => c.type === "image");
     const textTokens = estimateTokens(full);

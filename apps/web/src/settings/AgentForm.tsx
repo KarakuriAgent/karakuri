@@ -7,6 +7,7 @@ import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cleanPolicies } from "../lib/policy";
 import { closestLevel, thinkingOptions } from "../lib/thinking";
+import { AgentJudge } from "./JudgeCard";
 import { ToolPicker } from "./ToolPicker";
 import { Button, Checkbox, Field, Input, Modal, numOrUndef, Select, Textarea } from "../components/ui";
 
@@ -53,6 +54,7 @@ export function AgentForm({
   const [temp, setTemp] = useState(String(initial?.params?.temperature ?? ""));
   const [maxTok, setMaxTok] = useState(String(initial?.params?.maxTokens ?? ""));
   const [tools, setTools] = useState(initial?.tools ?? []);
+  const [judge, setJudge] = useState(initial?.approvalJudge ?? {});
   const [busy, setBusy] = useState(false);
   const model = models.find((m) => m.id === modelId);
 
@@ -85,6 +87,7 @@ export function AgentForm({
         systemPrompt: prompt,
         params: params.temperature === undefined && params.maxTokens === undefined ? undefined : params,
         tools: tools.filter((b) => toolProviders.some((p) => p.id === b.providerId)).map((b) => ({ ...b, policies: cleanPolicies(b.policies ?? {}) })),
+        approvalJudge: judge.modelId !== undefined || judge.guide?.trim() ? judge : null,
         skills: initial?.skills ?? [],
         ...(isBot ? { description: description.trim(), groupId, messaging } : {}),
       };
@@ -219,6 +222,7 @@ export function AgentForm({
         </Field>
       </div>
       <ToolPicker value={tools} onChange={setTools} />
+      {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
       <div className="rounded-lg border border-dashed border-zinc-300 px-3 py-2.5 text-sm text-zinc-500 dark:border-zinc-700">スキルは今後のバージョンで設定できるようになります。</div>
     </Modal>
   );

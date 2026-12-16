@@ -400,6 +400,41 @@ describe.each([
     expect(models).toEqual(["faux-2", "faux-1"]);
   });
 
+  it("layers the settings of an agent over the common ones", async () => {
+    const put = (approvalJudge?: unknown) => call("PUT", "/v1/bots/alice", { name: "alice", modelId: "faux/faux-1", ...(approvalJudge !== undefined ? { approvalJudge } : {}) });
+    const models: string[] = [];
+    judge = (_i, id) => (models.push(id), '{"decision":"allow","reason":"x"}');
+    const run = async () => {
+      script(use(["act"]));
+      await send("やって");
+      await idle();
+      return judged.at(-1);
+    };
+    await call("PUT", "/v1/settings", { approvalJudge: { modelId: "faux/faux-2", guide: "共通" } });
+    expect((await put({ modelId: "faux/nope" })).status).toBe(404);
+
+    // 目安は両方を渡し、モデルは共通に合わせる
+    expect((await put({ guide: " 個別 " })).json.approvalJudge).toEqual({ guide: "個別" });
+    expect(await run()).toMatchObject({ user_guide: "共通", agent_guide: "個別" });
+    // null は、共通のモデルを使わない
+    expect((await put({ modelId: null })).json.approvalJudge).toEqual({ modelId: null });
+    expect((await run()).agent_guide).toBeUndefined();
+    expect(models).toEqual(["faux-2", "faux-1"]);
+
+    // 省略すると保ち、null で消える
+    expect((await put()).json.approvalJudge).toEqual({ modelId: null });
+    expect((await put(null)).json.approvalJudge).toBeUndefined();
+    expect((await put({ guide: " " })).json.approvalJudge).toBeUndefined();
+
+    // 指定したモデルを消しても、ほかの項目は保存でき、判定は拒否になる
+    await call("PUT", "/v1/settings", { approvalJudge: null });
+    await put({ modelId: "faux/faux-2" });
+    await call("DELETE", "/v1/models/faux/faux-2");
+    expect((await put({ modelId: "faux/faux-2", guide: "x" })).status).toBe(200);
+    await run();
+    expect((await results()).at(-1).approval).toMatchObject({ status: "auto-denied", note: expect.stringContaining("alice") });
+  });
+
   it("stops a run after three automatic denials in a row", async () => {
     const no = '{"decision":"deny","reason":"だめ"}';
     const yes = '{"decision":"allow","reason":"よい"}';

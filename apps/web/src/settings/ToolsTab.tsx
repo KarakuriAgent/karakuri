@@ -173,7 +173,8 @@ function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const newId = kind?.multiple ? id.trim() : kindId;
-  const missing = kind?.fields.some((f) => {
+  const fields = kind?.fields.filter((f) => !f.when || config[f.when.field] === f.when.value) ?? [];
+  const missing = fields.some((f) => {
     if (!f.required || f.type === "boolean") return false;
     if (f.type === "secret") return !secrets[f.name] && !initial?.secrets.includes(f.name);
     return config[f.name] === undefined || config[f.name] === "";
@@ -235,9 +236,22 @@ function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?
           <Input value={id} onChange={(e) => setId(e.target.value)} className="font-mono" />
         </Field>
       )}
-      {kind?.fields.map((f) =>
+      {fields.map((f) =>
         f.type === "boolean" ? (
           <Checkbox key={f.name} label={f.label} checked={config[f.name] === true} onChange={(v) => setConfig({ ...config, [f.name]: v })} />
+        ) : f.type === "select" ? (
+          <Field key={f.name} label={f.label} hint={f.hint}>
+            <Select value={String(config[f.name] ?? "")} onChange={(e) => setConfig({ ...config, [f.name]: e.target.value })}>
+              <option value="" disabled>
+                選んでください
+              </option>
+              {f.options?.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
         ) : f.type === "secret" ? (
           <Field key={f.name} label={f.label} hint={initial?.secrets.includes(f.name) ? "保存済み。変えるときだけ入力してください" : (f.hint ?? "保存時に暗号化されます")}>
             <Input type="password" autoComplete="off" value={secrets[f.name] ?? ""} onChange={(e) => setSecrets({ ...secrets, [f.name]: e.target.value })} />

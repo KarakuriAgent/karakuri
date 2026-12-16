@@ -144,7 +144,15 @@ interface ToolApproval {
 
 ### 設定
 
-`Settings.approvalJudge?: { modelId?: string; guide?: string }`。全 Bot で共通。
+| 置き場所 | 範囲 |
+|---|---|
+| `Settings.approvalJudge?: { modelId?: string; guide?: string }` | 全 Bot に共通 |
+| `AgentProfile.approvalJudge?: { modelId?: string \| null; guide?: string }` | そのエージェントだけ。共通の設定に重ねる |
+
+- モデルは、エージェントの指定があればそれを使う。省略は共通に合わせる。`null` は、共通でモデルを指定していても、そのエージェントと同じモデルを使う（外のモデルに送りたくない Bot のため）
+- 目安は、共通（`user_guide`）とエージェント（`agent_guide`）の両方を渡す。食い違うときは、決まり（3 章）と同じくエージェントの方を優先する。必ず止めたいものは、目安ではなく共通の「禁止」にする
+
+共通の設定：
 
 - 判定に使うモデルは、次のどちらかを選ぶ
   - **Bot と同じモデル**（既定。`modelId` を省略）：呼び出した Bot やチャット用エージェントに設定してあるモデルを使う。会話は分けるので、Bot の返答や読んだものは渡らない
@@ -155,7 +163,7 @@ interface ToolApproval {
 
 ### 渡すもの
 
-- 固定の指示と `guide`
+- 固定の指示と、共通とエージェントの `guide`
 - Bot のシステムプロンプト（ユーザーが書いたもの。役割が分かると、誤った拒否が減る）
 - この実行で、ここまでに呼んだ道具の名前と引数（新しい方から 20 件まで）。1 つずつは無害でも、続けると危ない操作に気づけるように
 - 道具の名前・説明・実行する引数の全体
@@ -191,7 +199,7 @@ interface ToolApproval {
 | GET | `/v1/approvals` | 承認待ちの一覧（古い順）。チャットと Bot の両方 |
 | POST | `/v1/approvals/:id` | `{"decision":"approve"\|"deny","note"?}`。決まった後や再起動の後は 409、なければ 404 |
 
-- 自動判定の設定は `PUT /v1/settings` の `approvalJudge`。`null` で既定（Bot と同じモデル、目安なし）に戻す
+- 自動判定の設定は `PUT /v1/settings` の `approvalJudge`。`null` で既定（Bot と同じモデル、目安なし）に戻す。エージェントごとの設定は `PUT /v1/bots/:id` と `/v1/agents/:id` の `approvalJudge`
 - 実行イベントに `approval.requested` と `approval.resolved`（どちらも `{runId, approval}`）を足す。`/v1/events` にも流れる
 - 会話に残す印として、`toolResult` の `Part` に `approval?: { status: "approved" | "denied" | "expired" | "cancelled" | "blocked" | "auto-approved" | "auto-denied"; note? }` を足す（`blocked` は禁止。`auto-*` は AI の判定で、`note` に理由が入る）。`fullOutputId` と同じ経路で付け、`native` には入れない。今の `fullOutputs` は、両方を持つ `resultMeta` に変える
 - `POST /v1/sessions/:id/messages` を SSE なしで呼ぶと、承認が済むまで応答が返らない。`docs/api.md` に書く

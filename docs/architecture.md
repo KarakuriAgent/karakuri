@@ -9,6 +9,7 @@ packages/
   core/          ドメイン型・ポート・ユースケース（pi に依存しない）
   engine-pi/     AgentEngine / ModelCatalog の pi 実装（pi-agent-core + pi-ai）
   tools-basic/   設定のいらない組み込みの道具（現在時刻）
+  tools-web/     Web 検索（SearXNG・Brave Search）とページの読み取り
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
   store-memory/  テスト用のインメモリ実装
 apps/
@@ -32,7 +33,7 @@ apps/
 | `AgentEngine` | `PiAgentEngine`（1 実行ごとに `Agent` を作り、状態を持たない） | 別エンジン |
 | `ModelCatalog` | `PiModelCatalog`（`pi-ai` のカタログ + `/models` の探索） | |
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
-| `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`） | MCP、Web 検索、Home Assistant など |
+| `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`） | MCP、Home Assistant など |
 | `PromptContributor` | なし | skills の一覧、長期記憶など |
 | `HookProvider` | なし | ツール実行の記録など（承認と禁止は、フックではなく `ToolGate` が道具の包みの中で行う） |
 | 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |

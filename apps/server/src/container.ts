@@ -28,6 +28,7 @@ import {
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools } from "@karakuri/tools-basic";
+import { webTools } from "@karakuri/tools-web";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
 import type { ServerConfig } from "./config.js";
@@ -72,7 +73,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const config = new ConfigService(stores, catalog);
   const tools = new ToolService({
     stores,
-    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone })],
+    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools()],
     clock: systemClock,
     logger,
   });

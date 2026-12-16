@@ -8,7 +8,7 @@ export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { register
 export type Me = { sub: string; email?: string; name?: string; via: string };
 export type SessionDetail = Session & { activeRunId: string | null };
 /** avatar は、省略すると今のままで、null で外す */
-export type AgentBody = Partial<Omit<AgentProfile, "avatar">> & { avatar?: AgentProfile["avatar"] | null };
+export type AgentBody = Partial<Omit<AgentProfile, "avatar" | "approvalJudge">> & { avatar?: AgentProfile["avatar"] | null; approvalJudge?: AgentProfile["approvalJudge"] | null };
 export type BotView = AgentProfile & { state: BotState };
 export type BotChat = Session & { activeRunId: string | null; pending: InboxItem[] };
 export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
