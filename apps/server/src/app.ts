@@ -221,7 +221,8 @@ export function createApp(d: AppDeps) {
   app.get("/v1/approvals", async (c) => c.json(await d.approvals.list()));
   app.post("/v1/approvals/:id", async (c) => {
     const b = await body(c, approvalDecisionSchema);
-    return c.json(await d.approvals.decide(c.req.param("id"), b.decision, b.note));
+    const id = c.req.param("id");
+    return c.json(b.decision === "question" ? await d.approvals.question(id, b.text) : await d.approvals.decide(id, b.decision, b));
   });
 
   // ── groups（Bot がやりとりできる範囲） ────────────────

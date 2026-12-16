@@ -82,5 +82,14 @@ export function argsSummary(args: unknown): string | undefined {
 const reveal = (s: string) =>
   s.replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
+/** コマンドの実行なら、コマンドとそれ以外の引数に分ける。読みやすくするだけで、何も省かない */
+export function commandOf(name: string, args: unknown): { command: string; cwd?: string; rest: Record<string, unknown> } | undefined {
+  if (name !== "run_command" || !args || typeof args !== "object") return undefined;
+  const { command, cwd, ...rest } = args as Record<string, unknown>;
+  if (typeof command !== "string" || (cwd !== undefined && typeof cwd !== "string")) return undefined;
+  const raw = (s: string) => reveal(s).replace(/[\u0000-\u0008\u000b-\u001f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return { command: raw(command), ...(cwd ? { cwd: raw(cwd) } : {}), rest };
+}
+
 /** 引数の全体 */
 export const showArgs = (args: unknown) => reveal(JSON.stringify(args, null, 2) ?? "");

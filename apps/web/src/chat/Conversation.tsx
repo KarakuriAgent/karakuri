@@ -3,10 +3,11 @@ import { AlertTriangle, ArrowDown, Hand, Loader2, Menu, MoreHorizontal, X, type 
 import { Avatar } from "../components/Avatar";
 import { cx } from "../components/ui";
 import { accentOf } from "../lib/avatar";
-import type { AgentProfile, ChatMessage, UserInput } from "../lib/api";
+import { api, type AgentProfile, type ChatMessage, type UserInput } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Composer } from "./Composer";
 import { DraftView, MessageView } from "./Messages";
+import { AskContext } from "./ToolCard";
 import { toolCallViews } from "./toolCalls";
 import type { Draft, ToolActivity } from "./useRunView";
 
@@ -58,12 +59,14 @@ function timeLabel(m: ChatMessage, prev?: ChatMessage): string | undefined {
 
 /** 見出し・会話・入力欄。チャットと Bot で共通の見た目 */
 export function Conversation(p: ConversationProps) {
-  const { bots, approvals } = useApp();
+  const { bots, approvals, report } = useApp();
   const sessionId = p.messages[0]?.sessionId;
   const waiting = approvals.filter((a) => a.sessionId === sessionId);
   const scroller = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [menu, setMenu] = useState(false);
+  const [askingId, setAskingId] = useState<string>();
+  const [unsent, setUnsent] = useState<UserInput | null>(null);
   const first = p.messages[0]?.id;
   const anchor = useRef<{ first?: string; fromBottom: number }>({ fromBottom: 0 });
 
@@ -89,10 +92,37 @@ export function Conversation(p: ConversationProps) {
       </button>
     </div>
   );
-  const composer = <Composer {...p.composer} running={p.running} autoFocus={matchMedia("(pointer: fine)").matches} />;
+  // 先にほかで決まったら、印も消える
+  const asking = waiting.find((a) => a.id === askingId);
+  const together = asking ? waiting.filter((a) => a.runId === asking.runId).length : 0;
+  const sendQuestion = async (input: UserInput) => {
+    setAskingId(undefined);
+    try {
+      await api.askApproval(asking!.id, input.text);
+    } catch (e) {
+      report(e);
+      setUnsent(input);
+    }
+  };
+  const composer = (
+    <Composer
+      {...p.composer}
+      onSend={(i) => {
+        setUnsent(null);
+        p.composer.onSend(i);
+      }}
+      {...(asking && {
+        onSend: (i: UserInput) => void sendQuestion(i),
+        question: { text: `この操作について質問します。${together > 1 ? `承認待ちの ${together} 件は` : ""}実行せずに、Bot が答えます`, onCancel: () => setAskingId(undefined) },
+      })}
+      restore={unsent ?? p.composer.restore}
+      running={p.running}
+      autoFocus={matchMedia("(pointer: fine)").matches}
+    />
+  );
 
   return (
-    <>
+    <AskContext.Provider value={(a) => setAskingId(a.id)}>
       {/* 会話の上に浮かせる。後ろの文字は薄れて消える */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-32 items-start justify-between bg-linear-to-b from-white via-white/70 to-transparent px-3 pt-3 *:pointer-events-auto dark:from-[#191919] dark:via-[#191919]/70">
         <button className={cx(round, "relative md:invisible")} onClick={p.onOpenSidebar} aria-label="メニューを開く">
@@ -200,7 +230,7 @@ export function Conversation(p: ConversationProps) {
                 className="mb-2 flex w-full items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-left text-sm text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                 onClick={() => scroller.current?.querySelector(`[data-approval="${waiting[0]!.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
               >
-                <Hand className="size-4 shrink-0" /> 承認待ちです{waiting.length > 1 && `（${waiting.length} 件）`}。許可か拒否を選ぶと、続きが進みます
+                <Hand className="size-4 shrink-0" /> 承認待ちです{waiting.length > 1 && `（${waiting.length} 件）`}。許可か拒否を選ぶか、質問してください
               </button>
             )}
             {composer}
@@ -208,6 +238,6 @@ export function Conversation(p: ConversationProps) {
           </div>
         </div>
       )}
-    </>
+    </AskContext.Provider>
   );
 }

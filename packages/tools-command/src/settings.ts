@@ -9,6 +9,8 @@ import { z } from "zod";
 export const DANGER_KINDS = ["delete", "discard", "push", "publish", "remote-script"] as const;
 export type DangerKind = (typeof DANGER_KINDS)[number];
 
+export const MAX_RULES = 500;
+
 const action = z.enum(["allow", "auto", "ask", "deny"]);
 const path = z.string().trim().min(1).max(1000);
 
@@ -38,7 +40,7 @@ const schema = z.strictObject({
         z.strictObject({ exact: z.string().min(1).max(20_000), cwd: path, action }),
       ]),
     )
-    .max(500)
+    .max(MAX_RULES)
     .default([]),
   /** 最初から許可している「読むだけの定番」のうち、外したもの */
   disabledSafe: z.array(z.string()).max(100).default([]),

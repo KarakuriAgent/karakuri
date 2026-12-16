@@ -114,6 +114,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             } else if (e.event.type === "approval.requested") {
               const { approval } = e.event;
               setApprovals((cur) => [...cur.filter((a) => a.id !== approval.id), approval]);
+            } else if (e.event.type === "approval.updated") {
+              const { approval } = e.event;
+              setApprovals((cur) => cur.map((a) => (a.id === approval.id ? approval : a)));
             } else if (e.event.type === "approval.resolved") {
               const { id } = e.event.approval;
               setApprovals((cur) => cur.filter((a) => a.id !== id));

@@ -1,4 +1,4 @@
-import { invalid, notFound } from "../domain/errors.js";
+import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { AgentProfile, ChatMessage, Session, UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, Stores } from "../ports/index.js";
 import type { RunExecutor, StartedRun } from "./run-executor.js";
@@ -14,6 +14,9 @@ export interface ChatServiceDeps {
 
 /** 話題ごとに作るチャット。相手は常にチャット用エージェント（Bot Chat は BotService） */
 export class ChatService {
+  /** 実行中の会話に足した質問のうち、まだ会話に入っていないもの */
+  private readonly asked = new Map<string, { input: UserInput; receivedAt: string }>();
+
   constructor(private readonly d: ChatServiceDeps) {}
 
   // ── sessions ───────────────────────────────────────────
@@ -56,7 +59,30 @@ export class ChatService {
 
   async send(sessionId: string, input: UserInput): Promise<StartedRun> {
     const session = await this.getSession(sessionId);
-    return this.d.executor.start({ session, agent: await this.chatAgent(), input });
+    return this.d.executor.start({
+      session,
+      agent: await this.chatAgent(),
+      input,
+      onInputConsumed: async (id) => {
+        const q = this.asked.get(id);
+        this.asked.delete(id);
+        return q;
+      },
+    });
+  }
+
+  /** 承認のカードからの質問を、実行中の会話に足す。ふつうの発言は、実行が終わるまで送れない */
+  async ask(sessionId: string, input: UserInput): Promise<string> {
+    await this.getSession(sessionId);
+    const channel = this.d.runs.activeRunOf(sessionId);
+    const id = this.d.ids.next("inb");
+    const receivedAt = this.d.clock.now().toISOString();
+    this.asked.set(id, { input, receivedAt });
+    if (!channel || !(await this.d.executor.steer(sessionId, id, input, receivedAt))) {
+      this.asked.delete(id);
+      throw conflict("実行が終わっているため、質問を送れません");
+    }
+    return id;
   }
 
   async abort(sessionId: string): Promise<{ aborted: boolean; runId?: string }> {

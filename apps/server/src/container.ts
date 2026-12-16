@@ -89,7 +89,12 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const hub = new EventHub();
   const runs = new RunRegistry(hub);
   const common = { stores, runs, ids: randomIds, clock: systemClock, logger };
-  const approvals = new ApprovalService(common);
+  const approvals = new ApprovalService({
+    ...common,
+    remember: (a, o) => tools.remember(a.agentId, a.origin!, o.change),
+    // chat と bots は、この後で作る
+    ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? (await bots.send(a.agentId, { text })).inboxId : chat.ask(a.sessionId, { text })),
+  });
   const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), tools, logger });
   const specBuilder = new AgentSpecBuilder({
     stores,

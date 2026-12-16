@@ -1,4 +1,4 @@
-import type { BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
+import type { ApprovalSummary, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
 
 import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS } from "@karakuri/core";
 
@@ -69,6 +69,13 @@ class MemoryApprovalRepo implements ToolApprovalRepo {
     const cur = this.items.get(id);
     if (cur?.status !== "pending") return null;
     const next = { ...cur, ...patch };
+    this.items.set(id, next);
+    return clone(next);
+  }
+  async summarize(id: string, summary: ApprovalSummary) {
+    const cur = this.items.get(id);
+    if (cur?.status !== "pending") return null;
+    const next = { ...cur, summary };
     this.items.set(id, next);
     return clone(next);
   }

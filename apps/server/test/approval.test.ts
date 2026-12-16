@@ -121,8 +121,10 @@ describe.each([
   /** Bot の返答は順に、判定は judge に聞く（同じモデルを使うので、システムプロンプトで見分ける） */
   let judge: (input: any, modelId: string) => string | Promise<string>;
   let judged: any[];
+  let explain: (ctx: any) => string | Promise<string>;
   const script = (...replies: any[]) => {
     const route = async (ctx: any, ...rest: any[]) => {
+      if (ctx.systemPrompt?.includes("説明する係")) return fauxAssistantMessage(await explain(ctx));
       if (!ctx.systemPrompt?.includes("審査する係")) {
         const r = replies.shift() ?? fauxAssistantMessage("済み");
         return typeof r === "function" ? r(ctx) : r;
@@ -155,6 +157,7 @@ describe.each([
   beforeEach(async () => {
     execute.mockReset().mockImplementation(async (_p, tool) => ({ content: [{ type: "text", text: `${tool} ok` }] }));
     judged = [];
+    explain = () => '{"purpose":"頼まれた作業","effect":"動かす"}';
     judge = () => '{"decision":"allow","reason":"頼まれた範囲"}';
     faux = registerFauxProvider({ api: "faux-approval", provider: "faux", models: [{ id: "faux-1" }, { id: "faux-2" }], tokensPerSecond: 100000 });
     stores = makeStores();
@@ -200,6 +203,145 @@ describe.each([
     expect((await results())[2]).toMatchObject({ isError: true, approval: { status: "blocked" } });
   });
 
+  it("adds a summary to the card without waiting for it", async () => {
+    await common({ act: policy("ask") });
+    let seen: any;
+    let release!: (t: string) => void;
+    explain = (ctx) => ((seen = ctx), new Promise((r) => (release = r)));
+    script(use(["act", { danger: "ask", id: "42" }]), fauxAssistantMessage("済み"), use(["act"]));
+    await send("やって");
+    const [a] = await pending();
+    expect(a.summary).toBeUndefined();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const input = JSON.parse(typeof seen.messages[0].content === "string" ? seen.messages[0].content : seen.messages[0].content[0].text);
+    expect(input).toMatchObject({ reasons: ["危ない"], call: { args: { id: "42" } }, messages: [{ from: "user", text: "やって" }] });
+    expect(JSON.stringify(seen.systemPrompt)).not.toContain('decision');
+    release('{"purpose":"P","effect":"E","caution":"C"}');
+    await vi.waitFor(async () => expect((await pending())[0].summary).toEqual({ purpose: "P", effect: "E", caution: "C" }));
+    await decide(a.id, "approve");
+    await idle();
+
+    // 要約が来る前に決めてもよく、後から来たものは捨てる
+    await send("もう一度");
+    const [b] = await pending();
+    await decide(b.id, "deny");
+    await idle();
+    release('{"purpose":"P","effect":"E"}');
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await stores.approvals.get(b.id))!.summary).toBeUndefined();
+    expect(judged).toEqual([]);
+  });
+
+  it("can still be decided when the summary fails", async () => {
+    await common({ act: policy("ask") });
+    explain = () => "わかりません";
+    script(use(["act"]));
+    await send("やって");
+    await vi.waitFor(async () => expect((await pending())[0].summary).toEqual({ error: expect.any(String) }));
+    await decide((await pending())[0].id, "approve");
+    await idle();
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("remembers the choice for this bot, keeping its other rules", async () => {
+    await common({ act: policy("ask"), read: policy("ask", ["ask", when("id", "x")]) });
+    script(use(["act"]), use(["act"]), fauxAssistantMessage("済み"), use(["read", { id: "x" }]), use(["read", { id: "y" }]), use(["read", { id: "y" }]));
+    await send("やって");
+    const [a] = await pending();
+    expect(a.remember.allow.map((o: any) => o.label)).toEqual(["この道具すべて"]);
+    expect((await call("POST", `/v1/approvals/${a.id}`, { decision: "approve", remember: 5 })).status).toBe(400);
+    expect((await call("POST", `/v1/approvals/${a.id}`, { decision: "approve", remember: 0 })).json).toMatchObject({ status: "approved", remembered: "この道具すべて" });
+    await idle();
+    expect(execute).toHaveBeenCalledTimes(2); // 2 回目は聞かれない
+
+    // 条件付きの決まりで聞かれたものは、登録しても変わらないので出さない
+    await send("読んで");
+    const [b] = await pending();
+    expect(b.remember.allow).toEqual([]);
+    await decide(b.id, "approve");
+    const [d] = await vi.waitFor(async () => {
+      const l = await pending();
+      expect(l[0].id).not.toBe(b.id);
+      return l;
+    });
+    expect((await call("POST", `/v1/approvals/${d.id}`, { decision: "deny", remember: 0 })).json.remembered).toContain("条件");
+    await idle();
+    expect((await results()).at(-1)).toMatchObject({ approval: { status: "blocked" } });
+    expect((await stores.agents.get("alice"))!.tools[0]!.policies).toEqual({ act: policy("allow"), read: policy("deny", ["ask", when("id", "x")]) });
+  });
+
+  it("does not remember the losing choice when two devices decide", async () => {
+    await common({ act: policy("ask") });
+    script(use(["act"]));
+    await send("やって");
+    const [a] = await pending();
+    const r = await Promise.all([
+      call("POST", `/v1/approvals/${a.id}`, { decision: "deny" }),
+      call("POST", `/v1/approvals/${a.id}`, { decision: "approve", remember: 0 }),
+      call("POST", `/v1/approvals/${a.id}`, { decision: "question", text: "何？" }),
+    ]);
+    expect(r.map((x) => x.status).sort()).toEqual([200, 409, 409]);
+    await idle();
+    if (r[1]!.status !== 200) expect((await stores.agents.get("alice"))!.tools[0]!.policies).toBeUndefined();
+    if (r[2]!.status !== 200) expect(JSON.stringify(await history())).not.toContain("何？");
+  });
+
+  it("answers a question instead of running, for all waiting calls of the run", async () => {
+    await common({ act: policy("ask"), read: policy("auto", ["ask", when("id", "never")]) });
+    let seen: any;
+    script(use(["act", { id: "1" }], ["act", { id: "2" }]), (ctx: any) => ((seen = structuredClone(ctx.messages)), fauxAssistantMessage("これは…です")), use(["act", { id: "1" }]));
+    await send("やって");
+    const [a] = await pending(2);
+    expect((await call("POST", `/v1/approvals/${a.id}`, { decision: "question", text: "何が起こる？" })).json.status).toBe("questioned");
+    await idle();
+    expect(execute).not.toHaveBeenCalled();
+    expect((await results()).map((r) => r.approval.status)).toEqual(["questioned", "questioned"]);
+    expect(JSON.stringify(seen.at(-1))).toContain("何が起こる？");
+    const h = await history();
+    expect(h.at(-1)).toMatchObject({ role: "assistant", parts: [{ text: "これは…です" }] });
+    expect(h.at(-2)).toMatchObject({ role: "user", parts: [{ text: "何が起こる？" }] });
+    // 前の承認は使い回さず、もう一度聞く
+    await send("じゃあ実行して");
+    const [b] = await pending();
+    await decide(b.id, "approve");
+    await idle();
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not stop the run for repeated questions", async () => {
+    await common({ act: policy("ask") });
+    script(use(["act"]), use(["act"]), use(["act"]), use(["act"]), fauxAssistantMessage("答え"));
+    await send("やって");
+    let last = "";
+    for (let i = 0; i < 4; i++) {
+      const [a] = await vi.waitFor(async () => {
+        const l = await pending();
+        expect(l[0].id).not.toBe(last);
+        return l;
+      });
+      last = a.id;
+      await call("POST", `/v1/approvals/${a.id}`, { decision: "question", text: `質問${i}` });
+    }
+    await idle();
+    expect((await history()).at(-1)).toMatchObject({ parts: [{ text: "答え" }] });
+  });
+
+  it("takes questions in ordinary chats too", async () => {
+    await common({ act: policy("ask") });
+    await call("PUT", "/v1/agents/chat", { name: "chat", modelId: "faux/faux-1", systemPrompt: "x", tools: [{ providerId: "svc", include: ["act"] }] });
+    script(use(["act"]), fauxAssistantMessage("説明します"));
+    const s = (await call("POST", "/v1/sessions", {})).json;
+    // 応答は SSE で、実行が終わるまで返らない
+    void call("POST", `/v1/sessions/${s.id}/messages`, { text: "やって" }).catch(() => {});
+    const [a] = await pending();
+    expect((await call("POST", `/v1/approvals/${a.id}`, { decision: "question", text: "これは何？" })).status).toBe(200);
+    await vi.waitFor(async () => {
+      const m = await stores.messages.listBySession(s.id);
+      expect(m.slice(-2).map((x) => [x.role, (x.parts[0] as any).text])).toEqual([["user", "これは何？"], ["assistant", "説明します"]]);
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it("runs the shown arguments exactly once after approval", async () => {
     await common({ act: policy("ask") });
     const events: any[] = [];
@@ -223,7 +365,7 @@ describe.each([
     expect((await call("GET", "/v1/approvals")).json).toEqual([]);
     expect(judged).toEqual([]);
     ac.abort();
-    expect(events.filter((e) => e.event.type.startsWith("approval.")).map((e) => [e.agentId, e.event.type, e.event.approval.status])).toEqual([
+    expect(events.filter((e) => /^approval\.(requested|resolved)$/.test(e.event.type)).map((e) => [e.agentId, e.event.type, e.event.approval.status])).toEqual([
       ["alice", "approval.requested", "pending"],
       ["alice", "approval.resolved", "approved"],
     ]);
@@ -287,7 +429,7 @@ describe.each([
     stores.toolProviders.get = async () => Promise.reject(new Error("broken"));
     const spec = { name: "x", description: "", inputSchema: {}, origin: { providerId: "svc", tool: "act" }, execute: async () => ({ content: [] }) };
     const { ToolGate } = await import("@karakuri/core");
-    const g = new ToolGate({ tools: { assess: () => undefined }, stores, approvals: c.approvals, judge: {} as any, logger: silent }).open("alice");
+    const g = new ToolGate({ tools: { assess: () => undefined, rememberOptions: () => ({ allow: [], deny: [] }), applyChange: (_p, b) => b }, stores, approvals: c.approvals, judge: {} as any, logger: silent }).open("alice");
     expect(await g(spec, {}, { runId: "r", sessionId: "s", callId: "c" })).toMatchObject({ ok: false, mark: { status: "blocked" } });
     expect(execute).not.toHaveBeenCalled();
   });

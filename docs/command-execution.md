@@ -1,6 +1,6 @@
 # 設計：コマンド実行
 
-状態：コマンドの実行（4〜7 章）は実装済み。承認カードの拡張、設定の画面は未実装。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
+状態：コマンドの実行（4〜7 章）と承認カードの拡張は実装済み。設定と、裏の処理の画面は未実装。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
 
 [MXC](https://github.com/microsoft/mxc) 1.2.0 の囲いは、実機（macOS 27.2、Node.js 26）で確かめた。結果は [10 章](#10-実機で確かめたこと)。
 
@@ -173,7 +173,7 @@ Bot に渡した秘密の値が出力にあれば、`[秘密: 名前]` に置き
 - `許可` は、名前だけで呼んだときに限る。`./git` や `PATH=. git` のように別の実体を指せる書き方には効かない。`承認が必要` と `禁止` は、その書き方でも効く
 - `python` や `node` のように中で何でもできるものを `許可` にするときは、画面で注意を出す
 
-- 承認のカードで「今後許可」「今後拒否」を選ぶと、ここに足される（[tool-approval.md の 11 章](tool-approval.md#11-承認カードの拡張設計のみ)）
+- 承認のカードで「今後許可」「今後拒否」を選ぶと、ここに足される（[tool-approval.md の 11 章](tool-approval.md#11-承認カードの拡張)）
 
 読むだけの定番は、最初から `許可` として扱う（画面で 1 つずつ外せる）：`ls`、`pwd`、`cat`、`head`、`tail`、`wc`、`grep`、`rg`、`git status`・`log`・`diff`・`show`。`rg --pre` や `git -c`、`git diff --ext-diff`・`--output` のように、別のコマンドを動かしたりファイルに書いたりできるオプションと、ファイルへの `>` が付いたものは除く。
 
@@ -249,7 +249,7 @@ assess?(tool: string, args: unknown, settings: Record<string, unknown>): { atLea
 ## 11. 作る順番
 
 1. 10 章の表を、macOS でだけ動くテストにする（MXC の版を上げるときに必ず通す）
-2. core：`ToolBinding.settings`、`parseBinding`、`assess`、`releaseAgent`、`agent:<ID>:env:` の秘密。承認カードの拡張（[tool-approval.md の 11 章](tool-approval.md#11-承認カードの拡張設計のみ)）
+2. core：`ToolBinding.settings`、`parseBinding`、`assess`、`releaseAgent`、`agent:<ID>:env:` の秘密。承認カードの拡張（[tool-approval.md の 11 章](tool-approval.md#11-承認カードの拡張)）
 3. `packages/tools-command`：MXC の囲い、`run_command`、秘密の置き換え、危険の判定
 4. 裏での実行と API
 5. 画面：Bot の編集画面の設定、動いている処理の一覧、承認カード

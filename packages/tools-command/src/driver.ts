@@ -1,9 +1,10 @@
 import { estimateTokens, invalid, type PromptContributor, type Stores, type ToolDefinition, type ToolDriver, type ToolJob } from "@karakuri/core";
 import { assessCommand } from "./analyze.js";
 import { JobStore, type Job } from "./jobs.js";
+import { applyChange, rememberOptions, type CommandChange } from "./remember.js";
 import { resolveCwd, startCommand, type Running } from "./runner.js";
 import { MxcSandbox, type CommandSandbox } from "./sandbox.js";
-import { asSettings, parseSettings, type CommandSettings } from "./settings.js";
+import { asSettings, MAX_RULES, parseSettings, type CommandSettings } from "./settings.js";
 
 const KIND = "command";
 const DEFAULT_TIMEOUT_S = 120;
@@ -143,6 +144,19 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
         // 場所の間違いは、実行するときに Bot に伝える
       }
       return assessCommand(command, at, s);
+    },
+    remember: {
+      options: (tool, raw, settings) => {
+        if (tool !== RUN.name) return undefined;
+        const s = asSettings(settings);
+        const { command, cwd } = raw as RunArgs;
+        return rememberOptions(command, resolveCwd(cwd, s), s);
+      },
+      apply: (settings, change) => {
+        const next = applyChange(asSettings(settings), change as CommandChange);
+        if (next.commands.length > MAX_RULES) throw invalid(`登録できるコマンドは ${MAX_RULES} 件までです。Bot の編集画面で減らしてください`);
+        return { ...next };
+      },
     },
     execute: async (_p, tool, raw, ctx) => {
       const jobId = (raw as { job_id?: unknown } | undefined)?.job_id;

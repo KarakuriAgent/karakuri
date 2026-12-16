@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanPolicies, describeRule } from "../src/lib/policy";
-import { argsSummary, showArgs, toolCallViews } from "../src/chat/toolCalls";
+import { commandOf, argsSummary, showArgs, toolCallViews } from "../src/chat/toolCalls";
 
 const msg = (id: string, role: string, parts: unknown[], meta = {}) => ({ id, role, parts, meta, sessionId: "s", createdAt: "" }) as any;
 const call = (callId: string, name = "t") => ({ type: "toolCall", callId, name, args: {} });
@@ -57,5 +57,14 @@ describe("policies", () => {
     expect(cleanPolicies({ t: { action: "allow", rules: [rule(" id ", ["a ", ""])] } }).t!.rules).toEqual([rule("id", ["a"])]);
     for (const r of [rule("", ["a"]), rule("id", [" "])]) expect(() => cleanPolicies({ t: { action: "allow", rules: [r] } })).toThrow();
     expect(describeRule(rule("id", ["a", "b"]))).toBe("id が a か b なら禁止");
+  });
+});
+
+describe("commandOf", () => {
+  it("shows the whole command without hiding anything", () => {
+    expect(commandOf("run_command", { command: "a\n\tb", cwd: "x", background: true })).toEqual({ command: "a\n\tb", cwd: "x", rest: { background: true } });
+    expect(commandOf("run_command", { command: "a\rb\u001b[2K‮c" })!.command).toBe("a\\u000db\\u001b[2K\\u202ec");
+    expect(commandOf("other", { command: "a" })).toBeUndefined();
+    expect(commandOf("run_command", { command: "a", cwd: 1 })).toBeUndefined();
   });
 });

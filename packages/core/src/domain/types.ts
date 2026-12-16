@@ -232,9 +232,19 @@ export interface Session {
 
 /** 道具の結果に残す、承認や禁止の印。blocked は設定で禁止、auto-* は AI の判定 */
 export interface ApprovalMark {
-  status: "approved" | "denied" | "expired" | "cancelled" | "blocked" | "auto-approved" | "auto-denied";
+  status: "approved" | "denied" | "questioned" | "expired" | "cancelled" | "blocked" | "auto-approved" | "auto-denied";
   /** 拒否や判定の理由 */
   note?: string;
+}
+
+/** 承認のカードに出す、AI の要約。間違うことがある */
+export type ApprovalSummary = { purpose: string; effect: string; caution?: string } | { error: string };
+
+/** 「今後許可・今後拒否」で登録する内容。policy はその道具の既定の扱い、settings は道具の種類ごとに違う */
+export type RememberChange = { policy: ToolAction } | { settings: unknown };
+export interface RememberOption {
+  label: string;
+  change: RememberChange;
 }
 
 /** ユーザーの承認を待つ道具の呼び出し */
@@ -250,7 +260,13 @@ export interface ToolApproval {
   args: unknown;
   /** 承認が必要になった理由（道具の側で見つけたもの） */
   reasons?: string[];
-  status: "pending" | "approved" | "denied" | "expired" | "cancelled";
+  origin?: { providerId: string; tool: string };
+  /** まだなければ、作っている途中 */
+  summary?: ApprovalSummary;
+  /** 登録できる候補。空なら、登録しても次も承認になる */
+  remember?: { allow: RememberOption[]; deny: RememberOption[] };
+  /** questioned は、ユーザーが質問したので実行しなかったもの */
+  status: "pending" | "approved" | "denied" | "questioned" | "expired" | "cancelled";
   note?: string;
   createdAt: string;
   expiresAt: string;
@@ -398,6 +414,7 @@ export type RunEvent =
   | { type: "tool.updated"; runId: string; callId: string; partial: { content: Part[] } }
   | { type: "tool.completed"; runId: string; callId: string; result: { content: Part[] }; isError: boolean; approval?: ApprovalMark }
   | { type: "approval.requested"; runId: string; approval: ToolApproval }
+  | { type: "approval.updated"; runId: string; approval: ToolApproval }
   | { type: "approval.resolved"; runId: string; approval: ToolApproval }
   | { type: "message.completed"; runId: string; message: ChatMessage }
   | { type: "run.completed"; runId: string; usage: Usage }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Plus, Square, X } from "lucide-react";
+import { ArrowUp, MessageCircleQuestion, Plus, Square, X } from "lucide-react";
 import type { UserInput } from "../lib/api";
 import { cx } from "../components/ui";
 
@@ -26,6 +26,7 @@ export function Composer({
   placeholder,
   autoFocus,
   restore,
+  question,
 }: {
   onSend(input: UserInput): void;
   onStop(): void;
@@ -38,6 +39,8 @@ export function Composer({
   autoFocus?: boolean;
   /** 送れなかった入力。変わったら入力欄に戻す */
   restore?: UserInput | null;
+  /** 承認のカードについての質問を書いているとき。実行中でも送れる */
+  question?: { text: string; onCancel(): void };
 }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Img[]>([]);
@@ -61,7 +64,12 @@ export function Composer({
     setImages((cur) => (cur.length ? cur : (restore.images ?? [])));
   }, [restore]);
 
-  const canSend = (!running || sendWhileRunning) && !disabled && text.trim().length > 0;
+  const open = !running || sendWhileRunning || !!question;
+  const canSend = open && !disabled && text.trim().length > 0 && !(question && images.length);
+
+  useEffect(() => {
+    if (question) ta.current?.focus();
+  }, [!!question]);
   const submit = () => {
     if (!canSend) return;
     onSend({ text: text.trim(), images: images.length ? images : undefined });
@@ -76,6 +84,18 @@ export function Composer({
 
   return (
     <div className="rounded-[1.75rem] bg-zinc-100 shadow-sm dark:bg-[#303030]">
+      {question && (
+        <div className="flex items-center gap-2 px-4 pt-3 text-xs text-amber-800 dark:text-amber-300">
+          <MessageCircleQuestion className="size-4 shrink-0" />
+          <span className="flex-1">
+            {question.text}
+            {images.length > 0 && "。画像は付けられないので、外してください"}
+          </span>
+          <button onClick={question.onCancel} aria-label="質問をやめる">
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
       {images.length > 0 && (
         <div className="flex flex-wrap gap-2 px-4 pt-3">
           {images.map((img, i) => (
@@ -93,7 +113,7 @@ export function Composer({
         </div>
       )}
       <div className="flex items-end gap-1 p-2">
-        {allowImages ? (
+        {allowImages && !question ? (
           <>
             <input
               ref={file}
@@ -118,7 +138,7 @@ export function Composer({
           rows={1}
           value={text}
           disabled={disabled}
-          placeholder={placeholder ?? "メッセージを入力"}
+          placeholder={question ? "例：実行すると何が変わる？" : (placeholder ?? "メッセージを入力")}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             // 日本語入力の変換確定の Enter では送信しない
@@ -142,7 +162,7 @@ export function Composer({
             <Square className="size-4 fill-current" />
           </button>
         )}
-        {(!running || sendWhileRunning) && (
+        {open && (
           <button
             className={cx(
               "m-0.5 shrink-0 rounded-full p-2.5 transition-colors",

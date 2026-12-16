@@ -45,7 +45,7 @@ function loopGuard(): (e: RunEvent) => string | undefined {
       denied++;
       if (++inRow >= MAX_AUTO_DENIALS.inRow || denied >= MAX_AUTO_DENIALS.total) return `自動判定で ${inRow >= MAX_AUTO_DENIALS.inRow ? `続けて ${inRow}` : `合計 ${denied}`} 回拒否されたため、実行を止めました`;
     }
-    if (e.type === "tool.completed" && e.isError) {
+    if (e.type === "tool.completed" && e.isError && e.approval?.status !== "questioned") {
       const key = calls.get(e.callId) ?? e.callId;
       const n = (failures.get(key) ?? 0) + 1;
       failures.set(key, n);
@@ -213,6 +213,7 @@ export class RunExecutor {
       for await (const raw of handle.events) {
         const e = withResultMeta(raw, spec.resultMeta);
         if (e.type === "input.consumed") {
+          this.d.runs.inputConsumed(runId, e.inputId);
           const consumed = await req.onInputConsumed?.(e.inputId);
           if (!consumed) continue;
           const message = this.userMessage(sessionId, runId, consumed.input, { type: "user" }, consumed.receivedAt);

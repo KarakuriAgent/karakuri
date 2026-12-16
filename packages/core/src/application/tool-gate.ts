@@ -1,5 +1,5 @@
 // 道具を実行する直前の関門。決まりを見て、そのまま通す・AI に聞く・ユーザーに聞く・止める
-import type { ApprovalMark, ToolAction } from "../domain/types.js";
+import type { ApprovalMark, RememberOption, ToolAction, ToolApproval, ToolBinding, ToolProviderConfig } from "../domain/types.js";
 import type { Logger, Stores, ToolContext, ToolSpec } from "../ports/index.js";
 import type { ApprovalJudge } from "./approval-judge.js";
 import { APPROVAL_TTL_MS, type ApprovalService } from "./approval-service.js";
@@ -18,6 +18,7 @@ const refuse = (mark: ApprovalMark): GateResult => {
     blocked: "この操作は設定で禁止されています。別の方法で同じことをせず、できなかったことをユーザーに伝えてください",
     denied: `ユーザーが拒否したため、実行していません。${because(mark.note)}${NO_DETOUR}`,
     "auto-denied": `自動判定で許可されなかったため、実行していません。${because(mark.note)}別の方法で同じことをせず、必要なら、何をしてよいかをユーザーに具体的に書いてもらってください`,
+    questioned: "ユーザーから質問があるため、実行していません。次のメッセージに答えてください。ユーザーが実行を求めるまで、呼び直さないでください",
     expired: `${APPROVAL_TTL_MS / 3600_000} 時間以内に承認されなかったため、実行していません`,
     cancelled: "中断したため、実行していません",
     approved: "",
@@ -30,7 +31,7 @@ export interface ToolGateDeps {
   stores: Stores;
   approvals: ApprovalService;
   judge: ApprovalJudge;
-  tools: Pick<ToolService, "assess">;
+  tools: Pick<ToolService, "assess" | "rememberOptions" | "applyChange">;
   logger: Logger;
 }
 
@@ -71,7 +72,12 @@ export class ToolGate {
     if (action === "deny") return refuse({ status: "blocked" });
     if (action !== "ask") return { ok: true, ...(mark ? { mark } : {}) };
 
-    const a = await this.d.approvals.request({ agentId, tool: spec.name, args, ...(reasons?.length ? { reasons } : {}) }, ctx);
+    const agent = (await this.d.stores.agents.get(agentId))!;
+    const a = await this.d.approvals.request(
+      { agentId, tool: spec.name, args, origin: spec.origin, ...(reasons?.length ? { reasons } : {}), remember: await this.options(agentId, spec, args) },
+      ctx,
+      (signal) => this.d.judge.explain(agent, spec, args, previous, reasons, { ...ctx, signal }),
+    );
     mark = { status: a.status === "pending" ? "cancelled" : a.status, ...(a.note ? { note: a.note } : {}) };
     if (mark.status !== "approved") return refuse(mark);
     if (((await this.action(agentId, spec, args)) ?? DENY).action === "deny") return refuse({ status: "blocked" });
@@ -83,8 +89,11 @@ export class ToolGate {
     const { providerId, tool } = spec.origin!;
     const [provider, agent] = await Promise.all([this.d.stores.toolProviders.get(providerId), this.d.stores.agents.get(agentId)]);
     if (!provider?.enabled || !agent) return undefined;
+    return this.decide(provider, agent.tools.find((b) => b.providerId === providerId), tool, args);
+  }
+
+  private decide(provider: ToolProviderConfig, binding: ToolBinding | undefined, tool: string, args: unknown): { action: ToolAction; reasons?: string[] } {
     const own = <T>(r: Record<string, T> | undefined) => (r && Object.hasOwn(r, tool) ? r[tool] : undefined);
-    const binding = agent.tools.find((b) => b.providerId === providerId);
     const action = decideToolAction(
       {
         defaultAction: provider.tools.find((t) => t.name === tool)?.defaultAction,
@@ -95,5 +104,21 @@ export class ToolGate {
     );
     const a = action === "deny" ? undefined : this.d.tools.assess(provider.kind, tool, args, binding?.settings ?? {});
     return { action: applyAssessment(action, a), reasons: a?.reasons };
+  }
+
+  /** 「今後許可・今後拒否」の候補。登録しても同じ呼び出しが思ったとおりにならないものは出さない */
+  private async options(agentId: string, spec: ToolSpec, args: unknown): Promise<ToolApproval["remember"]> {
+    const { providerId, tool } = spec.origin!;
+    const [provider, agent] = await Promise.all([this.d.stores.toolProviders.get(providerId), this.d.stores.agents.get(agentId)]);
+    const binding = agent?.tools.find((b) => b.providerId === providerId);
+    if (!provider || !binding) return { allow: [], deny: [] };
+    try {
+      const all = this.d.tools.rememberOptions(provider, binding, tool, args);
+      const works = (want: ToolAction) => (o: RememberOption) => this.decide(provider, this.d.tools.applyChange(provider, binding, tool, o.change), tool, args).action === want;
+      return { allow: all.allow.filter(works("allow")), deny: all.deny.filter(works("deny")) };
+    } catch (e) {
+      this.d.logger.warn("approval options failed", { agentId, tool: spec.name, error: String(e) });
+      return { allow: [], deny: [] };
+    }
   }
 }

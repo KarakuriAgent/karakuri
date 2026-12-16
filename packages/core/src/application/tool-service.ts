@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
-import type { AgentProfile, ToolDefinition, ToolJob, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
+import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
 import type { Clock, Logger, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
@@ -261,6 +261,36 @@ export class ToolService {
   /** 決まりの判断に使う。例外は呼び出し側が禁止として扱う */
   assess(kind: string, tool: string, args: unknown, settings: Record<string, unknown>): ToolAssessment | undefined {
     return this.drivers.get(kind)?.assess?.(tool, args, settings);
+  }
+
+  /** 「今後許可・今後拒否」の候補 */
+  rememberOptions(provider: ToolProviderConfig, binding: ToolBinding, tool: string, args: unknown): { allow: RememberOption[]; deny: RememberOption[] } {
+    const own = this.drivers.get(provider.kind)?.remember?.options(tool, args, binding.settings ?? {});
+    if (own) {
+      const wrap = (xs: typeof own.allow): RememberOption[] => xs.map((x) => ({ label: x.label, change: { settings: x.settings } }));
+      return { allow: wrap(own.allow), deny: wrap(own.deny) };
+    }
+    const label = (binding.policies?.[tool] ?? provider.policies?.[tool])?.rules.length ? "この道具すべて（設定済みの条件に当てはまるものを除く）" : "この道具すべて";
+    return { allow: [{ label, change: { policy: "allow" } }], deny: [{ label, change: { policy: "deny" } }] };
+  }
+
+  /** 登録した後の割り当て。条件付きの決まりは残す */
+  applyChange(provider: ToolProviderConfig, binding: ToolBinding, tool: string, change: RememberChange): ToolBinding {
+    if ("policy" in change) {
+      const rules = (binding.policies?.[tool] ?? provider.policies?.[tool])?.rules ?? [];
+      return { ...binding, policies: { ...binding.policies, [tool]: { action: change.policy, rules } } };
+    }
+    const driver = this.drivers.get(provider.kind);
+    if (!driver?.remember) throw invalid("この道具には登録できません");
+    return { ...binding, settings: driver.remember.apply(binding.settings ?? {}, change.settings) };
+  }
+
+  /** ユーザーが承認のカードで選んだものを、その Bot の決まりに足す */
+  async remember(agentId: string, origin: { providerId: string; tool: string }, change: RememberChange): Promise<void> {
+    const provider = await this.load(origin.providerId);
+    const agent = await this.agent(agentId);
+    if (!agent.tools.some((b) => b.providerId === origin.providerId)) throw invalid("この道具は、もう割り当てられていません");
+    await this.d.stores.agents.upsert({ ...agent, tools: agent.tools.map((b) => (b.providerId === origin.providerId ? this.applyChange(provider, b, origin.tool, change) : b)) });
   }
 
   /** 保存する前に形を確かめる。設定のない種類では undefined */

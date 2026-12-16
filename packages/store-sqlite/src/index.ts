@@ -19,6 +19,7 @@ import type {
   Settings,
   SettingsRepo,
   Stores,
+  ApprovalSummary,
   ToolApproval,
   ToolApprovalRepo,
   ToolOutput,
@@ -228,6 +229,12 @@ class SqliteApprovalRepo implements ToolApprovalRepo {
     const r = this.db
       .prepare("UPDATE tool_approvals SET status = ?, doc = json_patch(doc, ?) WHERE id = ? AND status = 'pending' RETURNING doc")
       .get(patch.status, JSON.stringify(patch), id) as { doc: string } | undefined;
+    return r ? JSON.parse(r.doc) : null;
+  }
+  async summarize(id: string, summary: ApprovalSummary): Promise<ToolApproval | null> {
+    const r = this.db
+      .prepare("UPDATE tool_approvals SET doc = json_set(doc, '$.summary', json(?)) WHERE id = ? AND status = 'pending' RETURNING doc")
+      .get(JSON.stringify(summary), id) as { doc: string } | undefined;
     return r ? JSON.parse(r.doc) : null;
   }
 }

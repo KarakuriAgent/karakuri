@@ -4,6 +4,7 @@
 import type {
   AgentProfile,
   ApprovalMark,
+  ApprovalSummary,
   BotGroup,
   ChatMessage,
   InboxItem,
@@ -161,6 +162,11 @@ export interface ToolDriver {
   };
   /** 引数の中身から、決まりの結果を厳しくするか、そのまま通してよいかを決める。禁止は緩まない */
   assess?(tool: string, args: unknown, settings: Record<string, unknown>): ToolAssessment | undefined;
+  /** 「今後許可・今後拒否」の候補と、設定への足し方。ない道具では、その道具すべての扱いだけを選べる */
+  remember?: {
+    options(tool: string, args: unknown, settings: Record<string, unknown>): { allow: { label: string; settings: unknown }[]; deny: { label: string; settings: unknown }[] } | undefined;
+    apply(settings: Record<string, unknown>, change: unknown): Record<string, unknown>;
+  };
   /** Bot の削除や、Bot から道具を外したとき。その Bot のために動いているものを止める */
   releaseAgent?(agentId: string): Promise<void>;
   /** Bot のために裏で動かしている処理。画面から見て、止めるためのもの */
@@ -304,6 +310,8 @@ export interface ToolApprovalRepo {
   listPending(): Promise<ToolApproval[]>;
   /** pending のときだけ書き換える。そうでなければ null */
   settle(id: string, patch: Pick<ToolApproval, "status" | "note" | "decidedAt">): Promise<ToolApproval | null>;
+  /** pending のときだけ要約を足す。そうでなければ null */
+  summarize(id: string, summary: ApprovalSummary): Promise<ToolApproval | null>;
 }
 
 export interface MessageRepo {

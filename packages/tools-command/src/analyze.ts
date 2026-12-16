@@ -21,8 +21,8 @@ export interface Analysis {
 }
 
 const MAX_DEPTH = 8;
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
-const INTERPRETERS = new Set(["python", "python3", "node", "perl", "ruby", "php"]);
+export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+export const INTERPRETERS = new Set(["python", "python3", "node", "perl", "ruby", "php"]);
 const FETCHERS = new Set(["curl", "wget"]);
 
 /** 後ろに書いたコマンドを動かすもの。値は、次の語を値として取るオプション */
@@ -55,7 +55,7 @@ function isDynamic(node: SyntaxNode): boolean {
 const wordOf = (w: Word): Arg => (isDynamic(w) ? undefined : w.value);
 
 /** macOS では GIT と書いても git が動く */
-const baseName = (w: Arg) => w?.split("/").at(-1)!.toLowerCase();
+export const baseName = (w: Arg) => w?.split("/").at(-1)!.toLowerCase();
 
 const writesFile = (r: Redirection) => {
   if (r.type !== "Redirect" || r.operator === "<" || r.operator === "<&") return false;

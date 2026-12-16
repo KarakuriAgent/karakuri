@@ -70,6 +70,8 @@ interface ActiveRun {
   handle?: RunControl;
   /** ユーザーの承認を待っている道具の数 */
   held: number;
+  /** 承認のカードから届いた質問。会話に入るまでは、新しい承認を求めない */
+  question?: string;
 }
 
 /** 実行中の run を管理する。セッションごとに同時実行は 1 本まで */
@@ -131,6 +133,21 @@ export class RunRegistry {
     if (!cur || cur.channel.isFinished || !cur.handle) return false;
     cur.handle.abort();
     return true;
+  }
+
+  /** 質問が会話に入るのを待つ。inputId は steer に渡したもの */
+  setQuestion(runId: string, inputId: string): void {
+    const run = this.byRun.get(runId);
+    if (run) run.question = inputId;
+  }
+
+  hasQuestion(runId: string): boolean {
+    return this.byRun.get(runId)?.question !== undefined;
+  }
+
+  inputConsumed(runId: string, inputId: string): void {
+    const run = this.byRun.get(runId);
+    if (run?.question === inputId) run.question = undefined;
   }
 
   /** 承認を待つ間は、モデルを使わないので実行中に数えない（何時間も、ほかの Bot の記憶の更新を止めないため） */

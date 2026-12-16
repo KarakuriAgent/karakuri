@@ -3,6 +3,7 @@ import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
 export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolPolicy, ToolProviderView };
+export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
 export type Me = { sub: string; email?: string; name?: string; via: string };
@@ -97,7 +98,9 @@ export const api = {
   toolOutput: async (id: string) => (await raw("GET", `/v1/tool-outputs/${enc(id)}`)).text(),
 
   approvals: () => json<ToolApproval[]>("GET", "/v1/approvals"),
-  decideApproval: (id: string, decision: "approve" | "deny", note?: string) => json<ToolApproval>("POST", `/v1/approvals/${enc(id)}`, { decision, ...(note ? { note } : {}) }),
+  /** remember は approval.remember の番号 */
+  decideApproval: (id: string, decision: "approve" | "deny", o: { note?: string; remember?: number } = {}) => json<DecidedApproval>("POST", `/v1/approvals/${enc(id)}`, { decision, ...o }),
+  askApproval: (id: string, text: string) => json<ToolApproval>("POST", `/v1/approvals/${enc(id)}`, { decision: "question", text }),
 
   groups: () => json<BotGroup[]>("GET", "/v1/groups"),
   createGroup: (name: string) => json<BotGroup>("POST", "/v1/groups", { name }),
