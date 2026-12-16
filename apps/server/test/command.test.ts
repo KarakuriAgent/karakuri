@@ -32,8 +32,12 @@ describe("command execution", () => {
     );
     await stores.providers.upsert({ id: "p", kind: "faux-command", baseUrl: "http://faux.invalid" } as never);
     await stores.models.upsert({ id: "m", providerId: "p", modelId: "faux-1", name: "m", contextWindow: 50_000, maxTokens: 1000, reasoning: false, input: ["text"] } as never);
-    await c.tools.create({ id: "command", kind: "command", name: "コマンド" });
-    await c.tools.refresh("command");
+    await c.tools.registerSystem();
+    // macOS のほかでは、自動では登録されない
+    if (process.platform !== "darwin") {
+      await c.tools.create({ id: "command", kind: "command", name: "コマンド実行" });
+      await c.tools.refresh("command");
+    }
   };
   const bot = (settings: object, action: ToolPolicy["action"]) =>
     c.config.putAgent({ id: "a", name: "a", modelId: "m", systemPrompt: "", skills: [], tools: [{ providerId: "command", include: ["run_command"], settings, policies: { run_command: { action, rules: [] } } }] } as never, { kind: "bot" });
@@ -47,6 +51,13 @@ describe("command execution", () => {
     return (await c.bots.listMessages("a", { limit: 50 } as never)) as any;
   };
   const fake = (): CommandSandbox & { start: ReturnType<typeof vi.fn> } => ({ check: async () => {}, close: async () => {}, start: vi.fn(async () => ({ done: Promise.resolve({ exitCode: 0, timedOut: false }), kill() {} })) });
+
+  it.runIf(process.platform === "darwin")("is registered at startup, and shows why when the sandbox does not work", async () => {
+    await boot(fake());
+    expect(await c.tools.list()).toMatchObject([{ id: "command", name: "コマンド実行", system: true, enabled: true, tools: [{ name: "run_command" }, { name: "command_output" }, { name: "command_stop" }] }]);
+    await boot({ ...fake(), check: async () => { throw new Error("囲えません"); } });
+    expect(await c.tools.list()).toMatchObject([{ id: "command", tools: [], check: { error: expect.stringContaining("囲えません") } }]);
+  });
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "karakuri-")));

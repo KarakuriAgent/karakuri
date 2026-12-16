@@ -120,6 +120,8 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
     label: "コマンド実行",
     description: "この Mac でコマンドを実行する。触れる場所は Bot ごとに決めたフォルダだけ（macOS のみ）",
     multiple: false,
+    // 登録のときに決めることがないので、使える OS なら最初から入れる。Bot ごとに選ぶまでは使えない
+    system: process.platform === "darwin",
     // 実際の制限時間は、囲いの側で守る
     timeoutMs: (MAX_TIMEOUT_S + 30) * 1000,
     fields: [],
