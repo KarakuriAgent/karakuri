@@ -42,3 +42,4 @@ apps/
 
 - [docs/bot-memory.md](bot-memory.md) — 構造化メッセージ・思考の設定・会話の切り詰めと中期記憶
 - [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計
+- [docs/tools.md](tools.md) — 道具（ツール）の設計（未実装）
