@@ -30,6 +30,7 @@ const app = createApp({
   skills: c.skills,
   approvals: c.approvals,
   questions: c.questions,
+  apps: c.apps,
   subscriptions: c.subscriptions,
   hub: c.hub,
   logger,

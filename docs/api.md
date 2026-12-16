@@ -62,6 +62,10 @@
 | GET | `/v1/tool-providers/:id/logs` | サーバーが送ってきた警告以上のログの新しい 200 行。メモリにだけあり、再起動で消える |
 | GET | `/v1/agents/:id/tool-secrets` | `settings` で秘密にした項目の名前と、保存済みか（`[{"name","saved"}]`）。値は返さない |
 | PUT | `/v1/agents/:id/tool-secrets/:name` | `{"value":"..."}` を暗号化して保存。先に `settings` に項目が要る。項目や Bot を消すと、値も消える |
+| GET | `/v1/apps/:id` | サーバーが用意した画面に渡すもの（引数・結果・道具の定義）。ID は `toolResult` の `appId`。`blocked` は、まだ許していない通信先 |
+| GET | `/v1/apps/:id/frame` | 画面の HTML。CSP で囲ってある |
+| POST | `/v1/apps/:id/allow` | 画面が宣言した通信先を、提供元ごとに許す |
+| POST | `/v1/apps/:id/tools` | 画面からの道具の呼び出し。`{"name","args","confirmed"?}`。確認が要るものは実行せずに `{"confirm":{…}}` を返すので、ユーザーに聞いてから `confirmed` を付けて送り直す |
 | GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |
 
 Bot とエージェントの `tools` は `[{"providerId":"basic","include":["current_time"]}]` の形で、省略すると今の選択を保ちます。`include` に書いた道具だけが渡ります。

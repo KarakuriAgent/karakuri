@@ -84,11 +84,17 @@ export class ToolGate {
     return { ok: true, mark };
   }
 
+  /** サーバーの画面からの呼び出し。会話の流れがなく AI には判定できないので、自動判定はユーザーに聞く。hidden は Bot に見えない道具 */
+  async decideForApp(agentId: string, providerId: string, tool: string, args: unknown, hidden: boolean): Promise<{ action: ToolAction; reasons?: string[] }> {
+    const r = (await this.action(agentId, { origin: { providerId, tool } }, args, hidden)) ?? DENY;
+    return r.action === "auto" ? { ...r, action: "ask" } : r;
+  }
+
   /** 呼ばれた時点の設定で決める。提供元が使えなければ undefined */
-  private async action(agentId: string, spec: ToolSpec, args: unknown): Promise<{ action: ToolAction; reasons?: string[] } | undefined> {
+  private async action(agentId: string, spec: Pick<ToolSpec, "origin">, args: unknown, hidden = false): Promise<{ action: ToolAction; reasons?: string[] } | undefined> {
     const { providerId, tool } = spec.origin!;
     const [provider, agent] = await Promise.all([this.d.stores.toolProviders.get(providerId), this.d.stores.agents.get(agentId)]);
-    if (!provider?.enabled || !isExposed(provider, tool) || !agent) return undefined;
+    if (!provider?.enabled || !(hidden || isExposed(provider, tool)) || !agent) return undefined;
     return this.decide(provider, agent.tools.find((b) => b.providerId === providerId), tool, args);
   }
 

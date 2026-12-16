@@ -1,4 +1,4 @@
-import type { ApprovalSummary, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
+import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
 
 import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS } from "@karakuri/core";
 
@@ -53,6 +53,20 @@ class MemoryToolOutputRepo implements ToolOutputRepo {
   }
 }
 
+class MemoryAppViewRepo implements AppViewRepo {
+  private readonly items = new Map<string, AppView>();
+  async save(v: AppView) {
+    this.items.set(v.id, clone(v));
+  }
+  async get(id: string) {
+    const v = this.items.get(id);
+    return v ? clone(v) : null;
+  }
+  deleteBySession(sessionId: string) {
+    for (const v of [...this.items.values()]) if (v.sessionId === sessionId) this.items.delete(v.id);
+  }
+}
+
 class MemoryApprovalRepo implements ToolApprovalRepo {
   private readonly items = new Map<string, ToolApproval>();
   async save(a: ToolApproval) {
@@ -88,6 +102,7 @@ class MemoryMessageRepo implements MessageRepo {
   constructor(
     private readonly outputs: MemoryToolOutputRepo,
     private readonly approvals: MemoryApprovalRepo,
+    private readonly appViews: MemoryAppViewRepo,
   ) {}
   private readonly items: ChatMessage[] = [];
   async append(messages: ChatMessage[]) {
@@ -202,6 +217,7 @@ export function createMemoryStores(): Stores {
   const sessions = new MemorySessionRepo();
   const toolOutputs = new MemoryToolOutputRepo();
   const approvals = new MemoryApprovalRepo();
+  const appViews = new MemoryAppViewRepo();
   return {
     providers: new MemoryRepo(),
     models: new MemoryRepo(),
@@ -211,10 +227,11 @@ export function createMemoryStores(): Stores {
     subscriptions: new MemoryRepo(),
     remoteTasks: new MemoryRepo(),
     toolOutputs,
+    appViews,
     approvals,
     sessions,
     memory: new MemoryBotMemoryRepo(sessions),
-    messages: new MemoryMessageRepo(toolOutputs, approvals),
+    messages: new MemoryMessageRepo(toolOutputs, approvals, appViews),
     inbox: new MemoryInboxRepo(),
     settings: new MemorySettingsRepo(),
     secrets: new MemorySecretStore(),

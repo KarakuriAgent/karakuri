@@ -59,7 +59,7 @@ export class AgentSpecBuilder {
     const ctx: ResolveContext = { agent, model, provider, sessionId };
 
     const { ids, clock, logger } = this.deps;
-    const runner = new ToolRunner({ outputs: stores.toolOutputs, ids, clock, logger }, effectiveWindow(model, provider), this.deps.gate.open(agent.id), this.deps.interactions?.open(agent.id));
+    const runner = new ToolRunner({ outputs: stores.toolOutputs, apps: { repo: stores.appViews, agentId: agent.id }, ids, clock, logger }, effectiveWindow(model, provider), this.deps.gate.open(agent.id), this.deps.interactions?.open(agent.id));
 
     return {
       agentId: agent.id,

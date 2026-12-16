@@ -32,6 +32,8 @@ export function Composer({
   restore,
   question,
   promptProviders = [],
+  insertion,
+  attached = [],
 }: {
   onSend(input: UserInput): void;
   onStop(): void;
@@ -48,6 +50,10 @@ export function Composer({
   question?: { text: string; onCancel(): void };
   /** 定型文を選べる提供元 */
   promptProviders?: ToolProviderView[];
+  /** 変わったら、今の入力の後ろに足す */
+  insertion?: { text: string };
+  /** 発言に添えるもの */
+  attached?: { id: string; name: string; text: string; remove(): void }[];
 }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Img[]>([]);
@@ -73,6 +79,10 @@ export function Composer({
     setText((cur) => cur || restore.text);
     setImages((cur) => (cur.length ? cur : (restore.images ?? [])));
   }, [restore]);
+
+  useEffect(() => {
+    if (insertion) setText((cur) => [cur.trimEnd(), insertion.text].filter(Boolean).join("\n\n"));
+  }, [insertion]);
 
   const open = !running || sendWhileRunning || !!question;
   const canSend = open && !disabled && text.trim().length > 0 && !(question && images.length);
@@ -105,6 +115,18 @@ export function Composer({
 
   return (
     <div className="rounded-[1.75rem] bg-zinc-100 shadow-sm dark:bg-[#303030]">
+      {!question && attached.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5 px-4 pt-3">
+          {attached.map((a) => (
+            <li key={a.id} title={a.text} className="inline-flex max-w-full items-center gap-1 rounded-full bg-zinc-200 px-2.5 py-1 text-xs dark:bg-zinc-700">
+              <span className="truncate">画面「{a.name}」の内容を添える</span>
+              <button onClick={a.remove} aria-label={`「${a.name}」の内容を添えない`}>
+                <X className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {picking && <PromptPicker providers={promptProviders} onPick={insert} onClose={() => setPicking(false)} />}
       {question && (
         <div className="flex items-center gap-2 px-4 pt-3 text-xs text-amber-800 dark:text-amber-300">

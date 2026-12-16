@@ -17,6 +17,8 @@ export type TestResult = { modelId: string; ok: boolean; latencyMs: number; text
 
 export type SkillView = { name: string; description: string; tokens: number; error?: string; usedBy: string[]; scripts: boolean; from?: string };
 export type RemoteSkillView = { uri: string; name: string; description: string; files: number; size: number; problem?: string; local?: string; changed?: boolean };
+export type AppViewInfo = { id: string; title: string; from: string; args: unknown; result: unknown; definition: unknown; blocked: string[] };
+export type AppCallResult = { result: unknown } | { confirm: { label: string; reasons?: string[] } };
 export type SkillPreview = { uri: string; name: string; description: string; digest: string; scripts: boolean; files: { path: string; size: number; text?: string }[]; edited?: string[] };
 export type SkillDetail = SkillView & { content: string; revision: string; files: { path: string; size: number }[] };
 
@@ -113,6 +115,9 @@ export const api = {
   toolPrompt: (id: string, name: string, args: Record<string, string>) => json<ToolPromptResult>("POST", `/v1/tool-providers/${enc(id)}/prompts/get`, { name, args }),
   completeToolPrompt: (id: string, q: { name: string; arg: string; value: string; args: Record<string, string> }) => json<string[]>("POST", `/v1/tool-providers/${enc(id)}/prompts/complete`, q),
   toolLogs: (id: string) => json<ToolLogLine[]>("GET", `/v1/tool-providers/${enc(id)}/logs`),
+  appView: (id: string) => json<AppViewInfo>("GET", `/v1/apps/${enc(id)}`),
+  allowApp: (id: string) => json<AppViewInfo>("POST", `/v1/apps/${enc(id)}/allow`),
+  callAppTool: (id: string, body: { name: string; args: Record<string, unknown>; confirmed?: boolean }) => json<AppCallResult>("POST", `/v1/apps/${enc(id)}/tools`, body),
   toolOutput: async (id: string) => (await raw("GET", `/v1/tool-outputs/${enc(id)}`)).text(),
 
   remoteSkills: (id: string) => json<RemoteSkillView[]>("GET", `/v1/tool-providers/${enc(id)}/skills`),

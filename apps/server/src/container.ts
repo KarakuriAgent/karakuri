@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   AgentSpecBuilder,
   ApprovalJudge,
+  AppViewService,
   ApprovalService,
   Interactions,
   QuestionService,
@@ -54,6 +55,7 @@ export interface Container {
   memory: MemoryService;
   tools: ToolService;
   skills: SkillService;
+  apps: AppViewService;
   approvals: ApprovalService;
   questions: QuestionService;
   subscriptions: SubscriptionService;
@@ -126,6 +128,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const questions = new QuestionService({ runs, stores, hub, ids: randomIds, clock: systemClock });
   const interactions = new Interactions({ stores, engine, ids: randomIds, questions });
   const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), tools, logger });
+  const apps = new AppViewService({ stores, tools, gate, logger });
   const specBuilder = new AgentSpecBuilder({
     stores,
     ids: randomIds,
@@ -157,5 +160,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, approvals, questions, subscriptions, remoteTasks, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, apps, approvals, questions, subscriptions, remoteTasks, hub, seeder, auth };
 }

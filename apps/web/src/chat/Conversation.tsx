@@ -9,6 +9,7 @@ import { Composer } from "./Composer";
 import { QuestionCard } from "./QuestionCard";
 import { DraftView, MessageView } from "./Messages";
 import { AskContext } from "./ToolCard";
+import { AppHostContext, withAttached, type AppHost } from "./appContext";
 import { toolCallViews } from "./toolCalls";
 import type { Draft, ToolActivity } from "./useRunView";
 
@@ -73,6 +74,21 @@ export function Conversation(p: ConversationProps) {
   const [menu, setMenu] = useState(false);
   const [askingId, setAskingId] = useState<string>();
   const [unsent, setUnsent] = useState<UserInput | null>(null);
+  const [insertion, setInsertion] = useState<{ text: string }>();
+  const [attached, setAttached] = useState<{ id: string; name: string; text: string }[]>([]);
+  const bottom = useRef(atBottom);
+  bottom.current = atBottom;
+  const detach = (id: string) => setAttached((cur) => (cur.some((a) => a.id === id) ? cur.filter((a) => a.id !== id) : cur));
+  const apps = useMemo<AppHost>(
+    () => ({
+      insert: (text) => setInsertion({ text }),
+      attach: (id, name, text) => (text ? setAttached((cur) => [...cur.filter((a) => a.id !== id), { id, name, text }]) : detach(id)),
+      resized: () => {
+        if (bottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+      },
+    }),
+    [],
+  );
   const first = p.messages[0]?.id;
   const anchor = useRef<{ first?: string; fromBottom: number }>({ fromBottom: 0 });
 
@@ -114,9 +130,12 @@ export function Conversation(p: ConversationProps) {
     <Composer
       {...p.composer}
       promptProviders={promptProviders}
+      insertion={insertion}
+      attached={attached.map((a) => ({ ...a, remove: () => detach(a.id) }))}
       onSend={(i) => {
         setUnsent(null);
-        p.composer.onSend(i);
+        p.composer.onSend({ ...i, text: withAttached(i.text, attached) });
+        setAttached([]);
       }}
       {...(asking && {
         onSend: (i: UserInput) => void sendQuestion(i),
@@ -129,6 +148,7 @@ export function Conversation(p: ConversationProps) {
   );
 
   return (
+    <AppHostContext.Provider value={apps}>
     <AskContext.Provider value={(a) => setAskingId(a.id)}>
       {/* 会話の上に浮かせる。後ろの文字は薄れて消える */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-32 items-start justify-between bg-linear-to-b from-white via-white/70 to-transparent px-3 pt-3 *:pointer-events-auto dark:from-[#191919] dark:via-[#191919]/70">
@@ -261,5 +281,6 @@ export function Conversation(p: ConversationProps) {
         </div>
       )}
     </AskContext.Provider>
+    </AppHostContext.Provider>
   );
 }

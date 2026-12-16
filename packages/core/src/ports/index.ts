@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────
 // ポート（差し替えポイント）。アダプタはこれらを実装する。
 // ─────────────────────────────────────────────────────────────
-import type {
+import type { AppView, AppViewData,
   AgentProfile,
   ApprovalMark,
   ApprovalSummary,
@@ -101,6 +101,8 @@ export interface ResolvedAgentSpec {
 export interface ToolResultMeta {
   /** 切り詰めた結果の全文の ID */
   fullOutputId?: string;
+  /** サーバーが用意した画面の ID */
+  appId?: string;
   approval?: ApprovalMark;
 }
 
@@ -138,6 +140,8 @@ export interface ToolResult {
   content: ({ type: "text"; text: string } | { type: "image"; mimeType: string; data: string })[];
   details?: unknown;
   isError?: boolean;
+  /** サーバーが用意した画面。モデルには渡さない */
+  app?: AppViewData;
 }
 
 export interface RunHooks {
@@ -240,6 +244,13 @@ export interface ToolDriver {
     wait(p: ToolProviderRuntime, ref: string, o: Pick<ToolContext, "ask" | "generate"> & { signal: AbortSignal; onStatus?(text: string): void }): Promise<ToolResult>;
     /** 止めるよう頼む。従うかは相手による */
     cancel(p: ToolProviderRuntime, ref: string): Promise<void>;
+  };
+  /** サーバーが用意した画面からの呼び出し */
+  apps?: {
+    /** model は Bot にも見える道具か、app は画面から呼んでよい道具か */
+    tool(p: ToolProviderRuntime, name: string): Promise<{ label?: string; model: boolean; app: boolean } | undefined>;
+    /** 結果は、サーバーが返した形のまま */
+    call(p: ToolProviderRuntime, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
   };
   /** 外のサーバーが配る手順書。ユーザーが中身を見てから取り込む。Bot には直接渡さない */
   skills?: {
@@ -448,6 +459,12 @@ export interface ToolOutputRepo {
   get(id: string): Promise<ToolOutput | null>;
 }
 
+/** 会話を消すと、一緒に消える */
+export interface AppViewRepo {
+  save(view: AppView): Promise<void>;
+  get(id: string): Promise<AppView | null>;
+}
+
 export interface ToolApprovalRepo {
   save(approval: ToolApproval): Promise<void>;
   get(id: string): Promise<ToolApproval | null>;
@@ -493,6 +510,7 @@ export interface Stores {
   subscriptions: Repository<Subscription>;
   remoteTasks: Repository<RemoteTask>;
   toolOutputs: ToolOutputRepo;
+  appViews: AppViewRepo;
   approvals: ToolApprovalRepo;
   settings: SettingsRepo;
   secrets: SecretStore;

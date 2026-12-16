@@ -13,6 +13,8 @@ export interface ToolCallView {
   status: "running" | "done" | "error" | "missing";
   content?: Part[];
   fullOutputId?: string;
+  /** サーバーが用意した画面 */
+  appId?: string;
   /** 承認や禁止の印 */
   approval?: ToolResultPart["approval"];
   /** ユーザーの承認を待っている */
@@ -21,10 +23,11 @@ export interface ToolCallView {
   question?: ToolQuestion;
 }
 
-const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "approval"> => ({
+const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "appId" | "approval"> => ({
   status: r.isError ? "error" : "done",
   content: r.content,
   fullOutputId: r.fullOutputId,
+  appId: r.appId,
   approval: r.approval,
 });
 

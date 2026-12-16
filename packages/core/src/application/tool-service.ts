@@ -9,6 +9,7 @@ import type { RemoteTaskService } from "./remote-task-service.js";
 
 const DEFAULT_DISCOVER_TIMEOUT_MS = 15_000;
 const MAX_NAME = 64;
+const APP_CALL_TIMEOUT_MS = 120_000;
 
 export const agentSecretRef = (agentId: string, name: string) => `agent:${agentId}:env:${name}`;
 export const toolSecretRef = (providerId: string, name: string) => `tool:${providerId}:${name}`;
@@ -262,6 +263,33 @@ export class ToolService {
   async logs(id: string): Promise<ToolLogLine[]> {
     const p = await this.load(id);
     return this.driver(p.kind).logs?.(id) ?? [];
+  }
+
+  // ── サーバーの画面からの呼び出し ───────────────────────
+
+  async appTool(id: string, name: string) {
+    const { p, apps } = await this.appsOf(id);
+    return apps.tool(this.runtime(p), name);
+  }
+
+  async callAppTool(id: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+    const { p, apps } = await this.appsOf(id);
+    return apps.call(this.runtime(p), name, args, AbortSignal.timeout(APP_CALL_TIMEOUT_MS));
+  }
+
+  /** つないだものには関わらないので、閉じない */
+  allowAppDomains(id: string, domains: string[]): Promise<void> {
+    return this.lock.run(id, async () => {
+      const p = await this.load(id);
+      await this.d.stores.toolProviders.upsert({ ...p, appDomains: [...new Set([...(p.appDomains ?? []), ...domains])] });
+    });
+  }
+
+  private async appsOf(id: string) {
+    const p = await this.load(id);
+    const { apps } = this.driver(p.kind);
+    if (!apps) throw invalid(`「${p.name}」に画面はありません`);
+    return { p, apps };
   }
 
   // ── スキル ─────────────────────────────────────────────

@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useId, useState } from "react";
+import { createContext, Fragment, lazy, Suspense, useContext, useEffect, useId, useRef, useState } from "react";
 import { Ban, Check, ChevronRight, CircleSlash, Hand, Loader2, MessageCircleQuestion, X } from "lucide-react";
 import { api, ApiError, type ChatMessage, type ToolApproval } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -145,6 +145,28 @@ function Summary({ approval: { summary, reasons } }: { approval: ToolApproval })
           </dl>
           <p className="text-xs text-zinc-500">AI の要約です。間違うことがあるので、下の内容も確かめてください</p>
         </>
+      )}
+    </div>
+  );
+}
+
+const AppFrame = lazy(() => import("./AppFrame"));
+
+/** 近くまで来てから読み込む。長い会話で、全部の画面が一度に動き出さないように */
+export function AppView({ id }: { id: string }) {
+  const at = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const seen = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setNear(true), { rootMargin: "300px" });
+    seen.observe(at.current!);
+    return () => seen.disconnect();
+  }, []);
+  return (
+    <div ref={at} className="min-h-40">
+      {near && (
+        <Suspense fallback={null}>
+          <AppFrame id={id} />
+        </Suspense>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 # 設計：MCP 接続
 
-状態：作成中。15 章の 9 まで実装済みで、URL のサーバー（認証は、なし・トークン・OAuth のログイン・鍵だけのログイン）と、コマンドで起動するサーバーの、道具・リソース・定型文を使え、途中の質問とモデルの利用に答えられる。リソースを見張り、変わったら Bot を動かせる。長い処理は裏で待ち、終わったら Bot に届く。サーバーが配るスキルを取り込める。登録やログインは設定の画面からできる。確認は主に手元に立てたテスト用のサーバー（新旧両方の仕様）で、公開されているサーバーでは freee へのログインと道具の利用まで。質問、モデルの利用、見張り、長い処理、スキルの取り込みは、公開されているサーバーではまだ試していない。2026-12-16。対象は [#7](https://github.com/KarakuriAgent/karakuri/issues/7)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
+状態：作成中。15 章の 10 まで実装済みで、URL のサーバー（認証は、なし・トークン・OAuth のログイン・鍵だけのログイン）と、コマンドで起動するサーバーの、道具・リソース・定型文を使え、途中の質問とモデルの利用に答えられる。リソースを見張り、変わったら Bot を動かせる。長い処理は裏で待ち、終わったら Bot に届く。サーバーが配るスキルを取り込め、サーバーが用意した画面を会話に出せる。登録やログインは設定の画面からできる。確認は主に手元に立てたテスト用のサーバー（新旧両方の仕様）で、公開されているサーバーでは freee へのログインと道具の利用まで。質問、モデルの利用、見張り、長い処理、スキルの取り込み、画面は、公開されているサーバーではまだ試していない。2026-12-16。対象は [#7](https://github.com/KarakuriAgent/karakuri/issues/7)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
 
 ## 1. 目的と範囲
 
@@ -301,15 +301,20 @@ interface Subscription {
 
 公式のパッケージ `@modelcontextprotocol/ext-apps` の `AppBridge` を使う。道具が `_meta.ui.resourceUri` を持っていれば、その HTML を結果のカードに出す。
 
-- **`sandbox="allow-scripts"` の iframe で動かす。** `allow-same-origin` は付けないので、karakuri の Cookie も API も使えない。HTML は専用の URL から、専用の CSP で返す。外への通信は、サーバーが宣言し、画面でユーザーが許した先だけ。カメラやマイクなどは渡さない
-- HTML は呼び出したときのものを保存し、後から開いても同じものを出す。会話を消すと一緒に消える
+- **`sandbox="allow-scripts"` の iframe で動かす。** `allow-same-origin` は付けないので、karakuri の Cookie も API も使えない。HTML は専用の URL（`/v1/apps/:id/frame`）から、専用の CSP で返す。CSP にも `sandbox` を入れ、直接開いても同じにする
+- **外への通信は、サーバーが宣言し、画面でユーザーが許した先だけ。** 許すまでは、どこにもつながらない。許した先は提供元ごとに覚える（`appDomains`）。`https`・`wss` のホスト名の形でない宣言は捨てる。iframe が自分で外のページへ移ることは、karakuri の側の CSP（`frame-src 'self'`）で止める
+- カメラやマイクなどは渡さない
+- HTML・引数・サーバーが返した結果そのものを `app_views` に保存し、後から開いても同じものを出す。会話を消すと一緒に消える。HTML が 500 万文字、結果が 200 万文字を超えるものは、画面を出さずに結果だけを渡す
+- 裏で待つことになった長い処理（9 章）の結果には、画面を出さない
+- 会話の近くまで来た画面だけを読み込む。ライブラリも、画面があるときだけ読み込む
 
 | 画面からの要求 | 扱い |
 |---|---|
-| 道具を呼ぶ | 同じ提供元で、Bot が選んでいる道具と画面専用の道具だけ。決まりは Bot と同じで、`auto` は `ask` にする。確認はその場のダイアログで行う |
+| 道具を呼ぶ | 同じ提供元で、Bot が選んでいる道具と画面専用の道具だけ。決まりは Bot と同じで、`auto` は `ask` にする。確認はその場のダイアログで行い、画面を開いている間は聞かないようにもできる |
 | 発言する | 入力欄に入れるだけ。送るのはユーザー |
-| モデルに伝える内容の更新 | 次の発言に、外部の文章として添える |
+| モデルに伝える内容の更新 | 次の発言に、外部の文章として添える。入力欄に印が出て、外せる |
 | リンクを開く | ホスト名を見せて確かめる |
+| ファイルの保存、リソースの読み取り、モデルの利用、全画面 | 対応しない（できることとして伝えない） |
 
 Bot には、画面を出したことと、道具の結果の文字を渡す。
 
@@ -321,8 +326,8 @@ interface ToolDriver {
   discoverTimeoutMs?: number;              // 既定は 15 秒
   remoteTools?: boolean;                   // 自動の取り直しでは、すでにある定義を変えない
   internalSecrets?: string[];              // 種類が自分で書く秘密。提供元を消すときに一緒に消す
-  /** MCP の機能のうち、道具でないもの。対応しない種類では undefined */
-  features?(p: ToolProviderRuntime): McpFeatures;   // prompts・complete・skills・logs・購読の開始と停止・画面
+  // MCP の機能のうち、道具でないもの。対応しない種類では undefined
+  prompts?; logs?; watch?; tasks?; skills?; apps?;   // 定型文と補完・ログ・見張り・長い処理・スキル・画面
   login?: {
     status(p: ToolProviderRuntime): Promise<ToolLogin | undefined>;   // ログインのない設定では undefined
     start(p: ToolProviderRuntime, o: { redirectUrl: string; userId: string }): Promise<{ url: string }>;
@@ -337,8 +342,8 @@ interface ToolProviderRuntime {
 }
 interface ToolContext {
   // …今のもの
-  ask?(q: Question): Promise<Answer>;       // 質問。待つ間は制限時間を止める
-  sample?(r: SampleRequest): Promise<SampleResult>;   // モデルの利用。承認と回数の上限は core が見る
+  ask?(q: QuestionRequest): Promise<QuestionAnswer>;   // 質問。待つ間は制限時間を止める
+  generate?(r: ModelRequest): Promise<ModelReply | undefined>;   // モデルの利用。承認と回数の上限は core が見る
   later?(task: { ref: string; expiresAt?: string }): Promise<ToolResult>;   // 続きを裏で待つ（9 章）
 }
 type ToolLogin = { state: "none" | "ok" | "required" };   // まだ・済み・切れた
@@ -347,7 +352,7 @@ type ToolLogin = { state: "none" | "ok" | "required" };   // まだ・済み・�
 - `setInternalSecret` は、今の `setSecret` と別にする。`setSecret` は設定の変更として接続を閉じるので、トークンの更新のたびに、動いている呼び出しが切れてしまう。提供元が消えていれば書かない
 - `ToolProviderView` に `login?: ToolLogin` を足す。`mcp-command` の選択肢は、`fields` を読むたびに作れば足りる
 - `ToolResultMeta` に `appId?` を足し、`MessageAuthor` に `event` を足す
-- DB の移行で、`subscriptions`・`remote_tasks`（どちらも追加済み）・`app_views` を足す。提供元や Bot を消したら、購読と処理の番号も消す
+- DB の移行で、`subscriptions`・`remote_tasks`・`app_views` を足す。提供元や Bot を消したら、購読と処理の番号も消す
 - 購読と裏の処理は、`BotService.start()` で順番待ちを再開した後に始める
 
 | メソッド | パス | |
@@ -360,7 +365,7 @@ type ToolLogin = { state: "none" | "ok" | "required" };   // まだ・済み・�
 | POST | `/v1/tool-providers/:id/skills/import` | スキルの取り込み |
 | GET・POST・PUT・DELETE | `/v1/bots/:id/subscriptions` | 購読 |
 | GET・POST | `/v1/questions` | 質問の一覧と回答 |
-| GET・POST | `/v1/apps/:id` | 画面の HTML と、画面からの道具の呼び出し |
+| GET・POST | `/v1/apps/:id`・`/frame`・`/allow`・`/tools` | 画面に渡すもの、HTML、通信先の許可、画面からの道具の呼び出し |
 | GET | `/oauth/client-metadata.json` | CIMD。ログインなし |
 | GET | `/oauth/callback` | 認可サーバーからの戻り先。`/settings/tools` へ移す |
 
@@ -396,6 +401,7 @@ type ToolLogin = { state: "none" | "ok" | "required" };   // まだ・済み・�
 - **何でもできる 1 つの道具は、中身で分けにくい。** 「API を呼ぶ」のような道具は、引数の条件（[tool-approval.md の 3 章](tool-approval.md#3-決まり)）で絞るか、承認にする
 - **購読したリソースの中身が、Bot を誘導することはありうる。** 購読を持つ Bot は、ユーザーが見ていない間に動く。使える道具を絞り、取り返しのつかないものは承認にする
 - **質問の文面も、サーバーが書いたもの。** もっともらしい理由で個人情報を聞くことはできる
+- **画面に書いてあることは、サーバーが決める。** karakuri のダイアログに似せることもできる。外への通信を許すと、画面に渡した内容はそこへ送られうる
 - コマンドがさらに起動した子プロセスは、止めたときに残ることがある
 
 ## 15. 作る順番

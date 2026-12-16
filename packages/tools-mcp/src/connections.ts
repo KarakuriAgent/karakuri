@@ -2,6 +2,7 @@ import { Client, type AuthProvider, type ClientOptions, type FetchLike, RELATED_
 import { StdioClientTransport, type StdioServerParameters } from "@modelcontextprotocol/client/stdio";
 import { httpStatus } from "./failures.js";
 import { type Asker, elicit, sample } from "./requests.js";
+import { uiExtension } from "./apps.js";
 import { catchTasks, tasksExtension } from "./tasks.js";
 
 /** 結果の形は確かめない。実行は済んでいるので、失敗に見せるとやり直しを招く */
@@ -56,7 +57,7 @@ async function start(transport: Transport, o: { timeout: number; probeMs?: numbe
       jsonSchemaValidator: acceptAll,
       extensions: [tasksExtension],
       logger: quiet,
-      capabilities: { elicitation: { form: {}, url: {} }, sampling: {}, ...(roots ? { roots: {} } : {}) },
+      capabilities: { elicitation: { form: {}, url: {} }, sampling: {}, extensions: uiExtension, ...(roots ? { roots: {} } : {}) },
     },
   );
   catchTasks(client);

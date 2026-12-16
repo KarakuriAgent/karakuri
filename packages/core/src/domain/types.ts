@@ -136,6 +136,8 @@ export interface ToolProviderConfig {
   expose?: string[];
   /** 提供元に Bot のモデルを使わせるか。省略は ask */
   sampling?: "ask" | "allow" | "deny";
+  /** サーバーの画面に許した通信先 */
+  appDomains?: string[];
   /** 最後に取得を試した結果 */
   check?: { at: string; error?: string };
 }
@@ -409,7 +411,7 @@ export type Part =
   | { type: "image"; mimeType: string; data: string }
   | { type: "thinking"; text: string }
   | { type: "toolCall"; callId: string; name: string; args: unknown }
-  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string; /** 決まりによる扱い */ approval?: ApprovalMark };
+  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string; /** サーバーが用意した画面（モデルには渡していない） */ appId?: string; /** 決まりによる扱い */ approval?: ApprovalMark };
 
 export interface Usage {
   input: number;
@@ -525,6 +527,32 @@ export interface MemoryRevision {
 }
 
 /** 切り詰めた結果の全文。画面で読むためだけに残す */
+/** サーバーの画面が宣言した通信先 */
+export interface AppDomains {
+  connect: string[];
+  resource: string[];
+  frame: string[];
+}
+
+/** 外のサーバーが用意した画面と、それを描くもの。呼び出したときのまま残す */
+export interface AppViewData {
+  title: string;
+  html: string;
+  domains: AppDomains;
+  args: unknown;
+  /** サーバーが返した結果そのもの */
+  result: unknown;
+  /** 道具の定義そのもの */
+  definition: unknown;
+}
+export interface AppView extends AppViewData {
+  id: string;
+  sessionId: string;
+  agentId: string;
+  providerId: string;
+  createdAt: string;
+}
+
 export interface ToolOutput {
   id: string;
   sessionId: string;

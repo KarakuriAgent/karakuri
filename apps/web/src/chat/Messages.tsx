@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2 } from "lucide-react";
 import type { ChatMessage } from "../lib/api";
 import { AgentMessage, EventMessage, SentToAgent } from "../bots/AgentCards";
-import { ToolCard } from "./ToolCard";
+import { AppView, ToolCard } from "./ToolCard";
 import type { ToolCallView } from "./toolCalls";
 import type { Draft } from "./useRunView";
 import { cx } from "../components/ui";
@@ -116,7 +116,10 @@ function AssistantMessage({ m, calls }: { m: ChatMessage; calls?: ToolCallView[]
 function ToolCalls({ calls }: { calls: ToolCallView[] }) {
   return calls.map((c, i) =>
     c.name !== "message_agent" ? (
-      <ToolCard key={i} call={c} />
+      <Fragment key={i}>
+        <ToolCard call={c} />
+        {c.appId && <AppView id={c.appId} />}
+      </Fragment>
     ) : (
       <Fragment key={i}>
         {c.args !== undefined && <SentToAgent args={c.args} />}

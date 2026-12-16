@@ -1,5 +1,5 @@
 // すべての道具にかける共通の包み：承認と禁止・制限時間・中断・途中経過の間引き・長い結果の切り詰め
-import type { Clock, IdGenerator, Logger, ToolContext, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
+import type { AppViewRepo, Clock, IdGenerator, Logger, ToolContext, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
 import { stopwatch } from "../util/stopwatch.js";
 import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
 import type { Interact, Interaction } from "./interactions.js";
@@ -53,6 +53,8 @@ export function truncateText(text: string, maxTokens: number, hint = "。続き�
 
 export interface ToolRunnerDeps {
   outputs: ToolOutputRepo;
+  /** サーバーが用意した画面の置き場所。なければ出さない */
+  apps?: { repo: AppViewRepo; agentId: string };
   ids: IdGenerator;
   clock: Clock;
   logger: Logger;
@@ -91,9 +93,25 @@ export class ToolRunner {
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
-        return this.limit(result, ctx);
+        return this.limit(await this.show(spec, result, ctx), ctx);
       },
     };
+  }
+
+  /** 画面を残し、出したことをモデルに伝える。残せなくても、結果は渡す */
+  private async show(spec: ToolSpec, r: ToolResult, ctx: ToolContext): Promise<ToolResult> {
+    const { app, ...rest } = r;
+    const { apps } = this.d;
+    if (!app || !apps || !spec.origin || r.isError) return rest;
+    try {
+      const id = this.d.ids.next("app");
+      await apps.repo.save({ ...app, id, sessionId: ctx.sessionId, agentId: apps.agentId, providerId: spec.origin.providerId, createdAt: this.d.clock.now().toISOString() });
+      this.resultMeta.set(ctx.callId, { ...this.resultMeta.get(ctx.callId), appId: id });
+      return { ...rest, content: [...rest.content, { type: "text", text: "[この結果は、サーバーが用意した画面でも、ユーザーに見えています]" }] };
+    } catch (e) {
+      this.d.logger.warn("app view not saved", { callId: ctx.callId, error: String(e) });
+      return rest;
+    }
   }
 
   private limitNow(): number {

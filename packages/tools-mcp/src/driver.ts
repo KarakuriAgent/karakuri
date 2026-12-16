@@ -1,5 +1,6 @@
-import { type InputResponses, isInputRequiredResult, LOG_LEVEL_META_KEY, type Tool, UrlElicitationRequiredError } from "@modelcontextprotocol/client";
+import { type CallToolResult, type InputResponses, isInputRequiredResult, LOG_LEVEL_META_KEY, type Tool, UrlElicitationRequiredError } from "@modelcontextprotocol/client";
 import { externalText, invalid, KarakuriError, type ToolContext, type ToolDefinition, type ToolDriver, stopwatch, type ToolLogLine, type ToolProviderRuntime, type ToolResult } from "@karakuri/core";
+import { forgetTools, toolsOf, viewOf, visibleTo } from "./apps.js";
 import { Connections, sessionLost, type Connection } from "./connections.js";
 import { fromCall, fromPrompt, fromResource } from "./content.js";
 import { askFailure, callFailure, checkFailure, connectFailure, Declined, isRefusal, NeedsInput } from "./failures.js";
@@ -45,12 +46,6 @@ const CHECK: ToolDefinition = {
 const OWN = new Set([LIST.name, READ.name, CHECK.name]);
 /** 長い処理をその場で待つ時間。道具の制限時間（既定 120 秒）より短くする */
 const WAIT_MS = 100_000;
-
-/** 画面専用の道具（MCP Apps）は、モデルに見せない */
-const forModel = (t: Tool) => {
-  const v = (t._meta?.ui as { visibility?: unknown } | undefined)?.visibility;
-  return !Array.isArray(v) || v.includes("model");
-};
 
 const toDefinition = (t: Tool): ToolDefinition => {
   const label = t.title ?? t.annotations?.title;
@@ -99,7 +94,7 @@ export interface McpTarget<T> {
 const isInvalid = (e: unknown) => (e as { code?: unknown }).code === "invalid";
 
 /** つないだ後は、つなぎ方によらず同じ */
-export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "remoteTools" | "discoverTimeoutMs" | "discover" | "execute" | "prompts" | "logs" | "close" | "watch" | "onToolsChanged" | "tasks" | "skills"> {
+export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "remoteTools" | "discoverTimeoutMs" | "discover" | "execute" | "prompts" | "logs" | "close" | "watch" | "onToolsChanged" | "tasks" | "skills" | "apps"> {
   const connections = new Connections();
   /** 今つないでいるものの中身 */
   const seen = new Map<string, string>();
@@ -153,6 +148,7 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
       // 確認のためだけにつなぐものでは受けない。つなぐたびに知らせるサーバーで、取り直しが繰り返される
       if (conn.client.getServerCapabilities()?.tools?.listChanged) {
         conn.client.setNotificationHandler("notifications/tools/list_changed", () => {
+          forgetTools(conn);
           if (!conn.gone.aborted) toolsChanged?.(p.id);
         });
         if (isModern(conn)) void conn.client.listen({ toolsListChanged: true }, { timeout: ASK_TIMEOUT_MS, signal: conn.gone }).catch(() => {});
@@ -224,10 +220,17 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
     }
   };
 
-  const call = async (p: ToolProviderRuntime, ctx: ToolContext, c: Connection, name: string, args: Record<string, unknown>, o: object): Promise<ToolResult> => {
+  const call = async (p: ToolProviderRuntime, ctx: ToolContext, c: Connection, name: string, args: Record<string, unknown>, o: object, raw?: (r: CallToolResult) => void): Promise<ToolResult> => {
     try {
       const extra = await taskParams(c, name, o);
-      return fromCall(await answering(c, ctx, (more) => c.client.callTool({ name, arguments: args, ...logMeta(c), ...extra, ...more }, { ...o, allowInputRequired: true })));
+      const r: CallToolResult = await answering(c, ctx, (more) => c.client.callTool({ name, arguments: args, ...logMeta(c), ...extra, ...more }, { ...o, allowInputRequired: true }));
+      if (raw) {
+        raw(r);
+        return { content: [] };
+      }
+      // 実行は済んでいるので、画面が取れなくても結果は渡す
+      const app = await viewOf(c, name, args, r, ctx.signal).catch(() => undefined);
+      return { ...fromCall(r), ...(app ? { app } : {}) };
     } catch (e) {
       if (!(e instanceof TaskStarted)) throw e;
       return follow(p, ctx, c, e.task);
@@ -253,7 +256,7 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
         }
         const caps = conn.client.getServerCapabilities();
         const tools = caps?.tools ? (await conn.client.listTools(undefined, { signal, timeout: DISCOVER_TIMEOUT_MS, cacheMode: "refresh" })).tools : [];
-        return [...tools.filter((x) => !OWN.has(x.name) && forModel(x)).map(toDefinition), ...(caps?.resources ? [LIST, READ] : []), ...(tasksOf(conn.client) ? [CHECK] : [])];
+        return [...tools.filter((x) => !OWN.has(x.name) /* 画面専用の道具は、モデルに見せない */ && visibleTo(x, "model")).map(toDefinition), ...(caps?.resources ? [LIST, READ] : []), ...(tasksOf(conn.client) ? [CHECK] : [])];
       } catch (e) {
         if (conn && !own && !isRefusal(e)) await connections.drop(p.id, conn);
         throw isInvalid(e) ? e : new Error(t.explain?.(e) ?? checkFailure(e));
@@ -326,6 +329,20 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
           if (conn && sessionLost(conn, e)) await connections.drop(p.id, conn);
           throw isInvalid(e) ? e : new Error(askFailure(p.name, e));
         }
+      },
+    },
+    apps: {
+      tool: (p, name) =>
+        ask(p, async (c) => {
+          const t = OWN.has(name) ? undefined : (await toolsOf(c)).get(name);
+          const label = t?.title ?? t?.annotations?.title;
+          return t && { ...(label ? { label } : {}), model: visibleTo(t, "model"), app: visibleTo(t, "app") };
+        }),
+      call: async (p, name, args, signal) => {
+        let raw: CallToolResult | undefined;
+        const ctx = { signal } as ToolContext;
+        const r = await run(p, ctx, (c, o) => call(p, ctx, c, name, args, o, (x) => void (raw = x)));
+        return raw ?? r;
       },
     },
     skills: {

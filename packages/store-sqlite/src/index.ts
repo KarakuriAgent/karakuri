@@ -25,6 +25,8 @@ import type {
   ToolApproval,
   ToolApprovalRepo,
   ToolOutput,
+  AppView,
+  AppViewRepo,
   ToolOutputRepo,
   ToolProviderConfig,
 } from "@karakuri/core";
@@ -93,6 +95,11 @@ const MIGRATIONS: string[] = [
   // 外のサーバーで続いている処理
   `
   CREATE TABLE remote_tasks (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  `,
+  // 外のサーバーが用意した画面
+  `
+  CREATE TABLE app_views (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, doc TEXT NOT NULL);
+  CREATE INDEX app_views_session ON app_views(session_id);
   `,
 ];
 
@@ -203,12 +210,24 @@ class SqliteMessageRepo implements MessageRepo {
     try {
       this.db.prepare("DELETE FROM messages WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM tool_outputs WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM app_views WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM tool_approvals WHERE session_id = ?").run(sessionId);
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");
       throw e;
     }
+  }
+}
+
+class SqliteAppViewRepo implements AppViewRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  async save(v: AppView): Promise<void> {
+    this.db.prepare("INSERT INTO app_views(id, session_id, doc) VALUES (?, ?, ?)").run(v.id, v.sessionId, JSON.stringify(v));
+  }
+  async get(id: string): Promise<AppView | null> {
+    const r = this.db.prepare("SELECT doc FROM app_views WHERE id = ?").get(id) as { doc: string } | undefined;
+    return r ? JSON.parse(r.doc) : null;
   }
 }
 
@@ -383,6 +402,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     subscriptions: new DocRepo<Subscription>(db, "subscriptions"),
     remoteTasks: new DocRepo<RemoteTask>(db, "remote_tasks"),
     toolOutputs: new SqliteToolOutputRepo(db),
+    appViews: new SqliteAppViewRepo(db),
     approvals: new SqliteApprovalRepo(db),
     sessions: new SqliteSessionRepo(db),
     messages: new SqliteMessageRepo(db),

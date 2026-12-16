@@ -9,6 +9,8 @@ import { ZodError, type ZodType } from "zod";
 import {
   agentInputSchema,
   agentSkillsSchema,
+  appToolCallSchema,
+  type AppViewService,
   approvalDecisionSchema,
   questionAnswerSchema,
   subscriptionInputSchema,
@@ -64,6 +66,7 @@ export interface AppDeps {
   memory: MemoryService;
   tools: ToolService;
   skills: SkillService;
+  apps: AppViewService;
   approvals: ApprovalService;
   questions: QuestionService;
   subscriptions: SubscriptionService;
@@ -325,6 +328,22 @@ export function createApp(d: AppDeps) {
     return c.text(text, 200, { "x-content-type-options": "nosniff" });
   });
 
+  // ── apps（サーバーが用意した画面） ────────────────────
+  app.get("/v1/apps/:id", async (c) => c.json(await d.apps.get(c.req.param("id"))));
+  /** 中身は外部のもの。CSP の sandbox で、直接開いても karakuri とは別の場所として動く */
+  app.get("/v1/apps/:id/frame", async (c) => {
+    const { html, csp } = await d.apps.frame(c.req.param("id"));
+    return c.html(html, 200, {
+      "content-security-policy": csp,
+      "cache-control": "private, no-store, no-transform",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), clipboard-write=()",
+    });
+  });
+  app.post("/v1/apps/:id/allow", async (c) => c.json(await d.apps.allow(c.req.param("id"))));
+  app.post("/v1/apps/:id/tools", async (c) => c.json(await d.apps.call(c.req.param("id"), await body(c, appToolCallSchema))));
+
   // ── questions（道具の途中の質問） ─────────────────────
   app.get("/v1/questions", (c) => c.json(d.questions.list()));
   app.post("/v1/questions/:id", async (c) => {
@@ -471,6 +490,8 @@ function mountWeb(app: Hono<{ Variables: AuthVariables }>, webDir: string, auth:
   app.get("/favicon.svg", serveStatic({ root }));
   app.get("*", auth.pageMiddleware(), (c) => {
     c.header("Cache-Control", "no-store");
+    // サーバーが用意した画面（iframe）が、自分で外のページへ移ることを防ぐ
+    c.header("Content-Security-Policy", "frame-src 'self'");
     // 再ビルドでアセット名が変わっても再起動不要なよう、毎回読む
     return c.html(readFileSync(join(webDir, "index.html"), "utf8"));
   });

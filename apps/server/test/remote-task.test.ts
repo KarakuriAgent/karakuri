@@ -50,7 +50,7 @@ describe("work that continues on another server", () => {
     const authSessions = new MemoryAuthSessionStore();
     const c = createContainer(cfg, { stores, authSessions, logger: silent, toolDrivers: [driver()] });
     made.push(c);
-    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, subscriptions: c.subscriptions, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, apps: c.apps, subscriptions: c.subscriptions, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
     const { token } = await authSessions.create({ sub: "u1", email: "me@example.com" }, 24 * 3600_000);
     const call = async (method: string, path: string, body?: unknown) => {
       const res = await app.request(path, { method, headers: { cookie: `${SESSION_COOKIE}=${token}`, origin: ORIGIN, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
