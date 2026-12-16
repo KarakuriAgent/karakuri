@@ -4,6 +4,7 @@ import type { SubscriptionInput, SubscriptionUpdate } from "../domain/schemas.js
 import type { MessageAuthor, Subscription, SubscriptionStatus, SubscriptionView, ToolProviderConfig } from "../domain/types.js";
 import type { Clock, IdGenerator, Logger, Stores } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
+import { sleep } from "../util/sleep.js";
 import { isExposed, type ToolService } from "./tool-service.js";
 
 /** 1 つの購読で Bot が動くのは、1 時間にこの回数まで */
@@ -18,12 +19,14 @@ const REFRESH_EVERY_MS = 60_000;
 const MAX_PER_BOT = 20;
 
 export type EventAuthor = Extract<MessageAuthor, { type: "event" }>;
+/** 購読の分 */
+export type WatchAuthor = EventAuthor & { subscriptionId: string; instruction: string };
 
 export interface SubscriptionServiceDeps {
   stores: Stores;
   tools: ToolService;
   /** Bot の受信箱に入れる。待っているものにまとめたら false */
-  deliver(agentId: string, author: EventAuthor, uri: string): Promise<boolean>;
+  deliver(agentId: string, author: WatchAuthor, uri: string): Promise<boolean>;
   ids: IdGenerator;
   clock: Clock;
   logger: Logger;
@@ -257,20 +260,6 @@ export class SubscriptionService {
 function covers(watched: string, uri: string): boolean {
   if (uri === watched) return true;
   return uri.length <= 1_000 && /^[\x21-\x7e]+$/.test(uri) && uri.startsWith(watched.endsWith("/") ? watched : `${watched}/`);
-}
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    timer.unref();
-    signal.addEventListener("abort", done);
-  });
 }
 
 /** 受信箱に入れる文章。uri は後から足せるよう、最後に並べる */

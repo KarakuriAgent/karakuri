@@ -375,8 +375,8 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
   // 裏で動いている処理
-  app.get("/v1/bots/:id/jobs", async (c) => c.json(d.tools.jobs((await d.bots.getBot(c.req.param("id"))).id)));
-  app.get("/v1/bots/:id/jobs/:jobId", async (c) => c.json(d.tools.job((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
+  app.get("/v1/bots/:id/jobs", async (c) => c.json(await d.tools.jobs((await d.bots.getBot(c.req.param("id"))).id)));
+  app.get("/v1/bots/:id/jobs/:jobId", async (c) => c.json(await d.tools.job((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
   app.post("/v1/bots/:id/jobs/:jobId/stop", async (c) => c.json(await d.tools.stopJob((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
   app.post("/v1/bots/:id/chat/reset", async (c) => {
     await d.bots.reset(c.req.param("id"));

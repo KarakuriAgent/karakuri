@@ -3,7 +3,8 @@ import type { CreateMessageRequestParams, CreateMessageResult, ElicitRequestForm
 import type { ModelRequest, QuestionField, QuestionRequest, ToolContext } from "@karakuri/core";
 import { Declined, NeedsInput } from "./failures.js";
 
-export type Asker = Pick<ToolContext, "ask" | "generate">;
+/** taskId は、長く続く処理の分のとき */
+export type Asker = Pick<ToolContext, "ask" | "generate"> & { taskId?: string };
 
 const MAX_FIELDS = 50;
 

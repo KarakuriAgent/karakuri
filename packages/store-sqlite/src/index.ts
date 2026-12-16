@@ -20,6 +20,7 @@ import type {
   SettingsRepo,
   Stores,
   ApprovalSummary,
+  RemoteTask,
   Subscription,
   ToolApproval,
   ToolApprovalRepo,
@@ -89,6 +90,10 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE subscriptions (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
   `,
+  // 外のサーバーで続いている処理
+  `
+  CREATE TABLE remote_tasks (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  `,
 ];
 
 export function openDatabase(path: string): DatabaseSync {
@@ -112,7 +117,7 @@ export function openDatabase(path: string): DatabaseSync {
 class DocRepo<T extends { id: string }> implements Repository<T> {
   constructor(
     protected readonly db: DatabaseSync,
-    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions",
+    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "remote_tasks",
   ) {}
   async list(): Promise<T[]> {
     return (this.db.prepare(`SELECT doc FROM ${this.table} ORDER BY id`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
@@ -376,6 +381,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     groups: new DocRepo<BotGroup>(db, "groups"),
     toolProviders: new DocRepo<ToolProviderConfig>(db, "tool_providers"),
     subscriptions: new DocRepo<Subscription>(db, "subscriptions"),
+    remoteTasks: new DocRepo<RemoteTask>(db, "remote_tasks"),
     toolOutputs: new SqliteToolOutputRepo(db),
     approvals: new SqliteApprovalRepo(db),
     sessions: new SqliteSessionRepo(db),

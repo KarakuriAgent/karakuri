@@ -149,8 +149,8 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | POST | `/v1/bots/:id/memory/refresh` | 今すぐ更新する（`202`。結果は `/v1/events`）。実行中なら `409` |
 | GET | `/v1/bots/:id/memory/revisions` | 更新の履歴。変更案と、却下した理由を含む |
 | POST | `/v1/bots/:id/memory/revisions/:revisionId/restore` | その更新の前の状態に戻す |
-| GET | `/v1/bots/:id/jobs`、`/v1/bots/:id/jobs/:jobId` | 裏で動かしたコマンドの一覧と、出力の末尾も含む詳細。メモリーの中だけにあり、再起動で消える |
-| POST | `/v1/bots/:id/jobs/:jobId/stop` | 裏のコマンドを止める |
+| GET | `/v1/bots/:id/jobs`、`/v1/bots/:id/jobs/:jobId` | 裏で動かしたコマンドと、MCP サーバーで続いている処理（`remote: true`）の一覧と、出力も含む詳細。コマンドはメモリーの中だけにあり、再起動で消える |
+| POST | `/v1/bots/:id/jobs/:jobId/stop` | 裏の処理を止める。MCP サーバーの処理は、止めるよう頼むだけ |
 
 ### 話題ごとのチャット・SSE
 

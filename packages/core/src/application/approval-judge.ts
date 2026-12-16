@@ -104,7 +104,8 @@ function relevantMessages(all: ChatMessage[], runId: string) {
   const trigger = inbound.find((m) => m.meta.runId === runId);
   return inbound
     .filter((m) => m === trigger || recent.includes(m))
-    .map((m) => ({ from: m.author?.type === "agent" ? `bot (${m.author.name})` : "user", text: truncateText(m.author?.type === "event" ? m.author.instruction : textOf(m), MAX_MESSAGE_TOKENS, "") }));
+    .filter((m) => m.author?.type !== "event" || m.author.instruction)
+    .map((m) => ({ from: m.author?.type === "agent" ? `bot (${m.author.name})` : "user", text: truncateText(m.author?.type === "event" ? m.author.instruction! : textOf(m), MAX_MESSAGE_TOKENS, "") }));
 }
 
 export interface ApprovalJudgeDeps {

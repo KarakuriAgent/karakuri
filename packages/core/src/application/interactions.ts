@@ -15,12 +15,13 @@ export interface Interaction {
   /** 断ったら undefined */
   generate(r: ModelRequest, signal: AbortSignal): Promise<ModelReply | undefined>;
 }
-export type Interact = (spec: ToolSpec, ctx: ToolContext) => Interaction | undefined;
+export type Interact = (spec: Pick<ToolSpec, "origin">, ctx: Pick<ToolContext, "runId" | "sessionId" | "callId">) => Interaction | undefined;
 
 export class Interactions {
   constructor(private readonly d: OneShotDeps & { questions: QuestionService }) {}
 
-  open(agentId: string): Interact {
+  /** background は、実行が終わった後に裏で待っている処理の分。runId には、その処理の ID を入れる */
+  open(agentId: string, background = false): Interact {
     return (spec, ctx) => {
       const { origin } = spec;
       if (!origin) return undefined;
@@ -29,7 +30,7 @@ export class Interactions {
       const ask = async (request: QuestionRequest, signal: AbortSignal): Promise<QuestionAnswer> => {
         const p = await this.d.stores.toolProviders.get(origin.providerId);
         if (!p?.enabled) return { action: "cancel" };
-        return this.d.questions.ask({ agentId, sessionId: ctx.sessionId, runId: ctx.runId, callId: ctx.callId, providerId: p.id, from: p.name }, request, signal);
+        return this.d.questions.ask({ agentId, sessionId: ctx.sessionId, runId: ctx.runId, callId: ctx.callId, providerId: p.id, from: p.name, ...(background ? { background: true } : {}) }, request, signal);
       };
       return {
         ask: async (q, signal) => (++asked > MAX_PER_CALL ? { action: "cancel" } : ask(q, signal)),
@@ -49,7 +50,7 @@ export class Interactions {
   }
 
   /** Bot の会話・システムプロンプト・道具は渡さない */
-  private async generate(agentId: string, r: ModelRequest, ctx: ToolContext, signal: AbortSignal): Promise<ModelReply> {
+  private async generate(agentId: string, r: ModelRequest, ctx: Pick<ToolContext, "sessionId">, signal: AbortSignal): Promise<ModelReply> {
     const { stores } = this.d;
     const agent = await stores.agents.get(agentId);
     const model = agent && (await stores.models.get(agent.modelId));

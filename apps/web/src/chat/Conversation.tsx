@@ -6,6 +6,7 @@ import { accentOf } from "../lib/avatar";
 import { api, type AgentProfile, type ChatMessage, type UserInput } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Composer } from "./Composer";
+import { QuestionCard } from "./QuestionCard";
 import { DraftView, MessageView } from "./Messages";
 import { AskContext } from "./ToolCard";
 import { toolCallViews } from "./toolCalls";
@@ -222,6 +223,12 @@ export function Conversation(p: ConversationProps) {
             })}
             {p.running && <DraftView draft={p.draft} toolRunning={toolRunning} />}
             {p.tail}
+            {asked.filter((q) => q.background).map((q) => (
+              <div key={q.id} data-waiting={q.id} className="w-fit max-w-full rounded-xl border border-amber-400 p-3 text-[13px] sm:max-w-[85%] dark:border-amber-600">
+                <p className="mb-2 text-xs text-zinc-500">「{q.from}」で続いている処理からの質問</p>
+                <QuestionCard question={q} />
+              </div>
+            ))}
           </div>
         )}
       </div>

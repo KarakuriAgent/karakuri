@@ -1,19 +1,22 @@
 import { conflict, invalid, notFound } from "../domain/errors.js";
-import type { QuestionAnswer, QuestionField, QuestionRequest, ToolQuestion } from "../domain/types.js";
-import type { Clock, IdGenerator } from "../ports/index.js";
+import type { QuestionAnswer, RunEvent, QuestionField, QuestionRequest, ToolQuestion } from "../domain/types.js";
+import type { Clock, IdGenerator, Stores } from "../ports/index.js";
 import { isLoopback } from "../util/loopback.js";
 import { APPROVAL_TTL_MS } from "./approval-service.js";
+import type { EventHub } from "./event-hub.js";
 import type { RunRegistry } from "./run-registry.js";
 
 const MAX_VALUE_CHARS = 20_000;
 
 export interface QuestionServiceDeps {
   runs: RunRegistry;
+  stores: Pick<Stores, "sessions">;
+  hub: EventHub;
   ids: IdGenerator;
   clock: Clock;
 }
 
-type From = Pick<ToolQuestion, "agentId" | "sessionId" | "runId" | "callId" | "providerId" | "from">;
+type From = Pick<ToolQuestion, "agentId" | "sessionId" | "runId" | "callId" | "providerId" | "from" | "background">;
 
 /**
  * 道具の途中で、ユーザーに質問して答えを待つ。
@@ -32,9 +35,17 @@ export class QuestionService {
   /** 答えか、中断・期限切れ（cancel）まで待つ */
   async ask(from: From, request: QuestionRequest, signal?: AbortSignal): Promise<QuestionAnswer> {
     const { runs } = this.d;
-    const channel = runs.getRun(from.runId);
-    // 並んだ承認のカードから質問が来ていれば、ここで止まると Bot が答えられない
-    if (!channel || channel.isFinished || signal?.aborted || runs.hasQuestion(from.runId)) return { action: "cancel" };
+    let publish: (e: RunEvent) => void;
+    if (from.background) {
+      if (!(await this.d.stores.sessions.get(from.sessionId))) return { action: "cancel" };
+      publish = (event) => this.d.hub.publish({ sessionId: from.sessionId, agentId: from.agentId, event });
+    } else {
+      const channel = runs.getRun(from.runId);
+      // 並んだ承認のカードから質問が来ていれば、ここで止まると Bot が答えられない
+      if (!channel || channel.isFinished || runs.hasQuestion(from.runId)) return { action: "cancel" };
+      publish = (e) => channel.publish(e);
+    }
+    if (signal?.aborted) return { action: "cancel" };
     if (request.type === "url" && !safeUrl(request.url)) return { action: "cancel" };
     const now = this.d.clock.now();
     const q: ToolQuestion = {
@@ -47,21 +58,21 @@ export class QuestionService {
     const { runId } = from;
     let cancel = () => {};
     let timer: ReturnType<typeof setTimeout> | undefined;
-    runs.hold(runId);
+    if (!from.background) runs.hold(runId);
     try {
       return await new Promise<QuestionAnswer>((resolve) => {
         cancel = () => resolve({ action: "cancel" });
         this.waiting.set(q.id, { q, resolve });
         timer = setTimeout(cancel, APPROVAL_TTL_MS);
         signal?.addEventListener("abort", cancel, { once: true });
-        channel.publish({ type: "question.asked", runId, question: q });
+        publish({ type: "question.asked", runId, question: q });
       });
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
       this.waiting.delete(q.id);
-      runs.resume(runId);
-      channel.publish({ type: "question.resolved", runId, questionId: q.id });
+      if (!from.background) runs.resume(runId);
+      publish({ type: "question.resolved", runId, questionId: q.id });
     }
   }
 

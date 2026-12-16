@@ -1,5 +1,6 @@
 // すべての道具にかける共通の包み：承認と禁止・制限時間・中断・途中経過の間引き・長い結果の切り詰め
 import type { Clock, IdGenerator, Logger, ToolContext, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
+import { stopwatch } from "../util/stopwatch.js";
 import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
 import type { Interact, Interaction } from "./interactions.js";
 import type { GateCheck } from "./tool-gate.js";
@@ -180,31 +181,6 @@ async function runLimited(spec: ToolSpec, args: unknown, ctx: ToolContext, inter
     if (onAbort) ctx.signal?.removeEventListener("abort", onAbort);
     updates.close();
   }
-}
-
-/** 止められるタイマー。最初は止まっている。並んだ質問がすべて終わるまで進まない */
-function stopwatch(ms: number, fire: () => void) {
-  let left = ms;
-  let stops = 1;
-  let started = 0;
-  let closed = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return {
-    pause: () => {
-      if (stops++ || closed) return;
-      clearTimeout(timer);
-      left -= Date.now() - started;
-    },
-    resume: () => {
-      if (--stops || closed) return;
-      started = Date.now();
-      timer = setTimeout(fire, Math.max(0, left));
-    },
-    close: () => {
-      closed = true;
-      clearTimeout(timer);
-    },
-  };
 }
 
 /** 末尾だけを、1 秒に 1 回まで流す（イベントは再接続用にすべて保持されるため） */

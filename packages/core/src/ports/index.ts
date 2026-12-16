@@ -23,6 +23,7 @@ import type {
   ThinkingControl,
   ThinkingLevel,
   ToolAction,
+  RemoteTask,
   Subscription,
   ToolApproval,
   ToolDefinition,
@@ -129,6 +130,8 @@ export interface ToolContext {
   ask?(q: QuestionRequest, signal?: AbortSignal): Promise<QuestionAnswer>;
   /** その Bot のモデルを 1 回使う。断られたら undefined */
   generate?(r: ModelRequest, signal?: AbortSignal): Promise<ModelReply | undefined>;
+  /** 続きを裏で待ってもらう。ref は ToolDriver.tasks に渡す番号。戻り値を、そのまま道具の結果にする */
+  later?(task: { ref: string; expiresAt?: string }): Promise<ToolResult>;
 }
 
 export interface ToolResult {
@@ -228,6 +231,15 @@ export interface ToolDriver {
     resources(p: ToolProviderRuntime): Promise<{ uri: string; name: string }[]>;
     /** つながっている間は戻らない。切れたら戻るか、例外を投げる。signal で止めたら静かに戻る */
     run(p: ToolProviderRuntime, uris: string[], on: WatchEvents, signal: AbortSignal): Promise<void>;
+  };
+  /** 相手の側で長く続く処理を、後から待つ */
+  tasks?: {
+    /** 続きを確かめる道具の名前。中身は core が持つ */
+    tool: string;
+    /** 終わるまで戻らない。つながらなければ例外を投げる。もう分からない番号では、失敗の結果を返す */
+    wait(p: ToolProviderRuntime, ref: string, o: Pick<ToolContext, "ask" | "generate"> & { signal: AbortSignal; onStatus?(text: string): void }): Promise<ToolResult>;
+    /** 止めるよう頼む。従うかは相手による */
+    cancel(p: ToolProviderRuntime, ref: string): Promise<void>;
   };
   /** 道具の一覧が変わったと、サーバーから知らされたときに呼ぶもの。起動時に 1 回だけ渡す */
   onToolsChanged?(fn: (providerId: string) => void): void;
@@ -452,6 +464,7 @@ export interface Stores {
   memory: MemoryRepo;
   toolProviders: ToolProviderRepo;
   subscriptions: Repository<Subscription>;
+  remoteTasks: Repository<RemoteTask>;
   toolOutputs: ToolOutputRepo;
   approvals: ToolApprovalRepo;
   settings: SettingsRepo;

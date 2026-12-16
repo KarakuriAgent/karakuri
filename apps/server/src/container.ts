@@ -8,6 +8,7 @@ import {
   ApprovalService,
   Interactions,
   QuestionService,
+  RemoteTaskService,
   SubscriptionService,
   BotService,
   ChatService,
@@ -56,6 +57,7 @@ export interface Container {
   approvals: ApprovalService;
   questions: QuestionService;
   subscriptions: SubscriptionService;
+  remoteTasks: RemoteTaskService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
@@ -97,8 +99,19 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), webTools(), mcpHttpTools(), mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
     clock: systemClock,
     logger,
-    // subscriptions は、この後で作る
-    changed: { provider: (id) => subscriptions.providerChanged(id), agent: (id) => subscriptions.agentChanged(id), tools: (id) => subscriptions.toolsChanged(id) },
+    // subscriptions と remoteTasks は、この後で作る
+    tasks: {
+      add: (...a) => remoteTasks.add(...a),
+      check: (...a) => remoteTasks.check(...a),
+      jobs: (...a) => remoteTasks.jobs(...a),
+      get: (...a) => remoteTasks.get(...a),
+      cancel: (...a) => remoteTasks.cancel(...a),
+    },
+    changed: {
+      provider: async (id) => void (await Promise.all([subscriptions.providerChanged(id), remoteTasks.providerChanged(id)])),
+      agent: async (id) => void (await Promise.all([subscriptions.agentChanged(id), remoteTasks.agentChanged(id)])),
+      tools: (id) => subscriptions.toolsChanged(id),
+    },
   });
   const config = new ConfigService(stores, catalog, process.env, tools);
   const hub = new EventHub();
@@ -110,7 +123,8 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     // chat と bots は、この後で作る
     ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? (await bots.send(a.agentId, { text })).inboxId : chat.ask(a.sessionId, { text })),
   });
-  const questions = new QuestionService({ runs, ids: randomIds, clock: systemClock });
+  const questions = new QuestionService({ runs, stores, hub, ids: randomIds, clock: systemClock });
+  const interactions = new Interactions({ stores, engine, ids: randomIds, questions });
   const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), tools, logger });
   const specBuilder = new AgentSpecBuilder({
     stores,
@@ -120,7 +134,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     tools,
     skills,
     gate,
-    interactions: new Interactions({ stores, engine, ids: randomIds, questions }),
+    interactions,
     promptContributors: o.promptContributors ?? [],
     hookProviders: o.hookProviders ?? [],
   });
@@ -129,6 +143,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const chat = new ChatService({ ...common, executor });
   const bots = new BotService({ ...common, engine, executor, memory, hub, tools });
   const subscriptions = new SubscriptionService({ stores, tools, deliver: (id, author, uri) => bots.deliver(id, author, uri), ids: randomIds, clock: systemClock, logger });
+  const remoteTasks = new RemoteTaskService({ stores, tools, interactions, deliver: (id, author, text) => bots.deliverResult(id, author, text), ids: randomIds, clock: systemClock, logger });
   const seeder = new LocalProviderSeeder(stores, config, logger);
 
   const auth = new OidcAuth(
@@ -142,5 +157,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, approvals, questions, subscriptions, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, approvals, questions, subscriptions, remoteTasks, hub, seeder, auth };
 }

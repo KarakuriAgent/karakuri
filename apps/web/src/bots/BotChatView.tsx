@@ -71,10 +71,10 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
         onAgent={() => setPanel("edit")}
         info={`${groups.find((g) => g.id === bot.groupId)?.name} · ${model?.name ?? bot.modelId} · 思考 ${thinkingLabel(model, closestLevel(model, bot.thinkingLevel))}`}
         note={chat.organizing ? "記憶を整理しています…" : undefined}
-        status={runningJobs ? { label: `裏で ${runningJobs} 件のコマンドを実行中`, onClick: () => setPanel("jobs") } : undefined}
+        status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onClick: () => setPanel("jobs") } : undefined}
         menu={[
           { label: "今やっていること", icon: Brain, onClick: () => setPanel("memory") },
-          ...(jobs.list.length ? [{ label: "裏のコマンド", icon: SquareTerminal, onClick: () => setPanel("jobs") }] : []),
+          ...(jobs.list.length ? [{ label: "裏の処理", icon: SquareTerminal, onClick: () => setPanel("jobs") }] : []),
           ...(toolProviders.some((p) => p.tools.some((t) => t.name === WATCH_TOOL)) ? [{ label: "変更の見張り", icon: Eye, onClick: () => setPanel("watch") }] : []),
           { label: "Bot を編集", icon: Pencil, onClick: () => setPanel("edit") },
           { label: "会話をリセット", icon: RotateCcw, danger: true, onClick: () => void reset() },

@@ -93,8 +93,10 @@ export interface ToolBinding {
 /** 道具が裏で動かしている処理 */
 export interface ToolJob {
   id: string;
+  /** 外のサーバーで続いている処理 */
+  remote?: boolean;
   command: string;
-  cwd: string;
+  cwd?: string;
   status: "running" | "exited" | "timeout" | "stopped" | "failed";
   exitCode?: number;
   startedAt: string;
@@ -310,6 +312,26 @@ export interface ToolApproval {
 }
 
 /** 外のサーバーのリソースを見張り、変わったら Bot を動かす */
+/** 外のサーバーで続いている処理 */
+export interface RemoteTask {
+  id: string;
+  agentId: string;
+  sessionId: string;
+  callId: string;
+  providerId: string;
+  tool: string;
+  label: string;
+  /** サーバーの側の番号。形は種類ごとに違う */
+  ref: string;
+  status: "running" | "done" | "failed" | "stopped" | "expired";
+  result?: string;
+  /** Bot に届けたか、届けなくてよい */
+  delivered?: boolean;
+  createdAt: string;
+  expiresAt: string;
+  endedAt?: string;
+}
+
 export interface Subscription {
   id: string;
   agentId: string;
@@ -357,6 +379,8 @@ export interface ToolQuestion {
   providerId: string;
   /** 聞いている提供元の名前 */
   from: string;
+  /** 実行が終わった後に、裏で待っている処理からの質問。runId は処理の ID */
+  background?: boolean;
   request: QuestionRequest;
   createdAt: string;
   expiresAt: string;
@@ -398,8 +422,8 @@ export interface Usage {
 export type MessageAuthor =
   | { type: "user" }
   | { type: "agent"; agentId: string; name: string; /** 依頼への返信か */ reply: boolean; /** 返信を待っているか */ expectsReply?: boolean }
-  /** 外のサーバーからの知らせ。instruction は、ユーザーが購読に書いた指示 */
-  | { type: "event"; providerId: string; name: string; subscriptionId: string; instruction: string };
+  /** 外のサーバーからの知らせ。購読の分には subscriptionId と、ユーザーが書いた指示が、続いていた処理の分には taskId がある */
+  | { type: "event"; providerId: string; name: string; subscriptionId?: string; instruction?: string; taskId?: string };
 
 export interface ChatMessage {
   id: string;

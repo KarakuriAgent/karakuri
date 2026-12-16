@@ -209,6 +209,7 @@ export function createMemoryStores(): Stores {
     groups,
     toolProviders: new MemoryRepo(),
     subscriptions: new MemoryRepo(),
+    remoteTasks: new MemoryRepo(),
     toolOutputs,
     approvals,
     sessions,

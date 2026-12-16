@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
 import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
-import type { Clock, Logger, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec, WatchEvents } from "../ports/index.js";
+import type { Clock, Logger, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
+import type { RemoteTaskService } from "./remote-task-service.js";
 
 const DEFAULT_DISCOVER_TIMEOUT_MS = 15_000;
 const MAX_NAME = 64;
@@ -31,7 +32,8 @@ export interface ToolServiceDeps {
   logger: Logger;
   /** Bot が選んだスキルのために、道具に足すもの */
   skills?: { access(agent: AgentProfile): Promise<SkillAccess | undefined> };
-  /** 見張りを合わせ直す */
+  /** 続きを裏で待つもの */
+  tasks?: Pick<RemoteTaskService, "add" | "check" | "jobs" | "get" | "cancel">;
   changed?: { provider(id: string): Promise<void>; agent(id: string): Promise<void>; tools(providerId: string): void };
 }
 
@@ -279,6 +281,25 @@ export class ToolService {
     return watch.run(this.runtime(p), uris, on, signal);
   }
 
+  // ── 続いている処理 ─────────────────────────────────────
+
+  async waitTask(id: string, ref: string, o: Pick<ToolContext, "ask" | "generate"> & { signal: AbortSignal; onStatus?(text: string): void }): Promise<ToolResult> {
+    const { p, tasks } = await this.tasksOf(id);
+    return tasks.wait(this.runtime(p), ref, o);
+  }
+
+  async cancelTask(id: string, ref: string): Promise<void> {
+    const { p, tasks } = await this.tasksOf(id);
+    return tasks.cancel(this.runtime(p), ref);
+  }
+
+  private async tasksOf(id: string) {
+    const p = await this.load(id);
+    const { tasks } = this.driver(p.kind);
+    if (!tasks) throw invalid(`「${p.name}」は、続きを待つ仕組みに対応していません`);
+    return { p, tasks };
+  }
+
   private async watchOf(id: string) {
     const p = await this.load(id);
     const { watch } = this.driver(p.kind);
@@ -365,6 +386,8 @@ export class ToolService {
             // 実行中に設定が変わることがあるので、呼ばれた時点のものを使う
             const now = await this.d.stores.toolProviders.get(p.id);
             if (!now?.enabled || now.kind !== p.kind || !isExposed(now, name)) throw invalid("この道具は今は使えません");
+            const { tasks } = this.d;
+            if (name === driver.tasks?.tool) return tasks?.check(agent.id, p.id, (args as { id?: string } | undefined)?.id?.trim()) ?? { content: [] };
             const bot = await this.d.stores.agents.get(agent.id);
             const skills = bot && (await this.d.skills?.access(bot));
             return driver.execute(this.runtime(now), name, args, {
@@ -372,6 +395,7 @@ export class ToolService {
               agentId: agent.id,
               settings: bot?.tools.find((b) => b.providerId === p.id)?.settings ?? {},
               ...(skills ? { skills } : {}),
+              ...(tasks && driver.tasks ? { later: (t) => tasks.add({ agentId: agent.id, providerId: p.id, tool: name, label: def.label ?? name }, ctx, t) } : {}),
               agentSecret: (n) => this.d.stores.secrets.get(agentSecretRef(agent.id, n)),
             });
           },
@@ -383,15 +407,16 @@ export class ToolService {
 
   // ── 裏で動いている処理 ─────────────────────────────────
 
-  jobs(agentId: string): ToolJob[] {
-    return this.d.drivers.flatMap((x) => x.jobs?.list(agentId) ?? []).sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+  async jobs(agentId: string): Promise<ToolJob[]> {
+    return [...this.d.drivers.flatMap((x) => x.jobs?.list(agentId) ?? []), ...((await this.d.tasks?.jobs(agentId)) ?? [])].sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
   }
 
-  job(agentId: string, id: string): ToolJob {
-    return this.jobOwner(agentId, id).get(agentId, id);
+  async job(agentId: string, id: string): Promise<ToolJob> {
+    return (await this.d.tasks?.get(agentId, id)) ?? this.jobOwner(agentId, id).get(agentId, id);
   }
 
-  stopJob(agentId: string, id: string): Promise<ToolJob> {
+  async stopJob(agentId: string, id: string): Promise<ToolJob> {
+    if (await this.d.tasks?.get(agentId, id)) return this.d.tasks!.cancel(agentId, id);
     return this.jobOwner(agentId, id).stop(agentId, id);
   }
 

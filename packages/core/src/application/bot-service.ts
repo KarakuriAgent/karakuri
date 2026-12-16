@@ -10,7 +10,7 @@ import type { MemoryService } from "./memory-service.js";
 import type { PreparedRun, RunExecutor, StartedRun } from "./run-executor.js";
 import type { RunRegistry } from "./run-registry.js";
 import type { SpecExtras } from "./spec-builder.js";
-import { type EventAuthor, eventText } from "./subscription-service.js";
+import { type EventAuthor, eventText, type WatchAuthor } from "./subscription-service.js";
 import type { ToolService } from "./tool-service.js";
 
 /** 1 つの発端から生まれる Bot 間メッセージ（依頼と返信の合計）の上限。分岐しても総数で止まる */
@@ -219,7 +219,7 @@ export class BotService {
   }
 
   /** 外のサーバーからの知らせ。実行中の会話には割り込まない。同じ購読の分が待っていれば、それにまとめて false を返す */
-  async deliver(botId: string, author: EventAuthor, uri: string): Promise<boolean> {
+  async deliver(botId: string, author: WatchAuthor, uri: string): Promise<boolean> {
     return this.lock.run(botId, async () => {
       await this.ensureChat(botId);
       const waiting = (await this.d.stores.inbox.listOpen(botId)).find((i) => i.status === "queued" && i.author.type === "event" && i.author.subscriptionId === author.subscriptionId);
@@ -228,11 +228,23 @@ export class BotService {
         if (!waiting.text.split("\n").includes(line) && waiting.text.length < MAX_MESSAGE_CHARS) await this.save([{ ...waiting, text: `${waiting.text}\n${line}` }]);
         return false;
       }
-      const id = this.d.ids.next("inb");
-      await this.save([{ id, agentId: botId, author, text: eventText(author.instruction, uri), status: "queued", expectsReply: false, chainId: id, createdAt: this.now() }]);
-      await this.startNext(botId);
+      await this.enqueue(botId, author, eventText(author.instruction, uri));
       return true;
     });
+  }
+
+  /** 裏で続いていた処理が終わった */
+  async deliverResult(botId: string, author: EventAuthor, text: string): Promise<void> {
+    await this.lock.run(botId, async () => {
+      await this.ensureChat(botId);
+      await this.enqueue(botId, author, text);
+    });
+  }
+
+  private async enqueue(botId: string, author: EventAuthor, text: string): Promise<void> {
+    const id = this.d.ids.next("inb");
+    await this.save([{ id, agentId: botId, author, text, status: "queued", expectsReply: false, chainId: id, createdAt: this.now() }]);
+    await this.startNext(botId);
   }
 
   /** 今の実行だけを止める。順番待ちのものは続けて実行される */
