@@ -61,7 +61,8 @@ function timeLabel(m: ChatMessage, prev?: ChatMessage): string | undefined {
 
 /** 見出し・会話・入力欄。チャットと Bot で共通の見た目 */
 export function Conversation(p: ConversationProps) {
-  const { bots, approvals, report } = useApp();
+  const { bots, approvals, toolProviders, report } = useApp();
+  const promptProviders = toolProviders.filter((x) => x.enabled && x.prompts && p.agent?.tools.some((b) => b.providerId === x.id));
   const sessionId = p.messages[0]?.sessionId;
   const waiting = approvals.filter((a) => a.sessionId === sessionId);
   const scroller = useRef<HTMLDivElement>(null);
@@ -109,6 +110,7 @@ export function Conversation(p: ConversationProps) {
   const composer = (
     <Composer
       {...p.composer}
+      promptProviders={promptProviders}
       onSend={(i) => {
         setUnsent(null);
         p.composer.onSend(i);

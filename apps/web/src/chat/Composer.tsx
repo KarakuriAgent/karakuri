@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, MessageCircleQuestion, Plus, Square, X } from "lucide-react";
-import type { UserInput } from "../lib/api";
+import { ArrowUp, FileText, ImagePlus, MessageCircleQuestion, Plus, Square, X } from "lucide-react";
+import type { ToolPromptResult, ToolProviderView, UserInput } from "../lib/api";
+import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
+import { PromptPicker } from "./PromptPicker";
+
+const item = "flex w-full items-center gap-2.5 px-4 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800";
 
 type Img = { mimeType: string; data: string };
 
@@ -27,6 +31,7 @@ export function Composer({
   autoFocus,
   restore,
   question,
+  promptProviders = [],
 }: {
   onSend(input: UserInput): void;
   onStop(): void;
@@ -41,9 +46,14 @@ export function Composer({
   restore?: UserInput | null;
   /** 承認のカードについての質問を書いているとき。実行中でも送れる */
   question?: { text: string; onCancel(): void };
+  /** 定型文を選べる提供元 */
+  promptProviders?: ToolProviderView[];
 }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Img[]>([]);
+  const [menu, setMenu] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const { toast } = useApp();
   const ta = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
 
@@ -77,6 +87,17 @@ export function Composer({
     setImages([]);
   };
 
+  /** 入れるだけ。送るのはユーザー */
+  const insert = (r: ToolPromptResult) => {
+    setPicking(false);
+    setText((cur) => [cur.trimEnd(), r.text].filter(Boolean).join("\n\n"));
+    if (r.images.length) {
+      if (allowImages) setImages((cur) => [...cur, ...r.images]);
+      else toast("このモデルは画像を読めないため、定型文の画像は入れませんでした");
+    }
+    ta.current?.focus();
+  };
+
   const addFiles = async (files: FileList | File[]) => {
     const imgs = await Promise.all([...files].filter((f) => f.type.startsWith("image/")).map(readImage));
     setImages((cur) => [...cur, ...imgs]);
@@ -84,6 +105,7 @@ export function Composer({
 
   return (
     <div className="rounded-[1.75rem] bg-zinc-100 shadow-sm dark:bg-[#303030]">
+      {picking && <PromptPicker providers={promptProviders} onPick={insert} onClose={() => setPicking(false)} />}
       {question && (
         <div className="flex items-center gap-2 px-4 pt-3 text-xs text-amber-800 dark:text-amber-300">
           <MessageCircleQuestion className="size-4 shrink-0" />
@@ -113,7 +135,7 @@ export function Composer({
         </div>
       )}
       <div className="flex items-end gap-1 p-2">
-        {allowImages && !question ? (
+        {(allowImages || promptProviders.length > 0) && !question ? (
           <>
             <input
               ref={file}
@@ -126,9 +148,31 @@ export function Composer({
                 e.target.value = ""; // 同じ画像をもう一度選べるように
               }}
             />
-            <button className="shrink-0 rounded-full p-2.5 hover:bg-black/6 dark:hover:bg-white/10" onClick={() => file.current?.click()} title="画像を添付">
-              <Plus className="size-5" />
-            </button>
+            <div className="relative shrink-0">
+              <button
+                className="rounded-full p-2.5 hover:bg-black/6 dark:hover:bg-white/10"
+                onClick={() => (promptProviders.length ? setMenu((m) => !m) : file.current?.click())}
+                title={promptProviders.length ? "追加" : "画像を添付"}
+                {...(promptProviders.length ? { "aria-expanded": menu } : {})}
+              >
+                <Plus className="size-5" />
+              </button>
+              {menu && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
+                  <div className="absolute bottom-12 left-0 z-20 w-48 overflow-hidden rounded-2xl border border-zinc-200 bg-white py-1.5 text-sm shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
+                    {allowImages && (
+                      <button className={item} onClick={() => (setMenu(false), file.current?.click())}>
+                        <ImagePlus className="size-4" /> 画像を添付
+                      </button>
+                    )}
+                    <button className={item} onClick={() => (setMenu(false), setPicking(true))}>
+                      <FileText className="size-4" /> 定型文
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </>
         ) : (
           <div className="w-2" />

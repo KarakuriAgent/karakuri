@@ -72,6 +72,13 @@ export function checkFailure(e: unknown): string {
   return "MCP のサーバーとして応答しませんでした。URL を確かめてください";
 }
 
+/** 定型文など、人の操作による問い合わせの失敗。画面に出す */
+export function askFailure(name: string, e: unknown): string {
+  if (e instanceof NeedsInput) return `「${name}」が追加の入力を求めました。会話の外では答えられないので、使えません`;
+  if (isRefusal(e)) return `「${name}」に断られました（${e.code}）`;
+  return `「${name}」：${checkFailure(e)}`;
+}
+
 /** 呼び出しを送るところか、その後で失敗した */
 export function callFailure(name: string, e: unknown): ToolResult {
   if (isRefusal(e)) return fail(`「${name}」がエラーを返しました（${e.code}）。${externalText(e.message)}`);

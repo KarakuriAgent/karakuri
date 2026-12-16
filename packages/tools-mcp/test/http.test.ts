@@ -1,6 +1,6 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createMcpHandler, McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
+import { completable, createMcpHandler, McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import type { AgentToolContext, ToolContext, ToolProviderRuntime } from "@karakuri/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -218,5 +218,62 @@ describe("mcp-http", () => {
     const r = await d.execute(p, "bad_output", {}, ctx);
     expect(r.isError).toBeUndefined();
     expect(textOf(r)).toContain("済み");
+  });
+
+  for (const era of ["2026", "2025"] as const) {
+    it(`offers prompts with completion and keeps warnings of a ${era} server`, async () => {
+      const make = () => {
+        const s = new McpServer({ name: "t", version: "1" }, { capabilities: { logging: {} } });
+        s.registerPrompt("review", { title: "見直し", description: "文章を見直す", argsSchema: z.object({ tone: completable(z.string(), (v) => ["丁寧", "簡潔"].filter((x) => x.startsWith(v))) }) }, ({ tone }) => ({
+          messages: [
+            { role: "user", content: { type: "text", text: `${tone}に直して` } },
+            { role: "assistant", content: { type: "text", text: "どれを？" } },
+            { role: "user", content: { type: "image", mimeType: "image/png", data: "AAAA" } },
+          ],
+        }));
+        s.registerPrompt("plain", { description: "そのまま" }, () => ({ messages: [{ role: "user", content: { type: "text", text: "今日の予定は？" } }] }));
+        s.registerTool("noisy", { description: "ログを出す" }, async (ctx) => {
+          await ctx.mcpReq.log("info", "細かい話");
+          await ctx.mcpReq.log("warning", { left: 3 });
+          return { content: [] };
+        });
+        return s;
+      };
+      const h = createMcpHandler(() => make(), { legacy: "reject" });
+      const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
+      const old: Fetch = async (r) => {
+        const id = r.headers.get("mcp-session-id");
+        if (id) return sessions.get(id)!.handleRequest(r);
+        const t = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => crypto.randomUUID(), onsessioninitialized: (x) => void sessions.set(x, t) });
+        await make().connect(t);
+        return t.handleRequest(r);
+      };
+      const { url } = await listen(era === "2026" ? (r) => h.fetch(r) : old);
+      const d = driver();
+      const p = runtime(d.parseConfig({ url, auth: "none" }));
+      expect(await d.prompts!.list(p)).toEqual([
+        { name: "review", label: "見直し", description: "文章を見直す", args: [{ name: "tone", required: true }] },
+        { name: "plain", description: "そのまま", args: [] },
+      ]);
+      expect(await d.prompts!.get(p, "review", { tone: "丁寧" })).toEqual({ text: "ユーザー：丁寧に直して\n\nアシスタント：どれを？", images: [{ mimeType: "image/png", data: "AAAA" }] });
+      expect(await d.prompts!.get(p, "plain", {})).toEqual({ text: "今日の予定は？", images: [] });
+      expect(await d.prompts!.complete(p, { name: "review", arg: "tone", value: "丁", args: {} })).toEqual(["丁寧"]);
+      await expect(d.prompts!.get(p, "review", {})).rejects.toMatchObject({ code: "upstream", message: expect.stringContaining("断られました") });
+
+      await d.execute(p, "noisy", {}, ctx);
+      await vi.waitFor(() => expect(d.logs!("x")).toMatchObject([{ level: "warning", text: expect.stringContaining('{"left":3}') }]));
+      await d.close!("x");
+      expect(d.logs!("x")).toEqual([]);
+    });
+  }
+
+  it("has no prompts when the server offers none, and explains a stopped one", async () => {
+    const { url, stop } = await listen(modern());
+    const d = driver();
+    const p = runtime(d.parseConfig({ url, auth: "none" }));
+    expect(await d.prompts!.list(p)).toEqual([]);
+    await d.close!("x");
+    await stop();
+    await expect(d.prompts!.list(p)).rejects.toThrow("「経理」：つながりませんでした（ECONNREFUSED）");
   });
 });

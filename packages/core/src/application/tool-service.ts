@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
-import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
+import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
 import type { Clock, Logger, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
@@ -230,6 +230,36 @@ export class ToolService {
     const login = this.driver(p.kind).login;
     if (!login) throw invalid(`「${p.name}」にログインはありません`);
     return login;
+  }
+
+  // ── 定型文とログ ───────────────────────────────────────
+
+  async prompts(id: string): Promise<ToolPrompt[]> {
+    const { p, prompts } = await this.promptsOf(id);
+    return prompts.list(this.runtime(p));
+  }
+
+  async prompt(id: string, q: { name: string; args: Record<string, string> }): Promise<ToolPromptResult> {
+    const { p, prompts } = await this.promptsOf(id);
+    return prompts.get(this.runtime(p), q.name, q.args);
+  }
+
+  async completePrompt(id: string, q: { name: string; arg: string; value: string; args: Record<string, string> }): Promise<string[]> {
+    const { p, prompts } = await this.promptsOf(id);
+    return prompts.complete(this.runtime(p), q);
+  }
+
+  async logs(id: string): Promise<ToolLogLine[]> {
+    const p = await this.load(id);
+    return this.driver(p.kind).logs?.(id) ?? [];
+  }
+
+  private async promptsOf(id: string) {
+    const p = await this.load(id);
+    const { prompts } = this.driver(p.kind);
+    if (!prompts) throw invalid(`「${p.name}」に定型文はありません`);
+    if (!p.enabled) throw invalid(`「${p.name}」は無効になっています`);
+    return { p, prompts };
   }
 
   /** システムの道具がなければ登録し、あれば定義を今のものにする。無効にしてあるものは、そのままにする */
@@ -496,6 +526,8 @@ export class ToolService {
       ...p,
       system: !!driver?.system,
       ...(login ? { login } : {}),
+      ...(driver?.prompts ? { prompts: true } : {}),
+      ...(driver?.logs ? { logs: true } : {}),
       ...(driver ? {} : { check: { at: p.check?.at ?? this.d.clock.now().toISOString(), error: `種類 '${p.kind}' には対応していません` } }),
       tools: p.tools.map((t) => ({
         ...t,

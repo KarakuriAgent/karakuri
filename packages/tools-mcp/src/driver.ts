@@ -1,13 +1,17 @@
-import { type InputResponses, isInputRequiredResult, type Tool } from "@modelcontextprotocol/client";
-import { externalText, invalid, type ToolContext, type ToolDefinition, type ToolDriver, type ToolProviderRuntime, type ToolResult } from "@karakuri/core";
+import { type InputResponses, isInputRequiredResult, LOG_LEVEL_META_KEY, type Tool } from "@modelcontextprotocol/client";
+import { externalText, invalid, KarakuriError, type ToolContext, type ToolDefinition, type ToolDriver, type ToolLogLine, type ToolProviderRuntime, type ToolResult } from "@karakuri/core";
 import { Connections, sessionLost, type Connection } from "./connections.js";
-import { fromCall, fromResource } from "./content.js";
-import { callFailure, checkFailure, connectFailure, isRefusal, NeedsInput } from "./failures.js";
+import { fromCall, fromPrompt, fromResource } from "./content.js";
+import { askFailure, callFailure, checkFailure, connectFailure, isRefusal, NeedsInput } from "./failures.js";
 
 /** 制限時間は core の包みが決める。SDK の既定（60 秒）が先に切れないようにする */
 const NO_TIMEOUT_MS = 24 * 3600_000;
 const DISCOVER_TIMEOUT_MS = 60_000;
 const PAGE = 50;
+const ASK_TIMEOUT_MS = 30_000;
+const MAX_LOG_LINES = 200;
+const MAX_LOG_CHARS = 2_000;
+const LOG_LEVELS = new Set(["warning", "error", "critical", "alert", "emergency"]);
 
 const LIST: ToolDefinition = {
   name: "mcp_list_resources",
@@ -71,15 +75,49 @@ export interface McpTarget<T> {
 const isInvalid = (e: unknown) => (e as { code?: unknown }).code === "invalid";
 
 /** つないだ後は、つなぎ方によらず同じ */
-export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "remoteTools" | "discoverTimeoutMs" | "discover" | "execute" | "close"> {
+export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "remoteTools" | "discoverTimeoutMs" | "discover" | "execute" | "prompts" | "logs" | "close"> {
   const connections = new Connections();
   /** 今つないでいるものの中身 */
   const seen = new Map<string, string>();
+  const logs = new Map<string, ToolLogLine[]>();
+  /** 警告以上のログを受け取る。秘密が混じりうるので、メモリにだけ置く */
+  const open = async (id: string, target: T): Promise<Connection> => {
+    const conn = await t.open(target);
+    const { client } = conn;
+    if (!client.getServerCapabilities()?.logging) return conn;
+    client.setNotificationHandler("notifications/message", ({ params }) => {
+      if (!LOG_LEVELS.has(params.level)) return;
+      const text = typeof params.data === "string" ? params.data : (JSON.stringify(params.data) ?? "");
+      const lines = [...(logs.get(id) ?? []), { at: new Date().toISOString(), level: params.level, text: `${params.logger ? `${params.logger}: ` : ""}${text}`.slice(0, MAX_LOG_CHARS) }];
+      logs.set(id, lines.slice(-MAX_LOG_LINES));
+    });
+    // 古い仕様への頼み方。新しい仕様では、呼び出しごとに頼む（logMeta）
+    void client.setLoggingLevel("warning", { timeout: ASK_TIMEOUT_MS }).catch(() => {});
+    return conn;
+  };
+  const logMeta = (c: Connection) => (c.client.getServerCapabilities()?.logging ? { _meta: { [LOG_LEVEL_META_KEY]: "warning" } } : {});
+
+  /** 人の操作による問い合わせ。何かを変えるものではないので、「実行されたかもしれない」とは伝えない */
+  const ask = async <R>(p: ToolProviderRuntime, fn: (c: Connection, o: { timeout: number }) => Promise<R>): Promise<R> => {
+    for (let retried = false; ; retried = true) {
+      let conn: Connection | undefined;
+      try {
+        conn = await connect(p);
+        return await fn(conn, { timeout: ASK_TIMEOUT_MS });
+      } catch (e) {
+        if (isInvalid(e)) throw e;
+        if (conn && !isRefusal(e) && !(e instanceof NeedsInput)) await connections.drop(p.id, conn);
+        if (conn && !retried && sessionLost(conn, e)) continue;
+        throw new KarakuriError("upstream", askFailure(p.name, e));
+      }
+    }
+  };
+
   const connect = (p: ToolProviderRuntime) =>
     connections.get(p.id, async () => {
       const target = await t.target(p);
       if (t.reuse) seen.set(p.id, t.reuse(target));
-      return t.open(target);
+      return open(p.id, target);
     });
 
   const run = async (p: ToolProviderRuntime, ctx: ToolContext, fn: (c: Connection, o: object) => Promise<ToolResult>): Promise<ToolResult> => {
@@ -123,7 +161,7 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
         } else {
           // 今の設定で確かめる。使っている接続は切らない
           own = true;
-          conn = await t.open(target);
+          conn = await open(p.id, target);
         }
         const caps = conn.client.getServerCapabilities();
         const tools = caps?.tools ? (await conn.client.listTools(undefined, { signal, timeout: DISCOVER_TIMEOUT_MS, cacheMode: "refresh" })).tools : [];
@@ -164,8 +202,31 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
         if (!uri) throw invalid("uri を指定してください");
         return run(p, ctx, async (c, o) => fromResource(await answering(c, (more) => c.client.readResource({ uri, ...more }, { ...o, cacheMode: "refresh", allowInputRequired: true }))));
       }
-      return run(p, ctx, async (c, o) => fromCall(await answering(c, (more) => c.client.callTool({ name: tool, arguments: args, ...more }, { ...o, allowInputRequired: true }))));
+      return run(p, ctx, async (c, o) => fromCall(await answering(c, (more) => c.client.callTool({ name: tool, arguments: args, ...logMeta(c), ...more }, { ...o, allowInputRequired: true }))));
     },
-    close: (id) => connections.close(id),
+    prompts: {
+      list: (p) =>
+        ask(p, async ({ client }, o) =>
+          (await client.listPrompts(undefined, { ...o, cacheMode: "refresh" })).prompts.map((x) => ({
+            name: x.name,
+            ...(x.title ? { label: x.title } : {}),
+            ...(x.description ? { description: x.description } : {}),
+            args: (x.arguments ?? []).map((a) => ({ name: a.name, ...(a.description ? { description: a.description } : {}), required: a.required === true })),
+          })),
+        ),
+      get: (p, name, args) =>
+        ask(p, async (c, o) => fromPrompt(await answering(c, (more) => c.client.getPrompt({ name, arguments: args, ...more }, { ...o, allowInputRequired: true })))),
+      complete: (p, q) =>
+        ask(p, async ({ client }, o) => {
+          if (!client.getServerCapabilities()?.completions) return [];
+          const r = await client.complete({ ref: { type: "ref/prompt", name: q.name }, argument: { name: q.arg, value: q.value }, context: { arguments: q.args } }, o);
+          return r.completion.values.slice(0, 100);
+        }),
+    },
+    logs: (id) => logs.get(id) ?? [],
+    close: (id) => {
+      logs.delete(id);
+      return connections.close(id);
+    },
   };
 }

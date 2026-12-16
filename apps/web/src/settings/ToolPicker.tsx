@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { ToolBinding, ToolPolicy } from "../lib/api";
+import type { ToolBinding, ToolPolicy, ToolProviderView } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { describeAction } from "../lib/policy";
@@ -37,7 +37,8 @@ export function ToolPicker({
     const { [name]: _old, ...others } = policiesOf(id);
     onChange(value.map((b) => (b.providerId === id ? { ...b, policies: p ? { ...others, [name]: p } : others } : b)));
   };
-  const usable = toolProviders.filter((p) => p.enabled).flatMap((p) => p.tools.filter((t) => chosen(p.id).includes(t.name)));
+  const shown = (p: ToolProviderView) => p.tools.filter((t) => !p.expose || p.expose.includes(t.name));
+  const usable = toolProviders.filter((p) => p.enabled).flatMap((p) => shown(p).filter((t) => chosen(p.id).includes(t.name)));
 
   return (
     <section className="space-y-2">
@@ -60,7 +61,7 @@ export function ToolPicker({
       )}
       {toolProviders.map((p) => {
         const sel = chosen(p.id);
-        const names = p.tools.map((t) => t.name);
+        const names = shown(p).map((t) => t.name);
         const missing = sel.filter((n) => !names.includes(n));
         const isOpen = open[p.id] ?? sel.length > 0;
         const all = names.every((n) => sel.includes(n));
@@ -74,6 +75,7 @@ export function ToolPicker({
                   {sel.length}/{names.length}
                 </span>
                 {!p.enabled && <span className="shrink-0 text-xs text-amber-700 dark:text-amber-400">無効になっています</span>}
+                {p.login && p.login.state !== "ok" && <span className="shrink-0 text-xs text-amber-700 dark:text-amber-400">ログインが必要</span>}
               </button>
               {isOpen && names.length > 0 && (
                 <button type="button" className="shrink-0 text-xs text-blue-600 hover:underline dark:text-blue-400" onClick={() => set(p.id, all ? missing : [...missing, ...names])}>
@@ -83,8 +85,8 @@ export function ToolPicker({
             </div>
             {isOpen && (
               <ul className="space-y-2 border-t border-zinc-200 px-3 py-2.5 dark:border-zinc-800">
-                {names.length === 0 && !missing.length && <li className="text-sm text-zinc-500">道具がありません。設定の「道具」で更新してください。</li>}
-                {p.tools.map((t) => (
+                {names.length === 0 && !missing.length && <li className="text-sm text-zinc-500">{p.tools.length ? "見せる道具がありません。設定の「道具」で選んでください。" : "道具がありません。設定の「道具」で更新してください。"}</li>}
+                {shown(p).map((t) => (
                   <li key={t.name}>
                     <Checkbox label={t.label ?? t.name} checked={sel.includes(t.name)} onChange={(on) => set(p.id, on ? [...sel, t.name] : sel.filter((n) => n !== t.name))} />
                     <p className="line-clamp-2 pl-6 text-xs text-zinc-500">{t.description}</p>
@@ -104,7 +106,7 @@ export function ToolPicker({
                 {missing.map((n) => (
                   <li key={n}>
                     <Checkbox label={n} checked onChange={() => set(p.id, sel.filter((x) => x !== n))} />
-                    <p className="pl-6 text-xs text-amber-700 dark:text-amber-400">見つかりません。今は使われません</p>
+                    <p className="pl-6 text-xs text-amber-700 dark:text-amber-400">{p.tools.some((t) => t.name === n) ? "設定の「道具」で、Bot に見せないことにしています" : "見つかりません"}。今は使われません</p>
                   </li>
                 ))}
               </ul>

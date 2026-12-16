@@ -1,6 +1,6 @@
 // サーバーから返ってきたものを、モデルに渡す形にする
-import type { CallToolResult, ContentBlock, ReadResourceResult } from "@modelcontextprotocol/client";
-import { externalText, type ToolResult } from "@karakuri/core";
+import type { CallToolResult, ContentBlock, GetPromptResult, ReadResourceResult } from "@modelcontextprotocol/client";
+import { externalText, type ToolPromptResult, type ToolResult } from "@karakuri/core";
 
 type Part = ToolResult["content"][number];
 type Image = Extract<Part, { type: "image" }>;
@@ -48,6 +48,16 @@ export function fromCall(r: CallToolResult): ToolResult {
   const parts = (r.content ?? []).map(block);
   if (!parts.some((p) => p.text || p.image) && r.structuredContent !== undefined) parts.push({ text: JSON.stringify(r.structuredContent) });
   return join(parts, r.isError === true);
+}
+
+/** 定型文。ユーザーが読んで、自分の発言として送る。複数あれば、誰の発言かを付ける */
+export function fromPrompt(r: GetPromptResult): ToolPromptResult {
+  const many = r.messages.length > 1;
+  const parts = r.messages.map((m) => ({ who: m.role === "assistant" ? "アシスタント" : "ユーザー", ...block(m.content) }));
+  return {
+    text: parts.flatMap((p) => (p.text ? [many ? `${p.who}：${p.text}` : p.text] : [])).join("\n\n"),
+    images: parts.flatMap((p) => (p.image ? [{ mimeType: p.image.mimeType, data: p.image.data }] : [])),
+  };
 }
 
 export const fromResource = (r: ReadResourceResult): ToolResult => join(r.contents.map(resource));

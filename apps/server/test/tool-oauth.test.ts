@@ -89,6 +89,21 @@ describe("MCP OAuth through the API", () => {
     expect(logs.join()).not.toContain("だます文");
   });
 
+  it("serves prompts and logs, and refuses them where there are none", async () => {
+    expect((await send("GET", "/v1/tool-providers/acct/prompts")).status).toBe(502);
+    await back(idp.approve(await start()));
+    expect(await (await send("GET", "/v1/tool-providers/acct")).json()).toMatchObject({ prompts: true, logs: true });
+    expect(await (await send("GET", "/v1/tool-providers/acct/prompts")).json()).toEqual([]);
+    expect((await send("POST", "/v1/tool-providers/acct/prompts/get", { name: "none" })).status).toBe(502);
+    expect(await (await send("POST", "/v1/tool-providers/acct/prompts/complete", { name: "none", arg: "a", value: "" })).json()).toEqual([]);
+    expect(await (await send("GET", "/v1/tool-providers/acct/logs")).json()).toEqual([]);
+    await send("PUT", "/v1/tool-providers/acct", { enabled: false });
+    expect((await send("GET", "/v1/tool-providers/acct/prompts")).status).toBe(400);
+    await c.tools.registerSystem();
+    const system = (await c.tools.list()).find((p) => p.system)!;
+    expect((await send("GET", `/v1/tool-providers/${system.id}/prompts`)).status).toBe(400);
+  });
+
   it("publishes the client metadata without a login", async () => {
     const r = await app.request("/oauth/client-metadata.json", { headers: { host: "karakuri.test", "x-forwarded-proto": "https" } });
     expect(await r.json()).toMatchObject({ client_id: `${ORIGIN}/oauth/client-metadata.json`, redirect_uris: [`${ORIGIN}/oauth/callback`], token_endpoint_auth_method: "none" });

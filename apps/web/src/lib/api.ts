@@ -1,8 +1,8 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolPolicy, ToolProviderView } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolPolicy, ToolProviderView };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
@@ -101,10 +101,16 @@ export const api = {
   toolKinds: () => json<ToolKind[]>("GET", "/v1/tool-kinds"),
   toolProviders: () => json<ToolProviderView[]>("GET", "/v1/tool-providers"),
   createToolProvider: (p: Pick<ToolProviderView, "id" | "kind" | "name" | "config">) => json<ToolProviderView>("POST", "/v1/tool-providers", p),
-  updateToolProvider: (id: string, p: Partial<Pick<ToolProviderView, "name" | "enabled" | "config" | "policies">>) => json<ToolProviderView>("PUT", `/v1/tool-providers/${enc(id)}`, p),
+  updateToolProvider: (id: string, p: Partial<Pick<ToolProviderView, "name" | "enabled" | "config" | "policies">> & { /** null ですべて */ expose?: string[] | null }) => json<ToolProviderView>("PUT", `/v1/tool-providers/${enc(id)}`, p),
   deleteToolProvider: (id: string) => json<void>("DELETE", `/v1/tool-providers/${enc(id)}`),
   setToolSecret: (id: string, name: string, value: string) => json<void>("PUT", `/v1/tool-providers/${enc(id)}/secrets/${enc(name)}`, { value }),
   refreshTools: (id: string) => json<ToolProviderView>("POST", `/v1/tool-providers/${enc(id)}/refresh`),
+  startToolLogin: (id: string) => json<{ url: string }>("POST", `/v1/tool-providers/${enc(id)}/login`),
+  toolLogout: (id: string) => json<ToolProviderView>("DELETE", `/v1/tool-providers/${enc(id)}/login`),
+  toolPrompts: (id: string) => json<ToolPrompt[]>("GET", `/v1/tool-providers/${enc(id)}/prompts`),
+  toolPrompt: (id: string, name: string, args: Record<string, string>) => json<ToolPromptResult>("POST", `/v1/tool-providers/${enc(id)}/prompts/get`, { name, args }),
+  completeToolPrompt: (id: string, q: { name: string; arg: string; value: string; args: Record<string, string> }) => json<string[]>("POST", `/v1/tool-providers/${enc(id)}/prompts/complete`, q),
+  toolLogs: (id: string) => json<ToolLogLine[]>("GET", `/v1/tool-providers/${enc(id)}/logs`),
   toolOutput: async (id: string) => (await raw("GET", `/v1/tool-outputs/${enc(id)}`)).text(),
 
   skills: () => json<{ root: string; skills: SkillView[] }>("GET", "/v1/skills"),

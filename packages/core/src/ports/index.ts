@@ -24,7 +24,10 @@ import type {
   ToolField,
   ToolJob,
   ToolLogin,
+  ToolLogLine,
   ToolOutput,
+  ToolPrompt,
+  ToolPromptResult,
   ToolProviderConfig,
   Usage,
   UserInput,
@@ -195,6 +198,15 @@ export interface ToolDriver {
     finish(params: URLSearchParams, userId: string, runtime: (id: string) => Promise<ToolProviderRuntime>): Promise<{ providerId: string } | undefined>;
     logout(p: ToolProviderRuntime): Promise<void>;
   };
+  /** 人が選んで入力欄に入れる定型文。Bot には渡さない */
+  prompts?: {
+    list(p: ToolProviderRuntime): Promise<ToolPrompt[]>;
+    get(p: ToolProviderRuntime, name: string, args: Record<string, string>): Promise<ToolPromptResult>;
+    /** 引数の候補。対応していなければ空 */
+    complete(p: ToolProviderRuntime, q: { name: string; arg: string; value: string; args: Record<string, string> }): Promise<string[]>;
+  };
+  /** 提供元が送ってきたログの新しい分。メモリにだけ置く */
+  logs?(providerId: string): ToolLogLine[];
   /** 設定の変更・削除・サーバーの停止のとき。つないだままのものを閉じる */
   close?(providerId: string): Promise<void>;
 }

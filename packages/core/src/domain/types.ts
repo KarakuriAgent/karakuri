@@ -141,12 +141,35 @@ export interface ToolLogin {
   state: "none" | "ok" | "required";
 }
 
+/** 提供元が用意した定型文。人が選んで、自分の発言として送る */
+export interface ToolPrompt {
+  name: string;
+  label?: string;
+  description?: string;
+  args: { name: string; description?: string; required: boolean }[];
+}
+
+export interface ToolPromptResult {
+  text: string;
+  images: { mimeType: string; data: string }[];
+}
+
+/** 提供元が送ってきたログ */
+export interface ToolLogLine {
+  at: string;
+  level: string;
+  text: string;
+}
+
 /** API で返す形 */
 export type ToolProviderView = Omit<ToolProviderConfig, "tools"> & {
   /** システムの道具。削除はできず、無効にはできる */
   system: boolean;
   /** ログインが要る設定のときだけ */
   login?: ToolLogin;
+  /** 定型文とログを見られる種類か。サーバーが用意しているとは限らない */
+  prompts?: boolean;
+  logs?: boolean;
   tools: (ToolDefinition & { /** モデルに見せる名前 */ callName: string; /** 定義の長さの見積もり */ tokens: number })[];
 };
 

@@ -147,6 +147,9 @@ export const approvalDecisionSchema = z.union([
   z.object({ decision: z.enum(["approve", "deny"]), note: z.string().max(1000).optional(), /** ToolApproval.remember の番号。登録しないなら省略 */ remember: z.number().int().min(0).optional() }),
   z.object({ decision: z.literal("question"), text: z.string().trim().min(1).max(20_000) }),
 ]);
+const promptArgsSchema = z.record(z.string(), z.string().max(20_000)).default({});
+export const toolPromptSchema = z.object({ name: z.string().min(1), args: promptArgsSchema });
+export const toolPromptCompleteSchema = toolPromptSchema.extend({ arg: z.string().min(1), value: z.string().max(20_000) });
 export const toolSecretSchema = z.object({ value: z.string().min(1) });
 
 const groupName = z.string().trim().min(1).max(50);

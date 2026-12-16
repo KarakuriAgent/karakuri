@@ -1,5 +1,7 @@
+import { useEffect } from "react";
 import { ArrowLeft, BookOpen, Bot, Boxes, Plug, SlidersHorizontal, Wrench } from "lucide-react";
 import { backToChat, navigate, type SettingsTab } from "../lib/router";
+import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
 import { GeneralTab } from "./GeneralTab";
 import { ProvidersTab } from "./ProvidersTab";
@@ -18,6 +20,10 @@ const TABS: { id: SettingsTab; label: string; icon: typeof Bot; desc: string }[]
 ];
 
 export function SettingsPage({ tab }: { tab: SettingsTab }) {
+  const { toolProviders, reloadConfig, report } = useApp();
+  // ログイン切れなど、画面の外で変わったものも出す
+  useEffect(() => void reloadConfig().catch(report), [reloadConfig, report]);
+  const loginNeeded = toolProviders.some((p) => p.enabled && p.login?.state === "required");
   const current = TABS.find((t) => t.id === tab)!;
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -41,6 +47,7 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
               )}
             >
               <t.icon className="size-4" /> {t.label}
+              {t.id === "tools" && loginNeeded && <span className="size-2 rounded-full bg-amber-500" role="img" aria-label="ログインが必要なものがあります" />}
             </button>
           ))}
         </nav>

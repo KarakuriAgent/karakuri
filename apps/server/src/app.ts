@@ -32,6 +32,8 @@ import {
   skillUpdateSchema,
   toolProviderInputSchema,
   toolProviderUpdateSchema,
+  toolPromptCompleteSchema,
+  toolPromptSchema,
   toolSecretSchema,
   userInputSchema,
   type ApprovalService,
@@ -298,6 +300,10 @@ export function createApp(d: AppDeps) {
   app.delete("/v1/tool-providers/:id/login", async (c) => c.json(await d.tools.logout(c.req.param("id"))));
   /** つながらなくても 200。理由は check.error に入る */
   app.post("/v1/tool-providers/:id/refresh", async (c) => c.json(await d.tools.refresh(c.req.param("id"))));
+  app.get("/v1/tool-providers/:id/prompts", async (c) => c.json(await d.tools.prompts(c.req.param("id"))));
+  app.post("/v1/tool-providers/:id/prompts/get", async (c) => c.json(await d.tools.prompt(c.req.param("id"), await body(c, toolPromptSchema))));
+  app.post("/v1/tool-providers/:id/prompts/complete", async (c) => c.json(await d.tools.completePrompt(c.req.param("id"), await body(c, toolPromptCompleteSchema))));
+  app.get("/v1/tool-providers/:id/logs", async (c) => c.json(await d.tools.logs(c.req.param("id"))));
   app.get("/v1/tool-outputs/:id", async (c) => {
     const text = await d.tools.output(c.req.param("id"));
     return c.text(text, 200, { "x-content-type-options": "nosniff" });

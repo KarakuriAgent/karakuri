@@ -1,22 +1,44 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, LogIn, LogOut, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api, type ToolAction, type ToolKind, type ToolPolicy, type ToolProviderView } from "../lib/api";
 import { ACTION_LABEL, cleanPolicies, describeAction } from "../lib/policy";
+import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { JudgeCard } from "./JudgeCard";
 import { PolicyEditor } from "./PolicyEditor";
+import { ServerExtras } from "./ServerExtras";
 import { Badge, Button, Card, Checkbox, cx, EmptyState, Field, Input, Modal, Select } from "../components/ui";
 
+const LOGIN_FAILED: Record<string, string> = {
+  denied: "許可されなかったので、ログインしていません",
+  expired: "時間が空きすぎました。もう一度ログインしてください",
+  failed: "ログインできませんでした。もう一度ログインしてください",
+};
+
+/** 相手の画面へ移る。許可すると、この画面に戻ってくる */
+const goToLogin = async (id: string) => location.assign((await api.startToolLogin(id)).url);
+
 export function ToolsTab() {
-  const { toolProviders, settings, reloadConfig, report } = useApp();
+  const { toolProviders, settings, reloadConfig, toast, report } = useApp();
   const [kinds, setKinds] = useState<ToolKind[]>([]);
   const [editing, setEditing] = useState<ToolProviderView | "new" | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
+  // 選択肢はサーバー側のファイルで変わるので、開くたびに読む
   useEffect(() => {
+    if (editing !== null && !kinds.length) return;
     api.toolKinds().then(setKinds, report);
-  }, [report]);
+  }, [report, editing]);
+
+  // ログインから戻ってきた
+  useEffect(() => {
+    const result = new URLSearchParams(location.search).get("login");
+    if (!result) return;
+    navigate("/settings/tools", { replace: true });
+    if (result === "ok") toast("ログインしました", "success");
+    else toast(LOGIN_FAILED[result] ?? LOGIN_FAILED.failed!, "error");
+  }, [toast]);
 
   const run = async (id: string, fn: () => Promise<unknown>) => {
     setBusy(id);
@@ -51,11 +73,30 @@ export function ToolsTab() {
                 <span className="font-medium">{p.name}</span>
                 {p.system ? <Badge tone="blue">システム</Badge> : <Badge>{kinds.find((k) => k.kind === p.kind)?.label ?? p.kind}</Badge>}
                 {!p.enabled && <Badge tone="amber">無効</Badge>}
-                {p.check?.error ? <Badge tone="red">エラー</Badge> : p.check && <Badge tone="green">確認済み</Badge>}
+                {p.login && (p.login.state === "ok" ? <Badge tone="green">ログイン済み</Badge> : <Badge tone="amber">ログインが必要</Badge>)}
+                {!needsLogin(p) && (p.check?.error ? <Badge tone="red">エラー</Badge> : p.check && <Badge tone="green">確認済み</Badge>)}
+                {!!p.changedTools?.length && <Badge tone="amber">変更あり</Badge>}
               </div>
               <div className="mt-1 font-mono text-xs text-zinc-500">{p.id}</div>
             </div>
             <div className="flex flex-wrap items-center gap-1">
+              {needsLogin(p) ? (
+                <Button size="sm" variant="primary" icon={<LogIn className="size-3.5" />} loading={busy === p.id} onClick={() => void run(p.id, () => goToLogin(p.id))}>
+                  ログイン
+                </Button>
+              ) : (
+                p.login && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<LogOut className="size-3.5" />}
+                    disabled={busy === p.id}
+                    onClick={() => confirm(`「${p.name}」からログアウトしますか？\nBot は、ログインし直すまで使えなくなります。`) && void run(p.id, () => api.toolLogout(p.id))}
+                  >
+                    ログアウト
+                  </Button>
+                )
+              )}
               <Button size="sm" icon={<RefreshCw className="size-3.5" />} loading={busy === p.id} onClick={() => void run(p.id, () => api.refreshTools(p.id))}>
                 更新
               </Button>
@@ -75,13 +116,15 @@ export function ToolsTab() {
               )}
             </div>
           </div>
-          {p.check?.error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 [overflow-wrap:anywhere] dark:bg-red-950/50 dark:text-red-300">{p.check.error}</p>}
+          {!!p.changedTools?.length && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">サーバー側で変わった道具が {p.changedTools.length} 個あります。「更新」を押すまで、Bot には前の説明のまま渡します。</p>}
+          {!needsLogin(p) && p.check?.error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 [overflow-wrap:anywhere] dark:bg-red-950/50 dark:text-red-300">{p.check.error}</p>}
           <button className="mt-3 inline-flex items-center gap-1 text-[13px] text-zinc-600 dark:text-zinc-400" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
-            <ChevronRight className={cx("size-3.5 transition-transform", open === p.id && "rotate-90")} /> 道具 {p.tools.length} 個
+            <ChevronRight className={cx("size-3.5 transition-transform", open === p.id && "rotate-90")} /> 道具 {p.expose ? `${p.tools.filter((t) => p.expose!.includes(t.name)).length} / ${p.tools.length}` : p.tools.length} 個
           </button>
           {open === p.id && (
-            <CommonPolicies key={JSON.stringify(p.policies ?? {})} provider={p} />
+            <CommonPolicies key={JSON.stringify([p.policies ?? {}, p.expose ?? null])} provider={p} />
           )}
+          <ServerExtras provider={p} />
         </Card>
       ))}
       <JudgeCard key={JSON.stringify(settings.approvalJudge ?? {})} />
@@ -90,12 +133,18 @@ export function ToolsTab() {
   );
 }
 
+const needsLogin = (p: ToolProviderView) => !!p.login && p.login.state !== "ok";
+
 /** 道具の一覧と、すべての Bot に共通の扱い */
 function CommonPolicies({ provider: p }: { provider: ToolProviderView }) {
   const { reloadConfig, toast, report } = useApp();
   const [policies, setPolicies] = useState<Record<string, ToolPolicy>>(p.policies ?? {});
   const [busy, setBusy] = useState(false);
-  const dirty = JSON.stringify(policies) !== JSON.stringify(p.policies ?? {});
+  const names = p.tools.map((t) => t.name);
+  const [exposed, setExposed] = useState<string[]>(p.expose ?? names);
+  const exposeChanged = names.some((n) => exposed.includes(n) !== (p.expose ?? names).includes(n));
+  const dirty = exposeChanged || JSON.stringify(policies) !== JSON.stringify(p.policies ?? {});
+  const all = names.every((n) => exposed.includes(n));
   const set = (name: string, v?: ToolPolicy) => {
     const { [name]: _old, ...rest } = policies;
     setPolicies(v ? { ...rest, [name]: v } : rest);
@@ -103,7 +152,7 @@ function CommonPolicies({ provider: p }: { provider: ToolProviderView }) {
   const save = async () => {
     setBusy(true);
     try {
-      await api.updateToolProvider(p.id, { policies: cleanPolicies(policies) });
+      await api.updateToolProvider(p.id, { policies: cleanPolicies(policies), ...(exposeChanged ? { expose: all ? null : exposed } : {}) });
       await reloadConfig();
       toast("保存しました", "success");
     } catch (e) {
@@ -115,6 +164,16 @@ function CommonPolicies({ provider: p }: { provider: ToolProviderView }) {
 
   return (
     <div className="mt-2 space-y-3">
+      {names.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+          <span>
+            チェックした {names.filter((n) => exposed.includes(n)).length} 個を、Bot の編集画面で選べます（Bot が全部使うと、説明に約 {p.tools.reduce((n, t) => n + (exposed.includes(t.name) ? t.tokens : 0), 0).toLocaleString()} トークン）
+          </span>
+          <button type="button" className="text-blue-600 hover:underline dark:text-blue-400" onClick={() => setExposed(all ? [] : [...new Set([...exposed, ...names])])}>
+            {all ? "すべて外す" : "すべて選ぶ"}
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-zinc-500">使う前の扱い（すべての Bot に共通）。「禁止」は、Bot ごとの設定では外せません。</p>
         {p.tools.length > 1 && (
@@ -142,16 +201,23 @@ function CommonPolicies({ provider: p }: { provider: ToolProviderView }) {
         {p.tools.map((t) => (
           <li key={t.name} className="space-y-1.5 text-sm">
             <div>
-              <span className="font-medium">{t.label ?? t.name}</span> <span className="font-mono text-xs text-zinc-500">{t.callName}</span>
+              <Checkbox label={<span className="font-medium">{t.label ?? t.name}</span>} checked={exposed.includes(t.name)} onChange={(on) => setExposed(on ? [...exposed, t.name] : exposed.filter((n) => n !== t.name))} />{" "}
+              <span className="font-mono text-xs text-zinc-500">{t.callName}</span> {p.changedTools?.includes(t.name) && <Badge tone="amber">変更あり</Badge>}
               <p className="text-xs text-zinc-500">{t.description}</p>
             </div>
-            <PolicyEditor tool={t} value={policies[t.name]} inherit={`既定（${describeAction(undefined, t.defaultAction)}）`} onChange={(v) => set(t.name, v)} />
+            {exposed.includes(t.name) && <PolicyEditor tool={t} value={policies[t.name]} inherit={`既定（${describeAction(undefined, t.defaultAction)}）`} onChange={(v) => set(t.name, v)} />}
           </li>
         ))}
       </ul>
       {dirty && (
         <div className="flex justify-end gap-2">
-          <Button size="sm" onClick={() => setPolicies(p.policies ?? {})}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setPolicies(p.policies ?? {});
+              setExposed(p.expose ?? names);
+            }}
+          >
             元に戻す
           </Button>
           <Button size="sm" variant="primary" loading={busy} onClick={() => void save()}>
@@ -180,16 +246,19 @@ function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?
     return config[f.name] === undefined || config[f.name] === "";
   });
 
+  /** 接続先かログインのしかたを変えると、ログインし直しになる */
+  const willLogin = config.auth === "oauth" && (!initial || (!!initial.login && needsLogin(initial)) || JSON.stringify(config) !== JSON.stringify(initial.config));
+
   const submit = async () => {
     setBusy(true);
     let created = false;
     try {
       const label = name.trim() || kind!.label;
       const target = initial?.id ?? newId;
-      if (initial) await api.updateToolProvider(target, { name: label, config });
-      else await api.createToolProvider({ id: target, kind: kindId, name: label, config });
+      const saved = initial ? await api.updateToolProvider(target, { name: label, config }) : await api.createToolProvider({ id: target, kind: kindId, name: label, config });
       created = !initial;
       for (const [k, v] of Object.entries(secrets)) if (v) await api.setToolSecret(target, k, v);
+      if (needsLogin(saved)) return await goToLogin(target);
       const r = await api.refreshTools(target);
       if (r.check?.error) toast(`保存しましたが、道具の一覧を取得できませんでした: ${r.check.error}`, "error");
       else toast("保存しました", "success");
@@ -212,7 +281,7 @@ function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?
         <>
           <Button onClick={onClose}>キャンセル</Button>
           <Button variant="primary" loading={busy} disabled={!kind || missing || (!initial && (!newId || toolProviders.some((p) => p.id === newId)))} onClick={() => void submit()}>
-            保存
+            {willLogin ? "保存してログイン" : "保存"}
           </Button>
         </>
       }

@@ -53,6 +53,10 @@
 | POST | `/v1/tool-providers/:id/refresh` | 道具の一覧を取り直す。登録や変更の後に呼ぶ。つながらなくても 200 で、理由は `check.error` |
 | POST | `/v1/tool-providers/:id/login` | OAuth のログインを始める。`{"url"}` を返すので、ブラウザでその URL に移る |
 | DELETE | `/v1/tool-providers/:id/login` | ログアウト。karakuri からトークンを消す |
+| GET | `/v1/tool-providers/:id/prompts` | サーバーが用意した定型文（`[{"name","label"?,"description"?,"args"}]`）。見られる種類では、提供元に `prompts: true` が付く |
+| POST | `/v1/tool-providers/:id/prompts/get` | `{"name","args"?}` から文章を作る。`{"text","images"}` を返すだけで、送らない |
+| POST | `/v1/tool-providers/:id/prompts/complete` | `{"name","arg","value","args"?}` から引数の候補を返す |
+| GET | `/v1/tool-providers/:id/logs` | サーバーが送ってきた警告以上のログの新しい 200 行。メモリにだけあり、再起動で消える |
 | GET | `/v1/agents/:id/tool-secrets` | `settings` で秘密にした項目の名前と、保存済みか（`[{"name","saved"}]`）。値は返さない |
 | PUT | `/v1/agents/:id/tool-secrets/:name` | `{"value":"..."}` を暗号化して保存。先に `settings` に項目が要る。項目や Bot を消すと、値も消える |
 | GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |
