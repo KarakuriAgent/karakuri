@@ -1,5 +1,6 @@
-import { invalid, type PromptContributor, type Stores, type ToolDefinition, type ToolDriver } from "@karakuri/core";
+import { estimateTokens, invalid, type PromptContributor, type Stores, type ToolDefinition, type ToolDriver, type ToolJob } from "@karakuri/core";
 import { assessCommand } from "./analyze.js";
+import { JobStore, type Job } from "./jobs.js";
 import { resolveCwd, startCommand, type Running } from "./runner.js";
 import { MxcSandbox, type CommandSandbox } from "./sandbox.js";
 import { asSettings, parseSettings, type CommandSettings } from "./settings.js";
@@ -10,22 +11,45 @@ const MAX_TIMEOUT_S = 600;
 const MAX_COMMAND_CHARS = 20_000;
 /** ToolRunner が画面に流す長さ */
 const PROGRESS_CHARS = 2_000;
+const BACKGROUND_MAX_MS = 24 * 60 * 60_000;
+/** 画面に返す出力の末尾 */
+const JOB_OUTPUT_CHARS = 50_000;
+const DEFAULT_RESULT_TOKENS = 8_000;
+/** 状態の行の分 */
+const FRAME_TOKENS = 200;
 
 const RUN: ToolDefinition = {
   name: "run_command",
   label: "コマンドの実行",
   defaultAction: "auto",
   description:
-    "この Mac で、シェル（/bin/sh）のコマンドを実行し、出力と終了コードを得る。使えるフォルダは決まっていて、それ以外は読み書きできない。対話式の入力はできない。コマンドの後ろに & を付けて残した処理は、コマンドが終わるときに一緒に止まる。危険なコマンドは、ユーザーの承認を待つことがある。",
+    "この Mac で、シェル（/bin/sh）のコマンドを実行し、出力と終了コードを得る。使えるフォルダは決まっていて、それ以外は読み書きできない。対話式の入力はできない。長くかかるものや動かし続けるものは background を true にする（& で残した処理は、コマンドが終わるときに一緒に止まる）。危険なコマンドは、ユーザーの承認を待つことがある。",
   inputSchema: {
     type: "object",
     properties: {
       command: { type: "string", description: "実行するコマンド" },
       cwd: { type: "string", description: "実行するフォルダ。作業フォルダからの相対か、絶対パス。省略時は作業フォルダ" },
-      timeout_seconds: { type: "integer", minimum: 1, maximum: MAX_TIMEOUT_S, description: `制限時間（秒）。省略時は ${DEFAULT_TIMEOUT_S}` },
+      timeout_seconds: { type: "integer", minimum: 1, maximum: MAX_TIMEOUT_S, description: `制限時間（秒）。省略時は ${DEFAULT_TIMEOUT_S}。background では使わない` },
+      background: { type: "boolean", description: "true なら裏で動かし、すぐに job_id を返す。出力は command_output で読む。最長 24 時間" },
     },
     required: ["command"],
   },
+};
+
+const OUTPUT: ToolDefinition = {
+  name: "command_output",
+  label: "裏のコマンドの確認",
+  defaultAction: "allow",
+  description: "run_command の background で動かしたコマンドの状態と、前回読んだ後の出力を得る。job_id を省くと一覧を返す。終わるのを待つために、続けて何度も呼ばない。",
+  inputSchema: { type: "object", properties: { job_id: { type: "string", description: "run_command が返した job_id" } } },
+};
+
+const STOP: ToolDefinition = {
+  name: "command_stop",
+  label: "裏のコマンドの停止",
+  defaultAction: "allow",
+  description: "run_command の background で動かしたコマンドを止める。",
+  inputSchema: { type: "object", properties: { job_id: { type: "string", description: "run_command が返した job_id" } }, required: ["job_id"] },
 };
 
 export interface CommandToolsOptions {
@@ -39,6 +63,7 @@ interface RunArgs {
   command: string;
   cwd: string;
   timeoutS: number;
+  background: boolean;
 }
 
 function parseRun(raw: unknown, s: CommandSettings): RunArgs {
@@ -48,14 +73,46 @@ function parseRun(raw: unknown, s: CommandSettings): RunArgs {
   if (a.command.includes("\0")) throw invalid("コマンドに使えない文字が入っています");
   const timeoutS = a.timeout_seconds === undefined || a.timeout_seconds === null ? DEFAULT_TIMEOUT_S : Number(a.timeout_seconds);
   if (!Number.isInteger(timeoutS) || timeoutS < 1 || timeoutS > MAX_TIMEOUT_S) throw invalid(`timeout_seconds は 1 以上 ${MAX_TIMEOUT_S} 以下の整数で指定してください`);
-  return { command: a.command, cwd: resolveCwd(a.cwd, s), timeoutS };
+  return { command: a.command, cwd: resolveCwd(a.cwd, s), timeoutS, background: a.background === true };
 }
+
+const statusText = (j: Job): string =>
+  ({ running: "実行中", exited: `終了（終了コード ${j.exitCode}）`, timeout: "最長の時間を過ぎたため停止", stopped: "停止済み", failed: "途中で失敗" })[j.status];
+
+/** 先頭から、見積もりが maxTokens に収まる文字数 */
+function fitting(text: string, maxTokens: number): number {
+  if (estimateTokens(text) <= maxTokens) return text.length;
+  let end = 0;
+  for (let used = 0; end < text.length && (used += text.charCodeAt(end) < 128 ? 0.25 : 1) <= maxTokens; ) end++;
+  const line = text.lastIndexOf("\n", end - 1) + 1;
+  if (line > end * 0.8) return line;
+  return /[\ud800-\udbff]/.test(text[end - 1] ?? "") ? end - 1 : end;
+}
+
+/** 前回の続きを読む */
+function readJob(j: Job, maxTokens: number): string {
+  const output = j.run?.output;
+  const { text, at } = output?.since(j.readTo) ?? { text: "", at: 0 };
+  const skipped = at - j.readTo;
+  const n = fitting(text, maxTokens);
+  j.readTo = at + n;
+  return [
+    ...(skipped ? [`[長すぎるため、${skipped.toLocaleString("en-US")} 文字は残していません]`] : []),
+    text.slice(0, n).trimEnd() || "（新しい出力はありません）",
+    `[${j.id}：${statusText(j)}${output && j.readTo < output.total ? "。まだ読んでいない出力があります。もう一度呼ぶと続きを読めます" : ""}]`,
+  ].join("\n");
+}
+
+const toView = (j: Job): ToolJob => ({ id: j.id, command: j.command, cwd: j.cwd, status: j.status, ...(j.exitCode === undefined ? {} : { exitCode: j.exitCode }), startedAt: j.startedAt, ...(j.endedAt ? { endedAt: j.endedAt } : {}) });
+const toDetail = (j: Job): ToolJob => ({ ...toView(j), output: j.run?.output.last(JOB_OUTPUT_CHARS) ?? "" });
 
 /** コマンドの実行。囲いの中でだけ動かし、囲えないときは実行しない */
 export function commandTools(o: CommandToolsOptions): ToolDriver {
   const sandbox = o.sandbox ?? new MxcSandbox();
   const settingsOptions = { workRoot: o.workRoot, protectedPaths: o.protectedPaths };
   const running = new Map<Running, string>();
+  const jobs = new JobStore();
+  const reply = (text: string) => ({ content: [{ type: "text" as const, text }] });
 
   return {
     kind: KIND,
@@ -68,7 +125,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
     parseConfig: () => ({}),
     discover: async () => {
       await sandbox.check();
-      return [RUN];
+      return [RUN, OUTPUT, STOP];
     },
     binding: {
       parse: async (raw, agentId) => ({ ...(await parseSettings(raw, agentId, settingsOptions)) }),
@@ -88,9 +145,25 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
       return assessCommand(command, at, s);
     },
     execute: async (_p, tool, raw, ctx) => {
+      const jobId = (raw as { job_id?: unknown } | undefined)?.job_id;
+      if (tool === OUTPUT.name && !jobId) {
+        const list = jobs.own(ctx.agentId).map((j) => `- ${j.id}：${statusText(j)}、${j.startedAt} 開始、${j.command.replace(/\s+/g, " ").slice(0, 200)}`);
+        return reply(list.join("\n") || "裏で動かしたコマンドはありません");
+      }
+      if (tool === OUTPUT.name || tool === STOP.name) {
+        if (typeof jobId !== "string" || !jobs.own(ctx.agentId).some((j) => j.id === jobId)) throw invalid(`'${String(jobId)}' は見つかりません。古い記録は消えます。サーバーが再起動していれば、そのときに止まっています`);
+        if (tool === STOP.name) await jobs.stop(ctx.agentId, jobId);
+        return reply(readJob(jobs.get(ctx.agentId, jobId), Math.max(200, (ctx.maxResultTokens ?? DEFAULT_RESULT_TOKENS) - FRAME_TOKENS)));
+      }
       if (tool !== RUN.name) throw invalid(`'${tool}' という道具はありません`);
       const settings = asSettings(ctx.settings);
       const args = parseRun(raw, settings);
+      if (args.background) {
+        const job = await jobs.start(ctx.agentId, args, () =>
+          startCommand({ ...args, settings, agentSecret: ctx.agentSecret, timeoutMs: BACKGROUND_MAX_MS }, { sandbox, protectedPaths: o.protectedPaths }),
+        );
+        return reply(`裏で動かし始めました。job_id: ${job.id}`);
+      }
       // 最初の出力は、開始を待っている間に届くことがある
       let started: Running | undefined;
       const p = await startCommand(
@@ -112,7 +185,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
         const r = await p.done;
         const seconds = (r.durationMs / 1000).toFixed(1);
         const status = r.timedOut ? `[制限時間の ${args.timeoutS} 秒を過ぎたため、止めました]` : `[終了コード ${r.exitCode}、${seconds} 秒]`;
-        return { content: [{ type: "text", text: `${p.output.text().trimEnd() || "（出力なし）"}\n${status}` }] };
+        return reply(`${p.output.text().trimEnd() || "（出力なし）"}\n${status}`);
       } finally {
         ctx.signal?.removeEventListener("abort", stop);
         running.delete(p);
@@ -120,8 +193,19 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
     },
     releaseAgent: async (agentId) => {
       for (const [p, id] of running) if (id === agentId) p.kill();
+      await jobs.stopAll(agentId);
     },
-    close: () => sandbox.close(),
+    jobs: {
+      list: (agentId) => jobs.own(agentId).map(toView),
+      get: (agentId, id) => toDetail(jobs.get(agentId, id)),
+      stop: async (agentId, id) => toDetail(await jobs.stop(agentId, id)),
+    },
+    close: async () => {
+      // 先に止めるよう頼み、残っても囲いごと終わらせる
+      const stopped = jobs.stopAll();
+      await sandbox.close();
+      await stopped;
+    },
   };
 }
 

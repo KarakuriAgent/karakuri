@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
-import type { AgentProfile, ToolDefinition, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
+import type { AgentProfile, ToolDefinition, ToolJob, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
 import type { Clock, Logger, Stores, ToolAssessment, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
@@ -234,6 +234,26 @@ export class ToolService {
       }
     }
     return [...specs.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+  }
+
+  // ── 裏で動いている処理 ─────────────────────────────────
+
+  jobs(agentId: string): ToolJob[] {
+    return this.d.drivers.flatMap((x) => x.jobs?.list(agentId) ?? []).sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+  }
+
+  job(agentId: string, id: string): ToolJob {
+    return this.jobOwner(agentId, id).get(agentId, id);
+  }
+
+  stopJob(agentId: string, id: string): Promise<ToolJob> {
+    return this.jobOwner(agentId, id).stop(agentId, id);
+  }
+
+  private jobOwner(agentId: string, id: string): NonNullable<ToolDriver["jobs"]> {
+    const found = this.d.drivers.find((x) => x.jobs?.list(agentId).some((j) => j.id === id));
+    if (!found) throw notFound("job", id);
+    return found.jobs!;
   }
 
   // ── Bot ごとの設定 ─────────────────────────────────────

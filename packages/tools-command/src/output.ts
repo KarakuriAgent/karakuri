@@ -89,6 +89,14 @@ export class OutputCapture {
     return (this.tail.length >= chars ? this.tail : this.head + this.tail).slice(-chars);
   }
 
+  /** from 文字目からの、ひと続きの部分と、その始まりの位置。もう残していない部分は飛ばす */
+  since(from: number): { text: string; at: number } {
+    const tailAt = this.total - this.tail.length;
+    if (from < this.head.length) return { text: this.head.slice(from) + (tailAt === this.head.length ? this.tail : ""), at: from };
+    const at = Math.max(from, tailAt);
+    return { text: this.tail.slice(at - tailAt), at };
+  }
+
   text(): string {
     const tail = this.tail.slice(-TAIL_CHARS);
     const cut = this.total - this.head.length - tail.length;

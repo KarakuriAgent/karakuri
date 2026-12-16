@@ -48,7 +48,7 @@ describe("run_command", () => {
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   it("is not offered when the sandbox does not work", async () => {
-    expect((await tools.discover(none, new AbortController().signal)).map((t) => [t.name, t.defaultAction])).toEqual([["run_command", "auto"]]);
+    expect((await tools.discover(none, new AbortController().signal)).map((t) => [t.name, t.defaultAction])).toEqual([["run_command", "auto"], ["command_output", "allow"], ["command_stop", "allow"]]);
     sandbox.check.mockRejectedValue(new Error("だめ"));
     await expect(tools.discover(none, new AbortController().signal)).rejects.toThrow("だめ");
   });
@@ -141,6 +141,80 @@ describe("run_command", () => {
     expect(sandbox.kills).toBe(1);
     await tools.releaseAgent!("a");
     expect(await b).toContain("終了コード -1");
+  });
+
+  describe("background", () => {
+    let feed: (c: string) => void;
+    let finish: (code: number) => void;
+    const call = async (tool: string, args: object, agentId = "a", max?: number) => {
+      const r = await tools.execute(none, tool, args, { runId: "r", sessionId: "s", callId: "c", agentId, settings: await tools.binding!.parse({ env: [{ name: "KEY", secret: true }] }, agentId), agentSecret: async () => "s3cret-value", maxResultTokens: max });
+      return (r.content[0] as { text: string }).text;
+    };
+    const begin = async (agentId = "a") => (await call("run_command", { command: "serve", background: true }, agentId)).match(/job_[0-9a-f]{10}/)![0];
+
+    beforeEach(() => {
+      sandbox.act = (emit) => new Promise((r) => ((feed = emit), (finish = r)));
+    });
+
+    it("returns at once and reads only what is new", async () => {
+      const id = await begin();
+      expect(sandbox.specs[0]!.timeoutMs).toBe(24 * 3600_000);
+      feed("one s3cret-value\n");
+      expect(await call("command_output", { job_id: id })).toBe(`one [秘密: KEY]\n[${id}：実行中]`);
+      feed("two\n");
+      expect(await call("command_output", { job_id: id })).toBe(`two\n[${id}：実行中]`);
+      expect(await call("command_output", { job_id: id })).toContain("新しい出力はありません");
+      expect(tools.jobs!.get("a", id).output).toBe("one [秘密: KEY]\ntwo\n");
+      finish(2);
+      await vi.waitFor(() => expect(tools.jobs!.get("a", id)).toMatchObject({ status: "exited", exitCode: 2 }));
+      expect(await call("command_output", {})).toContain(`${id}：終了（終了コード 2）`);
+    });
+
+    it("splits long output without losing any", async () => {
+      const id = await begin();
+      const lines = Array.from({ length: 3000 }, (_, i) => `line ${i}`);
+      feed(lines.join("\n"));
+      const got: string[] = [];
+      for (let more = true; more; ) {
+        const t = await call("command_output", { job_id: id }, "a", 1500);
+        more = t.includes("もう一度呼ぶ");
+        got.push(...t.split("\n").slice(0, -1));
+      }
+      expect(got).toEqual(lines);
+    });
+
+    it("limits how many run at once, also for calls in parallel", async () => {
+      const r = await Promise.allSettled(Array.from({ length: 7 }, () => begin()));
+      expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(5);
+      await begin("b");
+      const id = tools.jobs!.list("a")[0]!.id;
+      await call("command_stop", { job_id: id });
+      await begin();
+    });
+
+    it("keeps bots apart", async () => {
+      const id = await begin();
+      await expect(call("command_output", { job_id: id }, "b")).rejects.toThrow("見つかりません");
+      await expect(call("command_stop", { job_id: id }, "b")).rejects.toThrow("見つかりません");
+      expect(() => tools.jobs!.get("b", id)).toThrow();
+      expect(tools.jobs!.list("b")).toEqual([]);
+      await tools.releaseAgent!("b");
+      expect(tools.jobs!.list("a")[0]!.status).toBe("running");
+      await tools.releaseAgent!("a");
+      expect(tools.jobs!.list("a")[0]!.status).toBe("stopped");
+    });
+
+    it("stops everything when the tool is closed, and forgets old records", async () => {
+      const id = await begin();
+      await tools.close!("command");
+      expect(tools.jobs!.get("a", id).status).toBe("stopped");
+      for (let i = 0; i < 22; i++) await tools.jobs!.stop("a", await begin());
+      expect(tools.jobs!.list("a")).toHaveLength(20);
+      await expect(call("command_stop", { job_id: id })).rejects.toThrow("見つかりません");
+      vi.useFakeTimers({ now: Date.now() + 2 * 3600_000 });
+      expect(tools.jobs!.list("a")).toEqual([]);
+      vi.useRealTimers();
+    });
   });
 
   it("assesses the command in the place it will run", async () => {

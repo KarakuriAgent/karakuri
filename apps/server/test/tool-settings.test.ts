@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { invalid, type Stores, type ToolDriver } from "@karakuri/core";
+import { invalid, type Stores, type ToolDriver, type ToolJob } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
 import { createApp } from "../src/app.js";
 import { SESSION_COOKIE } from "../src/auth/oidc.js";
@@ -14,6 +14,7 @@ describe("per-bot tool settings", () => {
   let call: (method: string, path: string, body?: unknown) => Promise<{ status: number; json: any; text: string }>;
   let c: ReturnType<typeof createContainer>;
   const releaseAgent = vi.fn(async () => {});
+  const job: ToolJob = { id: "job_1", command: "serve", cwd: "/w", status: "running", startedAt: "2026-01-01T00:00:00.000Z" };
   const driver: ToolDriver = {
     kind: "fake",
     label: "テスト",
@@ -31,6 +32,11 @@ describe("per-bot tool settings", () => {
       secretNames: (s) => (s.secrets as string[] | undefined) ?? [],
     },
     releaseAgent,
+    jobs: {
+      list: (id) => (id === "a" ? [job] : []),
+      get: () => ({ ...job, output: "out" }),
+      stop: async () => ({ ...job, status: "stopped" }),
+    },
   };
   const bot = (tools?: any) => ({ name: "Bot", modelId: "m", ...(tools ? { tools } : {}) });
   const binding = (settings?: object) => [{ providerId: "fake", include: ["act"], ...(settings ? { settings } : {}) }];
@@ -95,6 +101,17 @@ describe("per-bot tool settings", () => {
     await c.bots.deleteBot("a");
     expect(await stores.secrets.has("agent:a:env:KEY")).toBe(false);
     expect(releaseAgent).toHaveBeenCalledWith("a");
+  });
+
+  it("shows and stops background jobs of the bot only", async () => {
+    for (const id of ["a", "b"]) await c.config.putAgent({ id, ...bot(binding()), thinkingLevel: "off", systemPrompt: "", skills: [] }, { kind: "bot" });
+    expect((await call("GET", "/v1/bots/a/jobs")).json).toEqual([job]);
+    expect((await call("GET", "/v1/bots/b/jobs")).json).toEqual([]);
+    expect((await call("GET", "/v1/bots/a/jobs/job_1")).json).toMatchObject({ output: "out" });
+    expect((await call("GET", "/v1/bots/b/jobs/job_1")).status).toBe(404);
+    expect((await call("POST", "/v1/bots/b/jobs/job_1/stop")).status).toBe(404);
+    expect((await call("POST", "/v1/bots/a/jobs/job_1/stop")).json.status).toBe("stopped");
+    expect((await call("GET", "/v1/bots/none/jobs")).status).toBe(404);
   });
 
   it("serves the state of secrets but never their values", async () => {

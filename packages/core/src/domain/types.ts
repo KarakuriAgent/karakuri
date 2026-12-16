@@ -90,6 +90,19 @@ export interface ToolBinding {
   settings?: Record<string, unknown>;
 }
 
+/** 道具が裏で動かしている処理 */
+export interface ToolJob {
+  id: string;
+  command: string;
+  cwd: string;
+  status: "running" | "exited" | "timeout" | "stopped" | "failed";
+  exitCode?: number;
+  startedAt: string;
+  endedAt?: string;
+  /** 出力の末尾。一覧では省く */
+  output?: string;
+}
+
 export interface ToolDefinition {
   name: string;
   label?: string;

@@ -46,6 +46,19 @@ describe("OutputCapture", () => {
     expect(t.endsWith("\nTAIL")).toBe(true);
     expect(t).toContain("途中の 3,010,010 文字");
     expect(c.last(4)).toBe("TAIL");
+    // 続きを順に読むと、残っている分がすべて一度ずつ読める
+    let at = 0;
+    let read = "";
+    while (at < c.total) {
+      const p = c.since(at);
+      const part = p.text.slice(0, 70_001);
+      expect(part.length).toBeGreaterThan(0);
+      read += part;
+      at = p.at + part.length;
+    }
+    expect(read.startsWith("HEAD\n") && read.endsWith("\nTAIL")).toBe(true);
+    expect(read.length).toBeGreaterThanOrEqual(990_000);
+    expect(c.since(c.total)).toEqual({ text: "", at: c.total });
   });
 
   it("returns short output as is", () => {
@@ -53,5 +66,6 @@ describe("OutputCapture", () => {
     c.push("ab");
     c.push("cd");
     expect([c.text(), c.last(3), c.last(10)]).toEqual(["abcd", "bcd", "abcd"]);
+    expect(c.since(1)).toEqual({ text: "bcd", at: 1 });
   });
 });

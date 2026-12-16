@@ -1,6 +1,6 @@
 # 設計：コマンド実行
 
-状態：土台とコマンドの実行（4・5・7 章）は実装済み。裏での実行（6 章）、承認カードの拡張、設定の画面は未実装。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
+状態：コマンドの実行（4〜7 章）は実装済み。承認カードの拡張、設定の画面は未実装。2026-12-16。対象は [#3](https://github.com/KarakuriAgent/karakuri/issues/3)。土台は [docs/tools.md](tools.md) と [docs/tool-approval.md](tool-approval.md)
 
 [MXC](https://github.com/microsoft/mxc) 1.2.0 の囲いは、実機（macOS 27.2、Node.js 26）で確かめた。結果は [10 章](#10-実機で確かめたこと)。
 
@@ -140,8 +140,8 @@ Bot に渡した秘密の値が出力にあれば、`[秘密: 名前]` に置き
 - ほかの Bot の処理は見えず、止められない
 - `command &` で残したものは、`run_command` が終わるときに MXC が止める。続けたいときは `background` を使うよう、道具の説明に書く
 - Bot の返信を中断しても、裏の処理は止めない。普通の `run_command` は止める
-- サーバーの停止・道具の無効化や設定の変更・Bot の削除・Bot から道具を外したときは、すべて止める。これを伝える `ToolDriver.releaseAgent?(agentId)` を足す
-- 記録は DB に残さない。再起動すると一覧は空になり、古い `job_id` には「サーバーの再起動で止まりました」と返す
+- サーバーの停止・道具の無効化や設定の変更・Bot の削除・Bot から道具を外したときは、すべて止める。Bot の側の変更は `ToolDriver.releaseAgent?(agentId)` で伝える
+- 記録は DB に残さない。再起動すると一覧は空になり、古い `job_id` には、見つからないことと、再起動なら止まっていることを返す
 
 画面では、動いている処理を Bot の会話の上部に数で出し、開くとコマンド・経過時間・出力・停止ボタンを見せる。
 

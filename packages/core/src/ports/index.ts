@@ -21,6 +21,7 @@ import type {
   ToolApproval,
   ToolDefinition,
   ToolField,
+  ToolJob,
   ToolOutput,
   ToolProviderConfig,
   Usage,
@@ -162,6 +163,12 @@ export interface ToolDriver {
   assess?(tool: string, args: unknown, settings: Record<string, unknown>): ToolAssessment | undefined;
   /** Bot の削除や、Bot から道具を外したとき。その Bot のために動いているものを止める */
   releaseAgent?(agentId: string): Promise<void>;
+  /** Bot のために裏で動かしている処理。画面から見て、止めるためのもの */
+  jobs?: {
+    list(agentId: string): ToolJob[];
+    get(agentId: string, id: string): ToolJob;
+    stop(agentId: string, id: string): Promise<ToolJob>;
+  };
   timeoutMs?: number;
   /** 設定の変更・削除・サーバーの停止のとき。つないだままのものを閉じる */
   close?(providerId: string): Promise<void>;
