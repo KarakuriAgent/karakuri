@@ -161,6 +161,8 @@ export const questionAnswerSchema = z.object({ action: z.enum(["accept", "declin
 const promptArgsSchema = z.record(z.string(), z.string().max(20_000)).default({});
 export const toolPromptSchema = z.object({ name: z.string().min(1), args: promptArgsSchema });
 export const toolPromptCompleteSchema = toolPromptSchema.extend({ arg: z.string().min(1), value: z.string().max(20_000) });
+/** digest は、ユーザーに見せた中身のもの */
+export const skillImportSchema = z.object({ uri: z.string().min(1).max(2_000), name: z.string().min(1), digest: z.string().min(1), replace: z.boolean().optional() });
 export const toolSecretSchema = z.object({ value: z.string().min(1) });
 
 const groupName = z.string().trim().min(1).max(50);

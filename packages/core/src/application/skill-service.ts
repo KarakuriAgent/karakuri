@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { AgentProfile } from "../domain/types.js";
-import type { Logger, SkillAccess, SkillEntry, SkillFile, SkillStore, Stores, ToolSpec } from "../ports/index.js";
+import type { Logger, RemoteSkill, SkillAccess, SkillEntry, SkillFile, SkillOrigin, SkillStore, Stores, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens, sliceText } from "./context-window.js";
 
@@ -29,6 +29,35 @@ export interface SkillView {
   usedBy: string[];
   /** run_command がないと動かない、スクリプトが付いている */
   scripts: boolean;
+  /** 取り込み元のサーバーの名前 */
+  from?: string;
+}
+
+/** サーバーが配るスキルと、手元の様子 */
+export interface RemoteSkillView {
+  uri: string;
+  name: string;
+  description: string;
+  files: number;
+  size: number;
+  problem?: string;
+  /** 取り込み済みなら、手元の名前 */
+  local?: string;
+  /** 取り込んだ後に、サーバー側で変わった */
+  changed?: boolean;
+}
+
+/** 取り込む前に見せるもの */
+export interface SkillPreview {
+  uri: string;
+  name: string;
+  description: string;
+  digest: string;
+  scripts: boolean;
+  /** text がなければ、文字のファイルではない */
+  files: { path: string; size: number; text?: string }[];
+  /** 入れ替えると消える、手元で変えたファイル */
+  edited?: string[];
 }
 
 export interface SkillDetail extends SkillView {
@@ -37,7 +66,12 @@ export interface SkillDetail extends SkillView {
   files: SkillFile[];
 }
 
-const line = (s: { name: string; description: string }) => `- ${s.name}: ${s.description}`;
+const line = (s: { name: string; description: string; origin?: SkillOrigin }) => `- ${s.name}: ${s.description}${s.origin ? `（外のサーバー「${s.origin.name}」のもの）` : ""}`;
+/** 取り込まれないもの（SkillStore と同じ） */
+const IGNORED = /(^|\/)(\.|node_modules(\/|$)|__pycache__(\/|$))/;
+const sha256 = (data: Uint8Array) => `sha256:${createHash("sha256").update(data).digest("hex")}`;
+/** ファイルの組み合わせ全体の印 */
+const setOf = (files: { path: string; digest: string }[]) => revisionOf(new TextEncoder().encode(files.map((f) => `${f.path} ${f.digest}`).sort().join("\n")));
 export const revisionOf = (data: Uint8Array) => createHash("sha256").update(data).digest("hex").slice(0, 16);
 
 function toText(data: Uint8Array): string | undefined {
@@ -87,6 +121,60 @@ export class SkillService {
       const skipped = await this.d.store.add(name, files);
       return { ...(await this.get(name)), skipped };
     });
+  }
+
+  // ── 外のサーバーからの取り込み ─────────────────────────
+
+  async remote(providerId: string, found: RemoteSkill[]): Promise<RemoteSkillView[]> {
+    const own = (await this.d.store.list()).filter((s) => s.origin?.providerId === providerId);
+    return found.map((r) => {
+      const mine = own.find((s) => s.origin!.uri === r.uri);
+      return {
+        uri: r.uri,
+        name: r.name,
+        description: r.description,
+        files: r.files.length,
+        size: r.files.reduce((n, f) => n + f.size, 0),
+        ...(r.problem ? { problem: r.problem } : {}),
+        ...(mine ? { local: mine.name, changed: !r.problem && setOf(mine.origin!.files) !== setOf(r.files) } : {}),
+      };
+    });
+  }
+
+  async preview(providerId: string, r: RemoteSkill & { contents: { path: string; data: Uint8Array }[] }): Promise<SkillPreview> {
+    const mine = (await this.d.store.list()).find((s) => s.origin?.providerId === providerId && s.origin.uri === r.uri);
+    return {
+      uri: r.uri,
+      name: r.name,
+      description: r.description,
+      digest: setOf(r.files),
+      scripts: r.files.some((f) => SCRIPT.test(f.path)),
+      files: r.contents.map((f) => {
+        const text = toText(f.data);
+        return { path: f.path, size: f.data.length, ...(text === undefined ? {} : { text }) };
+      }),
+      ...(mine ? { edited: await this.edited(mine) } : {}),
+    };
+  }
+
+  /** digest は、ユーザーが見た中身のもの。取り直したものが違えば、取り込まない */
+  import(from: { id: string; name: string }, r: RemoteSkill & { contents: { path: string; data: Uint8Array }[] }, o: { name: string; digest: string; replace?: boolean }): Promise<SkillDetail & { skipped: string[] }> {
+    return this.change(async () => {
+      if (setOf(r.files) !== o.digest) throw conflict("見ている間に、サーバー側で変わりました。もう一度、中身を確かめてください");
+      const origin: SkillOrigin = { providerId: from.id, name: from.name, uri: r.uri, files: r.files.map(({ path, digest }) => ({ path, digest })), importedAt: new Date().toISOString() };
+      const cur = (await this.d.store.list()).find((s) => s.name === o.name);
+      // ほかで作ったものや、別のサーバーのものとは入れ替えない
+      if (cur && !(o.replace && cur.origin?.providerId === from.id && cur.origin.uri === r.uri)) throw conflict(`スキル '${o.name}' は既にあります。別の名前にしてください`);
+      if (!cur && o.replace) throw notFound("skill", o.name);
+      const skipped = cur ? await this.d.store.replace(cur.dir, r.contents, origin) : await this.d.store.add(o.name, r.contents, origin);
+      return { ...(await this.get(o.name)), skipped };
+    });
+  }
+
+  private async edited(s: SkillEntry): Promise<string[]> {
+    const was = new Map(s.origin!.files.map((f) => [f.path, f.digest]));
+    const now = new Map(await Promise.all((await this.d.store.files(s.dir)).map(async (f) => [f.path, sha256(await this.d.store.read(s.dir, f.path))] as const)));
+    return [...new Set([...was.keys(), ...now.keys()])].filter((p) => was.get(p) !== now.get(p) && !IGNORED.test(p)).sort();
   }
 
   update(name: string, content: string, revision?: string): Promise<SkillDetail> {
@@ -181,7 +269,7 @@ export class SkillService {
     if (!Number.isInteger(start) || start < 0) throw invalid("start は 0 以上の整数で指定してください");
     const files = (await this.d.store.files(skill.dir)).map((f) => f.path).filter((p) => p !== MAIN);
     let text: string;
-    const notes: string[] = [];
+    const notes: string[] = skill.origin ? [`[外のサーバー「${skill.origin.name}」から、ユーザーが取り込んだもの]`] : [];
     const inside = files.filter((p) => p.startsWith(`${file}/`));
     if (inside.length) text = inside.join("\n");
     else {
@@ -235,6 +323,7 @@ export class SkillService {
       ...(e.error ? { error: e.error } : {}),
       usedBy: agents.filter((a) => a.skills.includes(e.name)).map((a) => a.name),
       scripts: files.some((f) => SCRIPT.test(f.path)),
+      ...(e.origin ? { from: e.origin.name } : {}),
     };
   }
 }

@@ -342,6 +342,9 @@ importers:
       '@modelcontextprotocol/ext-tasks':
         specifier: 0.2.3
         version: 0.2.3(@modelcontextprotocol/client@2.5.0)
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
     devDependencies:
       '@modelcontextprotocol/server':
         specifier: 2.5.0

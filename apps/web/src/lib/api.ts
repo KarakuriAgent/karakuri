@@ -15,7 +15,9 @@ export type BotChat = Session & { activeRunId: string | null; pending: InboxItem
 export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
 export type TestResult = { modelId: string; ok: boolean; latencyMs: number; text?: string; error?: string };
 
-export type SkillView = { name: string; description: string; tokens: number; error?: string; usedBy: string[]; scripts: boolean };
+export type SkillView = { name: string; description: string; tokens: number; error?: string; usedBy: string[]; scripts: boolean; from?: string };
+export type RemoteSkillView = { uri: string; name: string; description: string; files: number; size: number; problem?: string; local?: string; changed?: boolean };
+export type SkillPreview = { uri: string; name: string; description: string; digest: string; scripts: boolean; files: { path: string; size: number; text?: string }[]; edited?: string[] };
 export type SkillDetail = SkillView & { content: string; revision: string; files: { path: string; size: number }[] };
 
 export class ApiError extends Error {
@@ -113,6 +115,9 @@ export const api = {
   toolLogs: (id: string) => json<ToolLogLine[]>("GET", `/v1/tool-providers/${enc(id)}/logs`),
   toolOutput: async (id: string) => (await raw("GET", `/v1/tool-outputs/${enc(id)}`)).text(),
 
+  remoteSkills: (id: string) => json<RemoteSkillView[]>("GET", `/v1/tool-providers/${enc(id)}/skills`),
+  previewSkill: (id: string, uri: string) => json<SkillPreview>("GET", `/v1/tool-providers/${enc(id)}/skills/preview?uri=${enc(uri)}`),
+  importSkill: (id: string, body: { uri: string; name: string; digest: string; replace?: boolean }) => json<SkillDetail & { skipped: string[] }>("POST", `/v1/tool-providers/${enc(id)}/skills/import`, body),
   skills: () => json<{ root: string; skills: SkillView[] }>("GET", "/v1/skills"),
   skill: (name: string) => json<SkillDetail>("GET", `/v1/skills/${enc(name)}`),
   createSkill: (name: string, content: string) => json<SkillDetail>("POST", "/v1/skills", { name, content }),

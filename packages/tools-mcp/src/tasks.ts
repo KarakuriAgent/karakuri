@@ -13,7 +13,7 @@ const REQUEST_TIMEOUT_MS = 60_000;
 const ENDPOINT = "karakuri";
 
 /** 形は確かめない。実行は済んでいるので、失敗に見せるとやり直しを招く */
-const anything: StandardSchemaV1<unknown, unknown> = { "~standard": { version: 1, vendor: "karakuri", validate: (value) => ({ value }) } };
+export const anything: StandardSchemaV1<unknown, unknown> = { "~standard": { version: 1, vendor: "karakuri", validate: (value) => ({ value }) } };
 
 /** 続きの番号。DB に置く */
 export type TaskRef = { v: 1 | 2; id: string };

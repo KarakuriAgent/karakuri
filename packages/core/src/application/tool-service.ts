@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
 import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
-import type { Clock, Logger, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
+import type { Clock, Logger, RemoteSkill, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
 import type { RemoteTaskService } from "./remote-task-service.js";
@@ -262,6 +262,26 @@ export class ToolService {
   async logs(id: string): Promise<ToolLogLine[]> {
     const p = await this.load(id);
     return this.driver(p.kind).logs?.(id) ?? [];
+  }
+
+  // ── スキル ─────────────────────────────────────────────
+
+  async remoteSkills(id: string): Promise<RemoteSkill[]> {
+    const { p, skills } = await this.skillsOf(id);
+    return skills.list(this.runtime(p));
+  }
+
+  async remoteSkill(id: string, uri: string) {
+    const { p, skills } = await this.skillsOf(id);
+    return { provider: { id: p.id, name: p.name }, skill: await skills.fetch(this.runtime(p), uri) };
+  }
+
+  private async skillsOf(id: string) {
+    const p = await this.load(id);
+    const { skills } = this.driver(p.kind);
+    if (!skills) throw invalid(`「${p.name}」にスキルはありません`);
+    if (!p.enabled) throw invalid(`「${p.name}」は無効になっています`);
+    return { p, skills };
   }
 
   // ── 見張り ─────────────────────────────────────────────
@@ -587,6 +607,7 @@ export class ToolService {
       system: !!driver?.system,
       ...(login ? { login } : {}),
       ...(driver?.prompts ? { prompts: true } : {}),
+      ...(driver?.skills ? { skills: true } : {}),
       ...(driver?.logs ? { logs: true } : {}),
       ...(driver ? {} : { check: { at: p.check?.at ?? this.d.clock.now().toISOString(), error: `種類 '${p.kind}' には対応していません` } }),
       tools: p.tools.map((t) => ({

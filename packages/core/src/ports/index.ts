@@ -241,6 +241,12 @@ export interface ToolDriver {
     /** 止めるよう頼む。従うかは相手による */
     cancel(p: ToolProviderRuntime, ref: string): Promise<void>;
   };
+  /** 外のサーバーが配る手順書。ユーザーが中身を見てから取り込む。Bot には直接渡さない */
+  skills?: {
+    list(p: ToolProviderRuntime): Promise<RemoteSkill[]>;
+    /** 中身を取り、書かれているハッシュと合うかを確かめる */
+    fetch(p: ToolProviderRuntime, uri: string): Promise<RemoteSkill & { contents: { path: string; data: Uint8Array }[] }>;
+  };
   /** 道具の一覧が変わったと、サーバーから知らされたときに呼ぶもの。起動時に 1 回だけ渡す */
   onToolsChanged?(fn: (providerId: string) => void): void;
   /** 提供元が送ってきたログの新しい分。メモリにだけ置く */
@@ -268,6 +274,23 @@ export interface SkillAccess {
 
 // ── スキル（手順書） ───────────────────────────────────
 
+/** 取り込み元と、取り込んだときの中身 */
+export interface SkillOrigin {
+  providerId: string;
+  /** 取り込んだときの、提供元の名前 */
+  name: string;
+  uri: string;
+  files: { path: string; digest: string }[];
+  importedAt: string;
+}
+export interface RemoteSkill {
+  uri: string;
+  name: string;
+  description: string;
+  files: { path: string; digest: string; size: number }[];
+  /** 取り込めない理由 */
+  problem?: string;
+}
 export interface SkillEntry {
   /** フォルダ名 */
   name: string;
@@ -275,6 +298,8 @@ export interface SkillEntry {
   dir: string;
   /** 使えない理由。あれば Bot には渡さない */
   error?: string;
+  /** 外のサーバーから取り込んだもの */
+  origin?: SkillOrigin;
 }
 
 export interface SkillFile {
@@ -290,7 +315,9 @@ export interface SkillStore {
   files(dir: string): Promise<SkillFile[]>;
   read(dir: string, file: string): Promise<Uint8Array>;
   /** すべて書けたときだけ現れる。戻り値は、取り込まなかったファイル */
-  add(name: string, files: { path: string; data: Uint8Array }[]): Promise<string[]>;
+  add(name: string, files: { path: string; data: Uint8Array }[], origin?: SkillOrigin): Promise<string[]>;
+  /** フォルダごと入れ替える。すべて書けたときだけ替わる */
+  replace(dir: string, files: { path: string; data: Uint8Array }[], origin: SkillOrigin): Promise<string[]>;
   write(dir: string, file: string, data: Uint8Array): Promise<void>;
   deleteFile(dir: string, file: string): Promise<void>;
   delete(dir: string): Promise<void>;

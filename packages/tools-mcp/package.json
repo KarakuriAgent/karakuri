@@ -9,7 +9,8 @@
   "dependencies": {
     "@karakuri/core": "workspace:*",
     "@modelcontextprotocol/client": "2.5.0",
-    "@modelcontextprotocol/ext-tasks": "0.2.3"
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@modelcontextprotocol/server": "2.5.0",

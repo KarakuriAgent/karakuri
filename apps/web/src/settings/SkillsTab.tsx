@@ -44,6 +44,7 @@ export function SkillsTab() {
               <span className="font-medium">{s.name}</span>
               {s.error && <Badge tone="amber">使えません</Badge>}
               {s.scripts && <Badge>スクリプト付き</Badge>}
+              {s.from && <Badge>{s.from}から</Badge>}
               {s.usedBy.map((n, j) => (
                 <Badge key={j} tone="blue">
                   {n}

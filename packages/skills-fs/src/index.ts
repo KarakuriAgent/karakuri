@@ -2,10 +2,12 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { conflict, invalid, KarakuriError, notFound, splitSkill, type SkillEntry, type SkillFile, type SkillStore } from "@karakuri/core";
+import { conflict, invalid, KarakuriError, notFound, splitSkill, type SkillEntry, type SkillFile, type SkillOrigin, type SkillStore } from "@karakuri/core";
 import { parse } from "yaml";
 
 const MAIN = "SKILL.md";
+/** 取り込み元。. で始まるので、一覧にも Bot にも出ない */
+const ORIGIN = ".karakuri-origin.json";
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const NAME_HINT = "スキルの名前は、英小文字・数字・- の 64 文字までにしてください";
 const MAX_DESCRIPTION = 1_024;
@@ -91,7 +93,20 @@ export class FsSkillStore implements SkillStore {
       } catch (x) {
         entry.error = (x as Error).message;
       }
+      const origin = await this.origin(path);
+      if (origin) entry.origin = origin;
       out.push(entry);
+    }
+  }
+
+  private async origin(dir: string): Promise<SkillOrigin | undefined> {
+    const path = join(dir, ORIGIN);
+    if (!(await lstat(path).catch(() => undefined))?.isFile()) return undefined;
+    try {
+      const o = JSON.parse(await readFile(path, "utf8")) as SkillOrigin;
+      return typeof o.providerId === "string" && typeof o.name === "string" && typeof o.uri === "string" && Array.isArray(o.files) ? o : undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -117,8 +132,31 @@ export class FsSkillStore implements SkillStore {
     return readFile(path);
   }
 
-  async add(name: string, files: { path: string; data: Uint8Array }[]): Promise<string[]> {
+  async add(name: string, files: { path: string; data: Uint8Array }[], origin?: SkillOrigin): Promise<string[]> {
     if (!NAME.test(name)) throw invalid(NAME_HINT);
+    const dir = join(this.root, name);
+    return this.build(files, origin, async (temp) => {
+      if (await lstat(dir).catch(() => undefined)) throw conflict(`'${name}' という名前のフォルダは既にあります`);
+      await rename(temp, dir);
+    });
+  }
+
+  async replace(dir: string, files: { path: string; data: Uint8Array }[], origin: SkillOrigin): Promise<string[]> {
+    return this.build(files, origin, async (temp) => {
+      const old = join(this.root, `.deleted-${randomUUID()}`);
+      await rename(dir, old);
+      try {
+        await rename(temp, dir);
+      } catch (e) {
+        await rename(old, dir);
+        throw e;
+      }
+      await rm(old, { recursive: true, force: true });
+    });
+  }
+
+  /** 一時フォルダにそろえてから、place で本当の場所に移す */
+  private async build(files: { path: string; data: Uint8Array }[], origin: SkillOrigin | undefined, place: (temp: string) => Promise<void>): Promise<string[]> {
     const skipped = files.filter((f) => f.path.split("/").some((p) => p !== "." && p !== ".." && ignored(p))).map((f) => f.path);
     const kept = files.filter((f) => !skipped.includes(f.path));
     checkSize(kept.map((f) => ({ path: f.path, size: f.data.length })));
@@ -128,7 +166,6 @@ export class FsSkillStore implements SkillStore {
     const paths = kept.map((f) => parsePath(f.path));
 
     await mkdir(this.root, { recursive: true, mode: 0o700 });
-    if (await lstat(join(this.root, name)).catch(() => undefined)) throw conflict(`'${name}' という名前のフォルダは既にあります`);
     const temp = join(this.root, `.new-${randomUUID()}`);
     try {
       for (const [i, parts] of paths.entries()) {
@@ -136,7 +173,8 @@ export class FsSkillStore implements SkillStore {
         await mkdir(dirname(path), { recursive: true });
         await this.put(path, kept[i]!.data, "wx");
       }
-      await rename(temp, join(this.root, name));
+      if (origin) await writeFile(join(temp, ORIGIN), JSON.stringify(origin), { flag: "wx", mode: 0o600 });
+      await place(temp);
     } catch (e) {
       await rm(temp, { recursive: true, force: true });
       throw this.explain(e);

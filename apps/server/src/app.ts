@@ -32,6 +32,7 @@ import {
   sessionUpdateSchema,
   settingsInputSchema,
   skillCreateSchema,
+  skillImportSchema,
   skillUpdateSchema,
   toolProviderInputSchema,
   toolProviderUpdateSchema,
@@ -311,6 +312,13 @@ export function createApp(d: AppDeps) {
   app.get("/v1/tool-providers/:id/resources", async (c) => c.json(await d.tools.resources(c.req.param("id"))));
   app.post("/v1/tool-providers/:id/prompts/get", async (c) => c.json(await d.tools.prompt(c.req.param("id"), await body(c, toolPromptSchema))));
   app.post("/v1/tool-providers/:id/prompts/complete", async (c) => c.json(await d.tools.completePrompt(c.req.param("id"), await body(c, toolPromptCompleteSchema))));
+  app.get("/v1/tool-providers/:id/skills", async (c) => c.json(await d.skills.remote(c.req.param("id"), await d.tools.remoteSkills(c.req.param("id")))));
+  app.get("/v1/tool-providers/:id/skills/preview", async (c) => c.json(await d.skills.preview(c.req.param("id"), (await d.tools.remoteSkill(c.req.param("id"), c.req.query("uri") ?? "")).skill)));
+  app.post("/v1/tool-providers/:id/skills/import", async (c) => {
+    const b = await body(c, skillImportSchema);
+    const { provider, skill } = await d.tools.remoteSkill(c.req.param("id"), b.uri);
+    return c.json(await d.skills.import(provider, skill, b), 201);
+  });
   app.get("/v1/tool-providers/:id/logs", async (c) => c.json(await d.tools.logs(c.req.param("id"))));
   app.get("/v1/tool-outputs/:id", async (c) => {
     const text = await d.tools.output(c.req.param("id"));

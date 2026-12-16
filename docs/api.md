@@ -56,6 +56,9 @@
 | GET | `/v1/tool-providers/:id/prompts` | サーバーが用意した定型文（`[{"name","label"?,"description"?,"args"}]`）。見られる種類では、提供元に `prompts: true` が付く |
 | POST | `/v1/tool-providers/:id/prompts/get` | `{"name","args"?}` から文章を作る。`{"text","images"}` を返すだけで、送らない |
 | POST | `/v1/tool-providers/:id/prompts/complete` | `{"name","arg","value","args"?}` から引数の候補を返す |
+| GET | `/v1/tool-providers/:id/skills` | サーバーが配るスキル。`local` は取り込み済みの手元の名前、`changed` はその後に変わったか、`problem` は取り込めない理由 |
+| GET | `/v1/tool-providers/:id/skills/preview?uri=` | 取り込む前に見せる、全部のファイルの中身と `digest`。`edited` は、入れ替えると消える手元の変更 |
+| POST | `/v1/tool-providers/:id/skills/import` | `{"uri","name","digest","replace"?}`。`digest` は見せた中身のもので、変わっていれば 409。`replace` は同じ取り込み元のものだけを入れ替える |
 | GET | `/v1/tool-providers/:id/logs` | サーバーが送ってきた警告以上のログの新しい 200 行。メモリにだけあり、再起動で消える |
 | GET | `/v1/agents/:id/tool-secrets` | `settings` で秘密にした項目の名前と、保存済みか（`[{"name","saved"}]`）。値は返さない |
 | PUT | `/v1/agents/:id/tool-secrets/:name` | `{"value":"..."}` を暗号化して保存。先に `settings` に項目が要る。項目や Bot を消すと、値も消える |
@@ -87,7 +90,7 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 
 | メソッド | パス | 説明 |
 |---|---|---|
-| GET | `/v1/skills` | 置き場所（`root`）と一覧（`skills`）。`tokens` は毎回の会話に足す長さ、`error` は使えない理由、`usedBy` は選んでいる Bot の名前、`scripts` はスクリプトが付いているか |
+| GET | `/v1/skills` | 置き場所（`root`）と一覧（`skills`）。`tokens` は毎回の会話に足す長さ、`error` は使えない理由、`usedBy` は選んでいる Bot の名前、`scripts` はスクリプトが付いているか、`from` は取り込み元のサーバー |
 | POST | `/v1/skills` | 追加。JSON `{"name","content"}`（`content` は `SKILL.md` の全文）か、`multipart/form-data`（下の例）。同じ名前は 409 |
 | GET / DELETE | `/v1/skills/:name` | 全文（`content`）・版（`revision`）・付属のファイル（`files`）／削除。選んでいる Bot があれば 409 |
 | PUT | `/v1/skills/:name` | `{"content","revision"?}` で `SKILL.md` を更新。`revision` が今の版と違えば 409 |

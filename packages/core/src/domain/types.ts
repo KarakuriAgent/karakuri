@@ -173,6 +173,8 @@ export type ToolProviderView = Omit<ToolProviderConfig, "tools"> & {
   login?: ToolLogin;
   /** 定型文とログを見られる種類か。サーバーが用意しているとは限らない */
   prompts?: boolean;
+  /** スキルの取り込みに対応する種類か */
+  skills?: boolean;
   logs?: boolean;
   tools: (ToolDefinition & { /** モデルに見せる名前 */ callName: string; /** 定義の長さの見積もり */ tokens: number })[];
 };

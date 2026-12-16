@@ -4,6 +4,7 @@ import { Connections, sessionLost, type Connection } from "./connections.js";
 import { fromCall, fromPrompt, fromResource } from "./content.js";
 import { askFailure, callFailure, checkFailure, connectFailure, Declined, isRefusal, NeedsInput } from "./failures.js";
 import { type Asker, elicit, sample } from "./requests.js";
+import { fetchSkill, listSkills } from "./skills.js";
 import { cancelTask, type StartedTask, TaskLost, type TaskRef, TaskStarted, taskParams, tasksOf, waitTask } from "./tasks.js";
 import { isModern, watchResources } from "./watch.js";
 
@@ -98,7 +99,7 @@ export interface McpTarget<T> {
 const isInvalid = (e: unknown) => (e as { code?: unknown }).code === "invalid";
 
 /** つないだ後は、つなぎ方によらず同じ */
-export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "remoteTools" | "discoverTimeoutMs" | "discover" | "execute" | "prompts" | "logs" | "close" | "watch" | "onToolsChanged" | "tasks"> {
+export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "remoteTools" | "discoverTimeoutMs" | "discover" | "execute" | "prompts" | "logs" | "close" | "watch" | "onToolsChanged" | "tasks" | "skills"> {
   const connections = new Connections();
   /** 今つないでいるものの中身 */
   const seen = new Map<string, string>();
@@ -326,6 +327,10 @@ export function mcpDriver<T>(t: McpTarget<T>): Pick<ToolDriver, "multiple" | "re
           throw isInvalid(e) ? e : new Error(askFailure(p.name, e));
         }
       },
+    },
+    skills: {
+      list: (p) => ask(p, listSkills),
+      fetch: (p, uri) => ask(p, (c, o) => fetchSkill(c, uri, o)),
     },
     tasks: {
       tool: CHECK.name,
