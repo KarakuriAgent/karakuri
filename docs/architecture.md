@@ -54,3 +54,4 @@ apps/
 - [docs/command-execution.md](command-execution.md) — コマンド実行の設計
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
 - [docs/mcp.md](mcp.md) — MCP 接続の設計
+- [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計（未実装）
