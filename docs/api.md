@@ -1,0 +1,108 @@
+# HTTP API と動作の決まり
+
+設定から会話まで、すべての操作を HTTP API で行えます。認証のしくみについては [docs/setup.md](setup.md) を参照してください。
+
+## エンドポイント一覧
+
+### ヘルスチェック・認証・設定
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/healthz` | 認証不要。稼働確認とバージョンを返す |
+| GET | `/auth/login?returnTo=`、`/auth/callback` | OIDC ログイン |
+| POST | `/auth/logout` | ログアウト |
+| GET | `/auth/me` | セッションでログイン中のユーザー（未ログインなら 401） |
+| GET | `/v1/me` | 認証されたユーザー（セッションまたは Bearer） |
+| GET / PUT | `/v1/settings` | `defaultAgentId`（チャット用エージェントの ID。変更不可）、`mainBotId`（メイングループの Bot のみ。`null` で未指定）、`timezone`（IANA 名、例：`Asia/Tokyo`。既定はサーバーと同じ） |
+
+### プロバイダー・モデル・カタログ
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/v1/catalog/providers`、`/v1/catalog/providers/:catalog/models` | `pi-ai` の組み込みカタログ一覧 |
+| GET / POST | `/v1/providers` | プロバイダー一覧・作成 |
+| POST | `/v1/providers/from-catalog` | `{"catalog":"anthropic"}` などで `kind` / `baseUrl` / `apiKeyEnv` を自動入力して作成 |
+| GET / PUT / DELETE | `/v1/providers/:id` | 取得・更新・削除。GET は API キーを返さず `hasApiKey` のみ返す |
+| PUT / DELETE | `/v1/providers/:id/secret` | `{"apiKey":"..."}` を暗号化して保存・削除 |
+| POST | `/v1/providers/:id/discover` | モデル候補の一覧。`{"register":"all"}` または `{"register":["id",...]}` で登録・更新（詳細は後述） |
+| POST | `/v1/providers/:id/test?model=` | 短い補完による疎通テスト |
+| GET / POST | `/v1/models` | モデル一覧・作成。ID は `provider/modelId` |
+| GET / PUT / DELETE | `/v1/models/:id` | 取得・更新・削除。`thinking` は省略すると現在値を維持、`null` で削除 |
+| POST | `/v1/models/:id/detect-thinking` | 思考のオン・オフを切り替える方法を試して、見つかれば保存する（OpenAI 互換モデル用） |
+
+### エージェント・グループ
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET / POST | `/v1/agents` | チャット用と Bot の両方。最初の 1 体がチャット用（`kind: "chat"`）、以後は Bot になる |
+| GET / PUT / DELETE | `/v1/agents/:id` | 取得・更新・削除。チャット用エージェントは削除不可（409） |
+| GET / PUT / DELETE | `/v1/agents/:id/avatar` | アイコン（Bot も同じ）。JPEG・PNG・WebP をそのまま送る（512KB まで。色は `?color=%23rrggbb`、省略時は画面側で画像から決定）、または JSON `{"image": data URL, "color"?}` |
+| GET / POST | `/v1/groups` | Bot のグループ一覧・作成。やりとりできるのは同じグループの中だけ |
+| PATCH / DELETE | `/v1/groups/:id` | `{"name"?,"order"?}` で更新。メイングループ（`main`）と、Bot が残っているグループは削除不可（409） |
+
+### Bot・Bot の会話・中期記憶
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET / POST | `/v1/bots` | Bot の一覧・作成。`description`（ほかの Bot に見せる役割）、`messaging`（Bot 間の送受信。既定 `true`）、`groupId`（省略時はメイングループ）。一覧は `state: {unread, running, waiting, error?}` を含む |
+| POST | `/v1/bots/abort-all` | すべての Bot の実行を止め、順番待ちも取り消す |
+| GET / PUT / DELETE | `/v1/bots/:id` | 取得・更新・削除。削除すると会話・受信箱・中期記憶も消える |
+| GET | `/v1/bots/:id/chat` | Bot の会話（なければ作る）。`activeRunId` と順番待ちの `pending` を含む |
+| GET | `/v1/bots/:id/chat/messages?limit=&before=` | 履歴 `{messages, hasMore}`。`before` はメッセージ ID（`limit` は 1〜200、既定 50） |
+| POST | `/v1/bots/:id/chat/messages` | `{"text","images"?}`。すぐ `202` で `{inboxId, status, runId?}` を返す |
+| POST | `/v1/bots/:id/chat/abort` | 今の実行だけを止める。順番待ちは続けて実行される |
+| POST | `/v1/bots/:id/chat/read` | 既読にする |
+| POST | `/v1/bots/:id/chat/reset` | 会話を最初からにする。中期記憶も外れる（設定と順番待ちは残る） |
+| GET / POST | `/v1/bots/:id/memory` | 中期記憶（今やっていること）。`?status=archived` で外れたものを取得。追加は `{"text","due"?}` |
+| PATCH / DELETE | `/v1/bots/:id/memory/:itemId` | 編集した項目は自動で書き換わらず、消した項目は同じ根拠から復活しない |
+| POST | `/v1/bots/:id/memory/refresh` | 今すぐ更新する（`202`。結果は `/v1/events`）。実行中なら `409` |
+| GET | `/v1/bots/:id/memory/revisions` | 更新の履歴。変更案と、却下した理由を含む |
+| POST | `/v1/bots/:id/memory/revisions/:revisionId/restore` | その更新の前の状態に戻す |
+
+### 話題ごとのチャット・SSE
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET / POST | `/v1/sessions` | 話題ごとのチャット一覧・作成。相手は常にチャット用エージェント |
+| GET / PATCH / DELETE | `/v1/sessions/:id` | 取得・更新・削除。GET は `activeRunId` を含む |
+| GET | `/v1/sessions/:id/messages` | 履歴 |
+| POST | `/v1/sessions/:id/messages` | `{"text","images"?}`。`Accept: text/event-stream`（または `?stream=1`）で SSE、それ以外は完了後に JSON |
+| POST | `/v1/sessions/:id/abort` | 中断 |
+| GET | `/v1/runs/:runId/events` | 実行イベントの SSE 再購読（終了後 5 分間はリプレイ可能） |
+| GET | `/v1/events` | 全チャット共通の SSE |
+
+## SSE と実行の独立性
+
+実行は HTTP 接続から独立しています。SSE が途中で切れても実行は最後まで走り、結果は DB に保存されます。同じセッションで同時に実行できるのは 1 本までで、チャット（`/v1/sessions`）の 2 本目は `409`（`busy`）になります。
+
+- 実行イベント（`/v1/sessions/:id/messages`・`/v1/runs/:runId/events`）：
+  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `message.completed` / `run.completed` / `run.failed`
+- 全チャット共通の SSE（`GET /v1/events`）：
+  データ形式は `{agentId, sessionId?, event}` です。上記の実行イベントに加えて `inbox.updated` / `bot.state` / `chat.reset` / `memory.updating` / `memory.updated` / `memory.failed` が流れます。リプレイしないため、`ready` を受け取ってから `/v1/bots/:id/chat` や `/v1/bots` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつきます。
+
+## チャットと Bot の違い
+
+| | チャット（`/v1/sessions`） | Bot（`/v1/bots`） |
+|---|---|---|
+| エージェント | 1 体で固定 | 何体でも |
+| 会話 | 話題ごとに何本でも | Bot ごとに 1 本を続ける |
+| 実行中の送信 | 409 `busy` | 受け付ける |
+| ほかとのやりとり | なし | `message_agent` ツールで Bot 同士 |
+
+### Bot の実行と Bot 間メッセージ
+
+- Bot に届いたメッセージは受信箱（`inbox`）に保存してから順に実行します。ユーザーのメッセージを優先します
+- 送信時の `status` は `started`（実行を開始）/ `steering`（実行中の会話に追加。入ると `message.injected`）/ `queued`（順番待ち）のいずれかです。`steering` でも、会話に入る前に実行が終われば次の実行に回ります
+- `message_agent` は非同期です。相手の最終回答が送信元の会話に届き、送信元がもう一度動きます。やりとりできるのは同じグループで `messaging` が有効な Bot 同士だけで、互いの履歴は見えません
+- 1 つのユーザーメッセージから生まれる Bot 間のメッセージは、返信も含めて 20 件までです。同じ相手への同じ依頼は断り、返信への自動返信はしません
+- サーバーの再起動で中断した実行は、やり直さずに失敗として送信元に伝えます。順番待ちのものは起動時に再開します
+- モデルに渡すのは、直近 10〜20 やりとりと中期記憶だけです。履歴は DB にすべて残ります。更新は返信の後に裏で行い、`memory.updating` / `memory.updated` / `memory.failed` を `/v1/events` に流します（設計の詳細は [docs/bot-memory.md](bot-memory.md)、画面やグループの仕様は [docs/bot-ui.md](bot-ui.md) を参照）
+- `/v1/sessions` のチャットは切り詰めません
+
+## モデルに渡すメッセージと思考
+
+- メッセージは、送信者と受信日時を付けて `<message from="user" at="…">…</message>` の形でモデルに渡します。DB と API に保存・返却する本文はそのままです
+- OpenAI 互換サーバーのモデルでは、`thinking.control` で思考の切り替え方を指定します（`effort` / `toggle` / `template`）。omlx では `discover` で自動で入ります。ほかのサーバーで不明な場合は `detect-thinking` で判定できます
+- 思考の深さはエージェントの `thinkingLevel`（`off` / `minimal` / `low` / `medium` / `high` / `xhigh`）で指定します。モデルにない深さは、近いものに置き換わります
+- `discover` の `register` は、プロバイダーが返した項目（omlx ならコンテキスト長・最大出力・画像対応・思考の深さ）をすべて上書きします。**手動で変更した値も上書きされます。** 返ってこない項目（料金など）は現在値を残します。起動時の自動登録は新しいモデルを足すだけで、登録済みのモデルは変更しません
+- 同じツール呼び出しが 3 回失敗するか、応答が 50 回に達した実行は止めて `run.failed` にします

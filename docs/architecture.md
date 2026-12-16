@@ -1,0 +1,44 @@
+# アーキテクチャ
+
+karakuri のパッケージ構成、依存の向き、差し替えポイントをまとめています。
+
+## パッケージ構成
+
+```text
+packages/
+  core/          ドメイン型・ポート・ユースケース（pi に依存しない）
+  engine-pi/     AgentEngine / ModelCatalog の pi 実装（pi-agent-core + pi-ai）
+  store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
+  store-memory/  テスト用のインメモリ実装
+apps/
+  server/        Hono の HTTP API、SaaS OIDC 認証、DI の組み立て（container.ts）、Web の配信
+  web/           Web クライアント（Vite + React + Tailwind）。チャット画面と全設定の画面
+```
+
+## 依存の向き
+
+依存の向きは `server → (engine-pi | store-*) → core` の一方向だけです。
+
+- `packages/core` は `pi-agent-core` や `pi-ai` を import しません
+- 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
+
+## 差し替えポイントと拡張
+
+`packages/core/src/ports/index.ts` に定義したポートを差し替えることで、エンジン・保存先・ツールなどを独立して入れ替えられる構造にしています。
+
+| 差し替えポイント | 現在の実装 | 将来の拡張例 |
+|---|---|---|
+| `AgentEngine` | `PiAgentEngine`（1 実行ごとに `Agent` を作り、状態を持たない） | 別エンジン |
+| `ModelCatalog` | `PiModelCatalog`（`pi-ai` のカタログ + `/models` の探索） | |
+| `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
+| `ToolProvider` | なし | MCP、組み込みツール、skills |
+| `PromptContributor` | なし | skills の一覧、長期記憶など |
+| `HookProvider` | なし | ツール実行の権限確認 |
+| 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |
+
+拡張は `createContainer(cfg, { toolProviders, promptContributors, hookProviders })` で差し込み、`AgentProfile.tools` / `AgentProfile.skills` でエージェントごとに有効化する設計です（Bot 間の `message_agent` のように設定の割り当てに依らないものは実行時に追加します）。
+
+## 関連する設計ドキュメント
+
+- [docs/bot-memory.md](bot-memory.md) — 構造化メッセージ・思考の設定・会話の切り詰めと中期記憶
+- [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計

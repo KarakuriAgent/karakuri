@@ -1,0 +1,96 @@
+# 導入と運用
+
+手元での開発環境から、Cloudflare Access を使った外部公開、macOS での自動起動、クラウドモデルの追加までをまとめています。
+
+環境変数の一覧は [.env.example](../.env.example) もあわせて参照してください。
+
+## データとローカルモデルの自動登録
+
+- データは `~/.karakuri/` に保存されます（SQLite の `karakuri.db` と暗号化鍵 `master.key`）。置き場所は `KARAKURI_DATA_DIR`、暗号化鍵は `KARAKURI_SECRET_KEY`（base64 の 32 バイト）で変更できます
+- 起動時に手元の omlx（`:8000`）と ollama（`:11434`）を探し、応答があればプロバイダーとして自動登録します
+  - チャットに使えるモデルも自動で登録します（埋め込み・リランク用のモデルは除外）
+  - チャット用エージェントが無ければ自動作成します（優先は omlx。ID は `default`、同 ID の Bot があれば `chat`）
+  - omlx で API キーが必要な場合は、`.env` に `OMLX_API_KEY` を設定するか、設定画面の「プロバイダー」→「API キー」から登録して「モデル取得」を押してください
+  - 自動登録されたプロバイダーを削除すると、次回の起動からは再登録しません
+  - 自動登録を無効にする場合は `.env` に `KARAKURI_LOCAL_PROVIDERS=none` を設定します
+
+## 認証（SaaS OIDC）
+
+認証には SaaS OIDC の BFF（Backend for Frontend）方式を使います。サーバー側で Authorization Code + PKCE によるログインを行い、ブラウザには HttpOnly のセッションクッキー（`krk_session`）だけを渡します。トークンはブラウザに出しません。
+
+- 未ログインで画面を開くと `/auth/login` にリダイレクトし、API（`/v1/*`）は `401` を返します
+- ログインできるのは `KARAKURI_ALLOWED_EMAILS` に含まれるメールアドレスだけです。許可リストから外すと、既存のセッションも即座に無効になります
+- クッキー認証での状態変更リクエスト（`POST` / `PUT` / `PATCH` / `DELETE`）は、`Origin` ヘッダーが `KARAKURI_PUBLIC_URL` と一致しないと `403` を返します（CSRF 対策）
+- DB にはセッショントークンの SHA-256 ハッシュだけを保存します。有効期限は `KARAKURI_SESSION_TTL_HOURS`（既定 168 時間）です
+- 同じ IdP が発行した JWT（`aud` が `OIDC_CLIENT_ID` と一致するもの）を `Authorization: Bearer` ヘッダーで送っても受け付けます。将来のネイティブアプリや CLI 向けの仕組みです
+- `cloudflared` は `127.0.0.1` から接続してくるため、ループバックからのアクセスも特別扱いしません
+
+## Cloudflare Access の設定
+
+1. Cloudflare Zero Trust → Access → Applications → **SaaS** → OIDC でアプリを作成する
+   - Redirect URL：`https://karakuri.example.com/auth/callback`（開発用の Vite でも使うなら `http://localhost:5173/auth/callback` も追加）
+   - Scopes：`openid` / `email` / `profile`
+   - Allow ポリシー：許可する本人のメールアドレスのみ
+2. 表示される Client ID / Client Secret / Issuer を、`.env` の `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` / `OIDC_ISSUER` に設定する
+3. `.env` に `KARAKURI_PUBLIC_URL=https://karakuri.example.com` と `KARAKURI_ALLOWED_EMAILS=<メールアドレス>` を設定する
+4. Cloudflare Tunnel の Public Hostname を `http://127.0.0.1:8670` に向ける
+   - Self-hosted の Access アプリは前段に置かないでください。置くと、将来ネイティブアプリから `Bearer` で API を呼べなくなります
+
+ログアウトは karakuri 側のセッションだけを消します。Cloudflare の SSO セッションが有効な間は、もう一度ログインすると確認なしで入れます。
+
+## 自動起動（macOS / launchd）
+
+macOS では `scripts/service.sh` を使って launchd（ラベル `local.karakuri`）に登録できます。ログイン時に自動起動し、落ちた場合も再起動します。
+
+```sh
+scripts/service.sh install    # 登録して起動（事前に .env が必要）
+scripts/service.sh restart    # .env やサーバーのコードを変えたあと
+scripts/service.sh status     # 状態を確認
+scripts/service.sh logs       # ログを追う
+scripts/service.sh uninstall  # 解除
+```
+
+- ログは `~/.karakuri/logs/karakuri.log` に出力されます
+- Web 画面だけの変更は `pnpm build:web` で反映され、サーバーの再起動は不要です
+- `.env` の `OIDC_ISSUER` が `http://127.0.0.1:8699` の間は、模擬 IdP もあわせて起動します
+- 実行する Node.js のパスは既定で `/opt/homebrew/bin/node` です（環境変数 `NODE_BIN` で上書きできます）
+
+## 開発時の起動（模擬 IdP・ホットリロード・テスト）
+
+Cloudflare なしでサーバーと Web 画面をホットリロードしながら開発する場合は、開発用の模擬 IdP を使います。模擬 IdP は開発・テスト専用で、karakuri 本体からは import していません。
+
+`.env` に次を設定します（Vite の URL も `KARAKURI_PUBLIC_URL` に含めます）。
+
+```env
+KARAKURI_PUBLIC_URL=http://127.0.0.1:8670,http://localhost:5173
+KARAKURI_ALLOWED_EMAILS=dev@example.com
+OIDC_ISSUER=http://127.0.0.1:8699
+OIDC_CLIENT_ID=karakuri-dev
+OIDC_ALLOW_INSECURE=1
+```
+
+別々のターミナルで起動します。
+
+```sh
+pnpm mock-idp     # 確認なしで KARAKURI_ALLOWED_EMAILS の先頭ユーザーとしてログインさせる（:8699）
+pnpm dev          # サーバー（tsx watch、:8670）
+pnpm dev:web      # Vite（http://localhost:5173。/v1 と /auth はサーバーへ転送）
+```
+
+テストと型チェックは次のコマンドで実行します。
+
+```sh
+pnpm test       # pi-ai の faux プロバイダーを使った E2E と、模擬 IdP を使った OIDC のテスト
+pnpm typecheck  # サーバーと Web の両方
+```
+
+## 例：Claude（Anthropic）を追加する
+
+設定画面からクラウドモデルを追加する手順の例です。
+
+1. 左下の設定ボタンから「プロバイダー」を開き、「プロバイダーを追加」を押す
+2. カタログから `anthropic` を選び、API キーを入力して「追加」を押す（空にすると環境変数 `ANTHROPIC_API_KEY` を参照します）
+3. 「モデル」タブでモデルを登録する
+   - カタログにあるモデルは「プロバイダー」の「モデル取得」から選んで登録できます
+   - `pi-ai` 0.73.1 のカタログに未収録のモデル（Claude 5 系など）は、「モデルを追加」から手動で登録します（例：モデル ID `claude-sonnet-5-5`、コンテキスト長 `200000`、「推論（thinking）対応」と「画像入力」にチェック）
+4. 「エージェント」タブから「Bot を作成」（またはチャット用エージェントが未作成なら「チャット用を作成」）で、登録したモデルを割り当てる
