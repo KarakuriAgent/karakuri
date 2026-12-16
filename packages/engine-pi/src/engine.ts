@@ -119,10 +119,10 @@ export class PiAgentEngine implements AgentEngine {
           queue.push({ type: "tool.started", runId, callId: e.toolCallId, name: e.toolName, args: e.args });
           break;
         case "tool_execution_update":
-          queue.push({ type: "tool.updated", runId, callId: e.toolCallId, partial: e.partialResult });
+          queue.push({ type: "tool.updated", runId, callId: e.toolCallId, partial: { content: e.partialResult?.content ?? [] } });
           break;
         case "tool_execution_end":
-          queue.push({ type: "tool.completed", runId, callId: e.toolCallId, result: e.result, isError: e.isError });
+          queue.push({ type: "tool.completed", runId, callId: e.toolCallId, result: { content: e.result?.content ?? [] }, isError: e.isError });
           break;
       }
     });

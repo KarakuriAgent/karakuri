@@ -1,6 +1,6 @@
 # 設計：道具（ツール）
 
-状態：設計のみ（未実装）。2026-12-16。対象は [#1](https://github.com/KarakuriAgent/karakuri/issues/1)
+状態：実装済み（omlx の実機では未確認）。2026-12-16。対象は [#1](https://github.com/KarakuriAgent/karakuri/issues/1)
 
 ## 1. 目的と範囲
 
@@ -69,7 +69,7 @@ interface ToolDriver {
   discover(p: ToolProviderRuntime, signal: AbortSignal): Promise<ToolDefinition[]>;
   execute(p: ToolProviderRuntime, tool: string, args: unknown, ctx: ToolContext & { agentId: string }): Promise<ToolResult>;
   timeoutMs?: number;                // 既定は 120 秒
-  /** 設定の変更・無効化・削除・サーバー停止のとき。つないだままのものを閉じる */
+  /** 設定の変更（無効化を含む）・削除・サーバー停止のとき。つないだままのものを閉じる */
   close?(providerId: string): Promise<void>;
 }
 
@@ -86,7 +86,7 @@ interface ToolField { name: string; label: string; type: "text" | "url" | "numbe
 - `multiple: false` の種類：元の名前のまま（`current_time`）
 - `multiple: true` の種類：`<提供元 ID>__<道具名>`（`freee__list_deals`）。使えない文字は `_` にする。文字を変えたときと 64 文字を超えるときは、末尾を元の名前のハッシュ 8 文字にする
 - 名前は、ほかに何を選んでいるかで変えない。変わると、会話に残っている過去の呼び出しと食い違う
-- そのままの名前の重なり（`message_agent` を含む）は、サーバーの起動時に検査して、起動を失敗させる
+- 名前が重なったら、先にあるもの（`message_agent` など）を優先し、後の方は渡さない
 
 ## 5. 動き
 

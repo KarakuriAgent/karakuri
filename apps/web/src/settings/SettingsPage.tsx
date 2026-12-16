@@ -1,15 +1,17 @@
-import { ArrowLeft, Bot, Boxes, Plug, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, Bot, Boxes, Plug, SlidersHorizontal, Wrench } from "lucide-react";
 import { backToChat, navigate, type SettingsTab } from "../lib/router";
 import { cx } from "../components/ui";
 import { GeneralTab } from "./GeneralTab";
 import { ProvidersTab } from "./ProvidersTab";
 import { ModelsTab } from "./ModelsTab";
+import { ToolsTab } from "./ToolsTab";
 import { AgentsTab } from "./AgentsTab";
 
 const TABS: { id: SettingsTab; label: string; icon: typeof Bot; desc: string }[] = [
   { id: "general", label: "一般", icon: SlidersHorizontal, desc: "タイムゾーンとアカウント" },
   { id: "providers", label: "プロバイダー", icon: Plug, desc: "LLM の接続先と API キー" },
   { id: "models", label: "モデル", icon: Boxes, desc: "利用するモデルの登録" },
+  { id: "tools", label: "道具", icon: Wrench, desc: "Bot に使わせる道具の登録" },
   { id: "agents", label: "エージェント", icon: Bot, desc: "システムプロンプトやモデルの組み合わせ" },
 ];
 
@@ -48,6 +50,7 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
           {tab === "general" && <GeneralTab />}
           {tab === "providers" && <ProvidersTab />}
           {tab === "models" && <ModelsTab />}
+          {tab === "tools" && <ToolsTab />}
           {tab === "agents" && <AgentsTab />}
         </div>
       </main>

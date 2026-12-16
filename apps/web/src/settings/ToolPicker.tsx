@@ -1,0 +1,83 @@
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import type { ToolBinding } from "../lib/api";
+import { navigate } from "../lib/router";
+import { useApp } from "../lib/store";
+import { Checkbox, cx } from "../components/ui";
+
+/** Bot が使う道具を 1 つずつ選ぶ */
+export function ToolPicker({ value, onChange }: { value: ToolBinding[]; onChange(v: ToolBinding[]): void }) {
+  const { toolProviders } = useApp();
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const chosen = (id: string) => value.find((b) => b.providerId === id)?.include ?? [];
+  const set = (id: string, include: string[]) => {
+    const rest = value.filter((b) => b.providerId !== id);
+    onChange(include.length ? [...rest, { providerId: id, include }] : rest);
+  };
+  const usable = toolProviders.filter((p) => p.enabled).flatMap((p) => p.tools.filter((t) => chosen(p.id).includes(t.name)));
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="text-[13px] font-medium text-zinc-700 dark:text-zinc-300">道具</h3>
+        {usable.length > 0 && (
+          <span className="text-xs text-zinc-500">
+            {usable.length} 個 · 説明に約 {usable.reduce((n, t) => n + t.tokens, 0).toLocaleString()} トークン
+          </span>
+        )}
+      </div>
+      {toolProviders.length === 0 && (
+        <div className="rounded-lg border border-dashed border-zinc-300 px-3 py-2.5 text-sm text-zinc-500 dark:border-zinc-700">
+          まだ登録されていません。
+          <button type="button" className="text-blue-600 hover:underline dark:text-blue-400" onClick={() => navigate("/settings/tools")}>
+            設定の「道具」
+          </button>
+          から追加できます。
+        </div>
+      )}
+      {toolProviders.map((p) => {
+        const sel = chosen(p.id);
+        const names = p.tools.map((t) => t.name);
+        const missing = sel.filter((n) => !names.includes(n));
+        const isOpen = open[p.id] ?? sel.length > 0;
+        const all = names.every((n) => sel.includes(n));
+        return (
+          <div key={p.id} className="rounded-lg border border-zinc-200 dark:border-zinc-800">
+            <div className="flex items-center gap-2 px-3 py-2 text-sm">
+              <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => setOpen({ ...open, [p.id]: !isOpen })} aria-expanded={isOpen}>
+                <ChevronRight className={cx("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")} />
+                <span className="truncate font-medium">{p.name}</span>
+                <span className="shrink-0 text-xs text-zinc-500">
+                  {sel.length}/{names.length}
+                </span>
+                {!p.enabled && <span className="shrink-0 text-xs text-amber-700 dark:text-amber-400">無効になっています</span>}
+              </button>
+              {isOpen && names.length > 0 && (
+                <button type="button" className="shrink-0 text-xs text-blue-600 hover:underline dark:text-blue-400" onClick={() => set(p.id, all ? missing : [...missing, ...names])}>
+                  {all ? "すべて外す" : "すべて選ぶ"}
+                </button>
+              )}
+            </div>
+            {isOpen && (
+              <ul className="space-y-2 border-t border-zinc-200 px-3 py-2.5 dark:border-zinc-800">
+                {names.length === 0 && !missing.length && <li className="text-sm text-zinc-500">道具がありません。設定の「道具」で更新してください。</li>}
+                {p.tools.map((t) => (
+                  <li key={t.name}>
+                    <Checkbox label={t.label ?? t.name} checked={sel.includes(t.name)} onChange={(on) => set(p.id, on ? [...sel, t.name] : sel.filter((n) => n !== t.name))} />
+                    <p className="line-clamp-2 pl-6 text-xs text-zinc-500">{t.description}</p>
+                  </li>
+                ))}
+                {missing.map((n) => (
+                  <li key={n}>
+                    <Checkbox label={n} checked onChange={() => set(p.id, sel.filter((x) => x !== n))} />
+                    <p className="pl-6 text-xs text-amber-700 dark:text-amber-400">見つかりません。今は使われません</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}

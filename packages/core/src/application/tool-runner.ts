@@ -1,0 +1,178 @@
+// すべての道具にかける共通の包み：制限時間・中断・途中経過の間引き・長い結果の切り詰め
+import type { Clock, IdGenerator, Logger, ToolContext, ToolOutputRepo, ToolResult, ToolSpec } from "../ports/index.js";
+import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
+
+export const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
+/** 1 件の上限 */
+const MAX_RESULT_TOKENS = 8_000;
+const RESULT_RATIO = 0.1;
+/** 1 回の実行で読める合計の上限。会話の切り詰めは実行と実行の間にしか行われない */
+const RUN_RATIO = 0.4;
+/** 合計を使い切っていても、これだけは渡す */
+const MIN_RESULT_TOKENS = 500;
+const HEAD_RATIO = 0.7;
+/** 省略の印の分 */
+const MARKER_TOKENS = 100;
+const MAX_SAVED_CHARS = 1_000_000;
+const UPDATE_CHARS = 2_000;
+const UPDATE_INTERVAL_MS = 1_000;
+
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+/** 先頭の n 文字。サロゲートペアの途中では切らない */
+const headChars = (s: string, n: number) => s.slice(0, n > 0 && n < s.length && isHigh(s.charCodeAt(n - 1)) ? n - 1 : n);
+/** from 文字目から後ろ */
+const tailFrom = (s: string, from: number) => s.slice(from > 0 && from < s.length && isLow(s.charCodeAt(from)) ? from + 1 : from);
+
+/** 見積もりが maxTokens に収まるよう、前と後ろを残して間を省く。収まっていればそのまま返す */
+export function truncateText(text: string, maxTokens: number): string {
+  if (estimateTokens(text) <= maxTokens) return text;
+  const budget = Math.max(0, maxTokens - MARKER_TOKENS);
+  const cost = (i: number) => (text.charCodeAt(i) < 128 ? 0.25 : 1);
+
+  let end = 0;
+  for (let used = 0; end < text.length && (used += cost(end)) <= budget * HEAD_RATIO; ) end++;
+  let start = text.length;
+  for (let used = 0; start > end && (used += cost(start - 1)) <= budget * (1 - HEAD_RATIO); ) start--;
+
+  // 近くに行の境目があれば、そこで切る
+  const lineEnd = text.lastIndexOf("\n", end - 1) + 1;
+  if (lineEnd > end * 0.8) end = lineEnd;
+  const lineStart = text.indexOf("\n", start) + 1;
+  if (lineStart > 0 && lineStart - start < (text.length - start) * 0.2) start = lineStart;
+
+  const head = headChars(text, end);
+  const tail = tailFrom(text, start);
+  const n = (v: number) => v.toLocaleString("en-US");
+  return `${head}\n[… 省略：全 ${n(text.length)} 文字のうち ${n(head.length + tail.length)} 文字だけを表示。続きが必要なら、範囲や条件を絞って呼び直してください …]\n${tail}`;
+}
+
+export interface ToolRunnerDeps {
+  outputs: ToolOutputRepo;
+  ids: IdGenerator;
+  clock: Clock;
+  logger: Logger;
+}
+
+/** 1 回の実行につき 1 つ作る（読んだ量を数えるため） */
+export class ToolRunner {
+  private remaining: number;
+  private readonly perResult: number;
+  /** 切り詰めた結果の callId → 全文の ID。callId は使い回されることがあり、新しい方で上書きする */
+  readonly fullOutputs = new Map<string, string>();
+
+  constructor(
+    private readonly d: ToolRunnerDeps,
+    window: number,
+  ) {
+    this.perResult = Math.min(MAX_RESULT_TOKENS, Math.floor(window * RESULT_RATIO));
+    this.remaining = Math.floor(window * RUN_RATIO);
+  }
+
+  wrap(spec: ToolSpec): ToolSpec {
+    return {
+      ...spec,
+      execute: async (args, ctx) => {
+        let result: ToolResult;
+        try {
+          result = await runLimited(spec, args, ctx);
+        } catch (e) {
+          result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
+        }
+        return this.limit(result, ctx);
+      },
+    };
+  }
+
+  private async limit(r: ToolResult, ctx: ToolContext): Promise<ToolResult> {
+    const limit = Math.max(MIN_RESULT_TOKENS, Math.min(this.perResult, this.remaining));
+    const full = r.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n");
+    const images = r.content.filter((c) => c.type === "image");
+    const textTokens = estimateTokens(full);
+
+    const room = limit - Math.min(textTokens, Math.floor(limit / 2));
+    const kept = images.slice(0, Math.floor(room / IMAGE_TOKENS));
+    const text = truncateText(full, limit - kept.length * IMAGE_TOKENS);
+    const dropped = images.length - kept.length;
+    const note = dropped ? [{ type: "text" as const, text: `[画像 ${dropped} 枚は、長さの上限を超えるため省略しました]` }] : [];
+    this.remaining -= estimateTokens(text) + kept.length * IMAGE_TOKENS;
+
+    this.fullOutputs.delete(ctx.callId);
+    if (text !== full) await this.save(full, ctx);
+    // details は誰も読まないので、DB に残さない
+    const content = text === full && !dropped ? r.content : [...(text ? [{ type: "text" as const, text }] : []), ...kept, ...note];
+    return { content, ...(r.isError ? { isError: true } : {}) };
+  }
+
+  /** 画面で読むための全文。保存できなくても実行は続ける */
+  private async save(full: string, ctx: ToolContext): Promise<void> {
+    const text = full.length > MAX_SAVED_CHARS ? `${headChars(full, MAX_SAVED_CHARS)}\n[… 長すぎるため、ここから後ろは保存していません …]` : full;
+    try {
+      const id = this.d.ids.next("out");
+      await this.d.outputs.save({ id, sessionId: ctx.sessionId, text, createdAt: this.d.clock.now().toISOString() });
+      this.fullOutputs.set(ctx.callId, id);
+    } catch (e) {
+      this.d.logger.warn("tool output not saved", { callId: ctx.callId, error: String(e) });
+    }
+  }
+}
+
+/** 道具の実装が signal を無視しても、制限時間と中断で必ず戻る */
+async function runLimited(spec: ToolSpec, args: unknown, ctx: ToolContext): Promise<ToolResult> {
+  const ms = spec.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+  const ac = new AbortController();
+  const updates = throttle(ctx.onUpdate);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      new Promise<never>((_, reject) => {
+        const stop = (message: string) => {
+          reject(new Error(message));
+          ac.abort();
+        };
+        onAbort = () => stop("中断しました");
+        if (ctx.signal?.aborted) return onAbort();
+        ctx.signal?.addEventListener("abort", onAbort, { once: true });
+        timer = setTimeout(() => stop(`${Math.round(ms / 1000)} 秒以内に終わりませんでした。処理は続いている可能性があります`), ms);
+      }),
+      // 中断済みなら始めない
+      (async () => {
+        ac.signal.throwIfAborted();
+        return spec.execute(args, { ...ctx, signal: ac.signal, onUpdate: updates.push });
+      })(),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (onAbort) ctx.signal?.removeEventListener("abort", onAbort);
+    updates.close();
+  }
+}
+
+/** 末尾だけを、1 秒に 1 回まで流す（イベントは再接続用にすべて保持されるため） */
+function throttle(emit: ToolContext["onUpdate"]) {
+  let last = -Infinity;
+  let pending: ToolResult | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+  const flush = () => {
+    timer = undefined;
+    if (closed || !pending) return;
+    const text = pending.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n");
+    pending = undefined;
+    last = Date.now();
+    emit?.({ content: [{ type: "text", text: tailFrom(text, Math.max(0, text.length - UPDATE_CHARS)) }] });
+  };
+  return {
+    push: (r: ToolResult) => {
+      if (closed || !emit) return;
+      pending = r;
+      timer ??= setTimeout(flush, Math.max(0, last + UPDATE_INTERVAL_MS - Date.now()));
+    },
+    close: () => {
+      closed = true;
+      clearTimeout(timer);
+    },
+  };
+}

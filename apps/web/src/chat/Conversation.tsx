@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AlertTriangle, ArrowDown, Loader2, Menu, MoreHorizontal, X, type LucideIcon } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { cx } from "../components/ui";
@@ -7,6 +7,7 @@ import type { AgentProfile, ChatMessage, UserInput } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Composer } from "./Composer";
 import { DraftView, MessageView } from "./Messages";
+import { toolCallViews } from "./toolCalls";
 import type { Draft, ToolActivity } from "./useRunView";
 
 export interface ConversationProps {
@@ -72,6 +73,9 @@ export function Conversation(p: ConversationProps) {
     else if (anchor.current.first !== first) el.scrollTop = el.scrollHeight - anchor.current.fromBottom;
     anchor.current = { first, fromBottom: el.scrollHeight - el.scrollTop };
   }, [p.messages, p.draft, p.tools, p.tail, first, atBottom]);
+
+  const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running), [p.messages, p.tools, p.running]);
+  const toolRunning = [...calls.values()].some((cs) => cs.some((c) => c.status === "running"));
 
   const isEmpty = !p.loading && p.messages.length === 0 && !p.running && !p.tail;
   const errorBanner = p.error && (
@@ -162,11 +166,11 @@ export function Conversation(p: ConversationProps) {
               return (
                 <Fragment key={m.id}>
                   {time && <div className="py-2 text-center text-xs text-zinc-500">{time}</div>}
-                  <MessageView m={m} />
+                  <MessageView m={m} calls={calls.get(m.id)} />
                 </Fragment>
               );
             })}
-            {p.running && <DraftView draft={p.draft} tools={p.tools} />}
+            {p.running && <DraftView draft={p.draft} toolRunning={toolRunning} />}
             {p.tail}
           </div>
         )}

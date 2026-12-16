@@ -12,6 +12,8 @@ export interface ToolActivity {
   name: string;
   done: boolean;
   isError?: boolean;
+  /** 途中経過か結果 */
+  content?: ChatMessage["parts"];
 }
 
 /** 会話と、実行中の様子。チャットと Bot で共通 */
@@ -45,6 +47,7 @@ export function useRunView() {
             break;
           case "message.started":
             setDraft({ id: e.messageId, text: "", thinking: "" });
+            setTools([]); // 前の応答の道具は、もう終わっている
             break;
           case "text.delta":
             setDraft((d) => (d ? { ...d, text: d.text + e.delta } : { id: e.messageId, text: e.delta, thinking: "" }));
@@ -55,8 +58,11 @@ export function useRunView() {
           case "tool.started":
             setTools((t) => [...t, { callId: e.callId, name: e.name, done: false }]);
             break;
+          case "tool.updated":
+            setTools((t) => t.map((x) => (x.callId === e.callId && !x.done ? { ...x, content: e.partial.content } : x)));
+            break;
           case "tool.completed":
-            setTools((t) => t.map((x) => (x.callId === e.callId ? { ...x, done: true, isError: e.isError } : x)));
+            setTools((t) => t.map((x) => (x.callId === e.callId ? { ...x, done: true, isError: e.isError, content: e.result.content } : x)));
             break;
           case "message.completed":
             setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));

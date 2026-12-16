@@ -1,0 +1,260 @@
+import { createHash } from "node:crypto";
+import { conflict, invalid, notFound } from "../domain/errors.js";
+import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
+import type { AgentProfile, ToolDefinition, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
+import type { Clock, Logger, Stores, ToolDriver, ToolProviderRuntime, ToolSpec } from "../ports/index.js";
+import { KeyedLock } from "../util/keyed-lock.js";
+import { estimateTokens } from "./context-window.js";
+
+const DISCOVER_TIMEOUT_MS = 15_000;
+const MAX_NAME = 64;
+
+export const toolSecretRef = (providerId: string, name: string) => `tool:${providerId}:${name}`;
+
+/**
+ * モデルに見せる名前。英数字と _ - の 64 文字までに収める。
+ * 会話に過去の呼び出しが残るので、ほかに何を選んでいるかでは変えない。
+ */
+export function toolCallName(providerId: string, tool: string, multiple: boolean): string {
+  const raw = multiple ? `${providerId}__${tool}` : tool;
+  const safe = raw.replace(/[^A-Za-z0-9_-]/g, "_");
+  if (safe === raw && raw.length <= MAX_NAME) return raw;
+  const hash = createHash("sha256").update(raw).digest("hex").slice(0, 8);
+  return `${safe.slice(0, MAX_NAME - hash.length - 1)}_${hash}`;
+}
+
+export interface ToolServiceDeps {
+  stores: Stores;
+  drivers: ToolDriver[];
+  clock: Clock;
+  logger: Logger;
+}
+
+/** 道具の提供元の管理と、Bot に渡す道具の組み立て */
+export class ToolService {
+  private readonly drivers: Map<string, ToolDriver>;
+  private readonly lock = new KeyedLock();
+  /** 設定を変えるたびに進める。取得中に設定が変わったら、その結果は捨てる */
+  private readonly epochs = new Map<string, number>();
+
+  constructor(private readonly d: ToolServiceDeps) {
+    this.drivers = new Map(d.drivers.map((x) => [x.kind, x]));
+    if (this.drivers.size !== d.drivers.length) throw new Error("道具の種類（kind）が重複しています");
+  }
+
+  kinds() {
+    return this.d.drivers.map(({ kind, label, description, multiple, fields }) => ({ kind, label, description, multiple, fields }));
+  }
+
+  // ── 提供元 ─────────────────────────────────────────────
+
+  async list(): Promise<ToolProviderView[]> {
+    return (await this.d.stores.toolProviders.list()).map((p) => this.view(p));
+  }
+
+  async get(id: string): Promise<ToolProviderView> {
+    return this.view(await this.load(id));
+  }
+
+  create(input: ToolProviderInput): Promise<ToolProviderView> {
+    return this.lock.run("create", async () => {
+      const driver = this.driver(input.kind);
+      const all = await this.d.stores.toolProviders.list();
+      if (all.some((p) => p.id === input.id)) throw conflict(`道具の提供元 '${input.id}' は既に存在します`);
+      if (!driver.multiple && all.some((p) => p.kind === input.kind)) throw conflict(`「${driver.label}」は登録済みです`);
+      const p: ToolProviderConfig = {
+        id: input.id,
+        kind: input.kind,
+        name: input.name,
+        enabled: input.enabled ?? true,
+        config: driver.parseConfig(input.config ?? {}),
+        secrets: [],
+        tools: [],
+      };
+      return this.view(await this.d.stores.toolProviders.upsert(p));
+    });
+  }
+
+  update(id: string, patch: ToolProviderUpdate): Promise<ToolProviderView> {
+    return this.change(id, async (p) => ({
+      ...p,
+      name: patch.name ?? p.name,
+      enabled: patch.enabled ?? p.enabled,
+      config: patch.config ? this.driver(p.kind).parseConfig(patch.config) : p.config,
+    }));
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.lock.run(id, async () => {
+      const p = await this.load(id);
+      const users = (await this.d.stores.agents.list()).filter((a) => a.tools.some((b) => b.providerId === id));
+      if (users.length) throw conflict(`「${p.name}」の道具を使っている Bot があります: ${users.map((a) => a.name).join(", ")}。先に選択を外してください`);
+      this.bump(id);
+      await this.d.stores.toolProviders.delete(id);
+      for (const name of p.secrets) await this.d.stores.secrets.delete(toolSecretRef(id, name));
+      await this.close(p);
+    });
+  }
+
+  async setSecret(id: string, name: string, value: string): Promise<void> {
+    await this.change(id, async (p) => {
+      if (!this.driver(p.kind).fields.some((f) => f.type === "secret" && f.name === name)) throw invalid(`'${name}' という秘密の項目はありません`);
+      await this.d.stores.secrets.set(toolSecretRef(id, name), value);
+      return { ...p, secrets: [...new Set([...p.secrets, name])] };
+    });
+  }
+
+  async deleteSecret(id: string, name: string): Promise<void> {
+    await this.change(id, async (p) => {
+      if (!p.secrets.includes(name)) return p;
+      await this.d.stores.secrets.delete(toolSecretRef(id, name));
+      return { ...p, secrets: p.secrets.filter((s) => s !== name) };
+    });
+  }
+
+  /** 道具の一覧を取り直す。失敗したら理由だけを残し、前の一覧は消さない */
+  async refresh(id: string): Promise<ToolProviderView> {
+    const p = await this.load(id);
+    const epoch = this.epochs.get(id);
+    let tools: ToolDefinition[] | undefined;
+    let error: string | undefined;
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const driver = this.driver(p.kind);
+      const found = await Promise.race([
+        driver.discover(this.runtime(p), ac.signal),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`${DISCOVER_TIMEOUT_MS / 1000} 秒以内に応答がありませんでした`));
+            ac.abort();
+          }, DISCOVER_TIMEOUT_MS);
+        }),
+      ]);
+      tools = [...new Map(found.map((t) => [t.name, t])).values()];
+    } catch (e) {
+      error = (e as Error)?.message || String(e);
+      this.d.logger.warn("tool discovery failed", { providerId: id, error });
+    } finally {
+      clearTimeout(timer);
+    }
+    return this.lock.run(id, async () => {
+      const cur = await this.load(id);
+      if (this.epochs.get(id) !== epoch) return this.view(cur);
+      const check = { at: this.d.clock.now().toISOString(), ...(error ? { error } : {}) };
+      return this.view(await this.d.stores.toolProviders.upsert({ ...cur, ...(tools ? { tools } : {}), check }));
+    });
+  }
+
+  /** サーバーの起動時に、有効な提供元の一覧を取り直す */
+  async refreshAll(): Promise<void> {
+    const all = (await this.d.stores.toolProviders.list()).filter((p) => p.enabled);
+    await Promise.all(all.map((p) => this.refresh(p.id).catch((e) => this.d.logger.warn("tool refresh failed", { providerId: p.id, error: String(e) }))));
+  }
+
+  async closeAll(): Promise<void> {
+    await Promise.all((await this.d.stores.toolProviders.list()).map((p) => this.close(p)));
+  }
+
+  /** 切り詰めた結果の全文 */
+  async output(id: string): Promise<string> {
+    const o = await this.d.stores.toolOutputs.get(id);
+    if (!o) throw notFound("tool output", id);
+    return o.text;
+  }
+
+  // ── Bot に渡す道具 ─────────────────────────────────────
+
+  /**
+   * 選ばれた道具を、保存済みの定義から組み立てる（提供元には問い合わせない）。
+   * 使えないものは飛ばす。並びは名前順で、選んだ順では変わらない。
+   */
+  async collect(agent: AgentProfile): Promise<ToolSpec[]> {
+    const specs = new Map<string, ToolSpec>();
+    for (const binding of agent.tools) {
+      const p = await this.d.stores.toolProviders.get(binding.providerId);
+      const driver = p && this.drivers.get(p.kind);
+      if (!p || !driver) {
+        this.d.logger.warn("tool provider unavailable", { agentId: agent.id, providerId: binding.providerId });
+        continue;
+      }
+      if (!p.enabled) continue;
+      for (const name of binding.include) {
+        const def = p.tools.find((t) => t.name === name);
+        const callName = toolCallName(p.id, name, driver.multiple);
+        if (!def || specs.has(callName)) {
+          this.d.logger.warn(def ? "tool name conflicts" : "tool not found", { agentId: agent.id, providerId: p.id, tool: name });
+          continue;
+        }
+        specs.set(callName, {
+          name: callName,
+          label: def.label,
+          description: def.description,
+          inputSchema: def.inputSchema,
+          timeoutMs: driver.timeoutMs,
+          origin: { providerId: p.id, tool: name },
+          execute: async (args, ctx) => {
+            // 実行中に設定が変わることがあるので、呼ばれた時点のものを使う
+            const now = await this.d.stores.toolProviders.get(p.id);
+            if (!now?.enabled || now.kind !== p.kind) throw invalid("この道具は今は使えません");
+            return driver.execute(this.runtime(now), name, args, { ...ctx, agentId: agent.id });
+          },
+        });
+      }
+    }
+    return [...specs.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+  }
+
+  // ── 内部 ───────────────────────────────────────────────
+
+  private driver(kind: string): ToolDriver {
+    const d = this.drivers.get(kind);
+    if (!d) throw invalid(`道具の種類 '${kind}' には対応していません`);
+    return d;
+  }
+
+  private async load(id: string): Promise<ToolProviderConfig> {
+    const p = await this.d.stores.toolProviders.get(id);
+    if (!p) throw notFound("tool provider", id);
+    return p;
+  }
+
+  private change(id: string, fn: (p: ToolProviderConfig) => Promise<ToolProviderConfig>): Promise<ToolProviderView> {
+    return this.lock.run(id, async () => {
+      const next = await fn(await this.load(id));
+      this.bump(id);
+      await this.d.stores.toolProviders.upsert(next);
+      await this.close(next);
+      return this.view(next);
+    });
+  }
+
+  private bump(id: string): void {
+    this.epochs.set(id, (this.epochs.get(id) ?? 0) + 1);
+  }
+
+  private async close(p: ToolProviderConfig): Promise<void> {
+    try {
+      await this.drivers.get(p.kind)?.close?.(p.id);
+    } catch (e) {
+      this.d.logger.warn("tool provider close failed", { providerId: p.id, error: String(e) });
+    }
+  }
+
+  private runtime(p: ToolProviderConfig): ToolProviderRuntime {
+    return { id: p.id, config: p.config, secret: (name) => this.d.stores.secrets.get(toolSecretRef(p.id, name)) };
+  }
+
+  private view(p: ToolProviderConfig): ToolProviderView {
+    const driver = this.drivers.get(p.kind);
+    return {
+      ...p,
+      ...(driver ? {} : { check: { at: p.check?.at ?? this.d.clock.now().toISOString(), error: `種類 '${p.kind}' には対応していません` } }),
+      tools: p.tools.map((t) => ({
+        ...t,
+        callName: toolCallName(p.id, t.name, driver?.multiple ?? true),
+        tokens: estimateTokens(JSON.stringify([t.name, t.description, t.inputSchema])),
+      })),
+    };
+  }
+}

@@ -196,6 +196,9 @@ importers:
       '@karakuri/store-sqlite':
         specifier: workspace:*
         version: link:../../packages/store-sqlite
+      '@karakuri/tools-basic':
+        specifier: workspace:*
+        version: link:../../packages/tools-basic
       hono:
         specifier: ^4.13.27
         version: 4.13.27
@@ -278,6 +281,12 @@ importers:
         version: link:../core
 
   packages/store-sqlite:
+    dependencies:
+      '@karakuri/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/tools-basic:
     dependencies:
       '@karakuri/core':
         specifier: workspace:*

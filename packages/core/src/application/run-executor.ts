@@ -49,6 +49,18 @@ function loopGuard(): (e: RunEvent) => string | undefined {
   };
 }
 
+/** 切り詰めた結果に、全文の ID を付ける。モデルに渡す native には入れない */
+function withFullOutputs(m: ChatMessage, outputs: ReadonlyMap<string, string>): ChatMessage {
+  if (m.role !== "tool" || !outputs.size) return m;
+  return {
+    ...m,
+    parts: m.parts.map((p) => {
+      const fullOutputId = p.type === "toolResult" ? outputs.get(p.callId) : undefined;
+      return fullOutputId ? { ...p, fullOutputId } : p;
+    }),
+  } as ChatMessage;
+}
+
 /** モデルに渡す直前の状態 */
 export interface PreparedRun {
   session: Session;
@@ -151,7 +163,7 @@ export class RunExecutor {
   }
 
   /** エンジンを動かす。縮めている間に中断されたら undefined */
-  private async launch(runId: string, prepared: PreparedRun, userMessage: ChatMessage, req: RunStartRequest): Promise<RunHandle | undefined> {
+  private async launch(runId: string, prepared: PreparedRun, userMessage: ChatMessage, req: RunStartRequest): Promise<{ handle: RunHandle; spec: ResolvedAgentSpec } | undefined> {
     const { runs, engine } = this.d;
     const sessionId = prepared.session.id;
     let p = prepared;
@@ -166,7 +178,7 @@ export class RunExecutor {
     const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt! }, p.timezone);
     const handle = engine.start({ runId, sessionId, spec: p.spec, history: p.history.map((m) => forModel(m, p.timezone)), input: { ...req.input, text } });
     runs.attach(runId, handle);
-    return handle;
+    return { handle, spec: p.spec };
   }
 
   private async pump(channel: RunChannel, prepared: PreparedRun, userMessage: ChatMessage, req: RunStartRequest) {
@@ -181,14 +193,16 @@ export class RunExecutor {
       channel.publish(e);
     };
     try {
-      const handle = await this.launch(runId, prepared, userMessage, req);
-      if (!handle) {
+      const launched = await this.launch(runId, prepared, userMessage, req);
+      if (!launched) {
         emit({ type: "run.failed", runId, error: "aborted", aborted: true });
         return { messages: saved, events };
       }
+      const { handle, spec } = launched;
       const guard = loopGuard();
       let stopped: string | undefined;
-      for await (const e of handle.events) {
+      for await (const raw of handle.events) {
+        const e = raw.type === "message.completed" ? { ...raw, message: withFullOutputs(raw.message, spec.fullOutputs) } : raw;
         if (e.type === "input.consumed") {
           const consumed = await req.onInputConsumed?.(e.inputId);
           if (!consumed) continue;

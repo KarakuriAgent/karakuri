@@ -13,6 +13,7 @@ const { logger } = c;
 
 c.auth.startPurge();
 await c.seeder.run(cfg.localProviders);
+void c.tools.refreshAll();
 await c.bots.start();
 
 const app = createApp({
@@ -20,6 +21,7 @@ const app = createApp({
   chat: c.chat,
   bots: c.bots,
   memory: c.memory,
+  tools: c.tools,
   hub: c.hub,
   logger,
   auth: c.auth,
@@ -38,7 +40,8 @@ const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (
 
 const shutdown = () => {
   logger.info("shutting down");
-  server.close(() => process.exit(0));
+  const closed = c.tools.closeAll().catch((e) => logger.warn("tools close failed", { error: String(e) }));
+  server.close(() => void closed.then(() => process.exit(0)));
   setTimeout(() => process.exit(0), 5000).unref();
 };
 process.on("SIGINT", shutdown);

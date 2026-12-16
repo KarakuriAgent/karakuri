@@ -90,11 +90,26 @@ export const agentInputSchema = z.object({
     .object({ temperature: z.number().min(0).max(2).optional(), maxTokens: z.number().int().positive().optional() })
     .optional(),
   tools: z
-    .array(z.object({ providerId: z.string(), include: z.array(z.string()).optional(), exclude: z.array(z.string()).optional() }))
-    .default([]),
+    .array(z.object({ providerId: z.string().min(1), include: z.array(z.string().min(1)) }))
+    .refine((bs) => new Set(bs.map((b) => b.providerId)).size === bs.length, "同じ提供元が重複しています")
+    // 省略時は今の値を保つ
+    .optional(),
   skills: z.array(z.string()).default([]),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
+
+export const toolProviderInputSchema = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,23}$/, "ID は英小文字・数字・- の 24 文字までで指定してください"),
+  kind: z.string().min(1),
+  name: z.string().trim().min(1).max(50),
+  enabled: z.boolean().optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+});
+export type ToolProviderInput = z.infer<typeof toolProviderInputSchema>;
+/** 省略した項目は今の値を保つ */
+export const toolProviderUpdateSchema = toolProviderInputSchema.omit({ id: true, kind: true }).partial();
+export type ToolProviderUpdate = z.infer<typeof toolProviderUpdateSchema>;
+export const toolSecretSchema = z.object({ value: z.string().min(1) });
 
 const groupName = z.string().trim().min(1).max(50);
 export const groupCreateSchema = z.object({ name: groupName });

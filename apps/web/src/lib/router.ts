@@ -7,8 +7,8 @@ export type Route =
   | { name: "bot"; botId: string }
   | { name: "settings"; tab: SettingsTab };
 
-export type SettingsTab = "general" | "providers" | "models" | "agents";
-const TABS: SettingsTab[] = ["general", "providers", "models", "agents"];
+export type SettingsTab = "general" | "providers" | "models" | "tools" | "agents";
+const TABS: SettingsTab[] = ["general", "providers", "models", "tools", "agents"];
 
 export function parseRoute(path: string): Route {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);

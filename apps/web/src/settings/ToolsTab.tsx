@@ -1,0 +1,185 @@
+import { useEffect, useState } from "react";
+import { ChevronRight, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { api, type ToolKind, type ToolProviderView } from "../lib/api";
+import { useApp } from "../lib/store";
+import { Badge, Button, Card, Checkbox, cx, EmptyState, Field, Input, Modal, Select } from "../components/ui";
+
+export function ToolsTab() {
+  const { toolProviders, reloadConfig, report } = useApp();
+  const [kinds, setKinds] = useState<ToolKind[]>([]);
+  const [editing, setEditing] = useState<ToolProviderView | "new" | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.toolKinds().then(setKinds, report);
+  }, [report]);
+
+  const run = async (id: string, fn: () => Promise<unknown>) => {
+    setBusy(id);
+    try {
+      await fn();
+      await reloadConfig();
+    } catch (e) {
+      report(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const addable = kinds.filter((k) => k.multiple || !toolProviders.some((p) => p.kind === k.kind));
+
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-end">
+        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")} disabled={!addable.length}>
+          道具を追加
+        </Button>
+      </div>
+      {toolProviders.length === 0 && <EmptyState title="道具がありません">追加すると、Bot の編集画面で使う道具を選べるようになります。</EmptyState>}
+      {toolProviders.map((p) => (
+        <Card key={p.id} className="p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{p.name}</span>
+                <Badge>{kinds.find((k) => k.kind === p.kind)?.label ?? p.kind}</Badge>
+                {!p.enabled && <Badge tone="amber">無効</Badge>}
+                {p.check?.error ? <Badge tone="red">エラー</Badge> : p.check && <Badge tone="green">確認済み</Badge>}
+              </div>
+              <div className="mt-1 font-mono text-xs text-zinc-500">{p.id}</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button size="sm" icon={<RefreshCw className="size-3.5" />} loading={busy === p.id} onClick={() => void run(p.id, () => api.refreshTools(p.id))}>
+                更新
+              </Button>
+              <Button size="sm" variant="ghost" disabled={busy === p.id} onClick={() => void run(p.id, () => api.updateToolProvider(p.id, { enabled: !p.enabled }))}>
+                {p.enabled ? "無効にする" : "有効にする"}
+              </Button>
+              <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(p)} aria-label="編集" />
+              <Button
+                size="sm"
+                variant="danger"
+                icon={<Trash2 className="size-3.5" />}
+                aria-label="削除"
+                disabled={busy === p.id}
+                onClick={() => confirm(`「${p.name}」を削除しますか？\n保存した秘密の値も消えます。`) && void run(p.id, () => api.deleteToolProvider(p.id))}
+              />
+            </div>
+          </div>
+          {p.check?.error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 [overflow-wrap:anywhere] dark:bg-red-950/50 dark:text-red-300">{p.check.error}</p>}
+          <button className="mt-3 inline-flex items-center gap-1 text-[13px] text-zinc-600 dark:text-zinc-400" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
+            <ChevronRight className={cx("size-3.5 transition-transform", open === p.id && "rotate-90")} /> 道具 {p.tools.length} 個
+          </button>
+          {open === p.id && (
+            <ul className="mt-2 space-y-2">
+              {p.tools.map((t) => (
+                <li key={t.name} className="text-sm">
+                  <span className="font-medium">{t.label ?? t.name}</span> <span className="font-mono text-xs text-zinc-500">{t.callName}</span>
+                  <p className="text-xs text-zinc-500">{t.description}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      ))}
+      {editing && <ProviderForm kinds={editing === "new" ? addable : kinds} initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?: ToolProviderView; onClose(): void }) {
+  const { toolProviders, reloadConfig, toast, report } = useApp();
+  const [kindId, setKindId] = useState(initial?.kind ?? kinds[0]?.kind ?? "");
+  const kind = kinds.find((k) => k.kind === kindId);
+  const [id, setId] = useState("");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [config, setConfig] = useState<Record<string, unknown>>(initial?.config ?? {});
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const newId = kind?.multiple ? id.trim() : kindId;
+  const missing = kind?.fields.some((f) => {
+    if (!f.required || f.type === "boolean") return false;
+    if (f.type === "secret") return !secrets[f.name] && !initial?.secrets.includes(f.name);
+    return config[f.name] === undefined || config[f.name] === "";
+  });
+
+  const submit = async () => {
+    setBusy(true);
+    let created = false;
+    try {
+      const label = name.trim() || kind!.label;
+      const target = initial?.id ?? newId;
+      if (initial) await api.updateToolProvider(target, { name: label, config });
+      else await api.createToolProvider({ id: target, kind: kindId, name: label, config });
+      created = !initial;
+      for (const [k, v] of Object.entries(secrets)) if (v) await api.setToolSecret(target, k, v);
+      const r = await api.refreshTools(target);
+      if (r.check?.error) toast(`保存しましたが、道具の一覧を取得できませんでした: ${r.check.error}`, "error");
+      else toast("保存しました", "success");
+      onClose();
+    } catch (e) {
+      report(e);
+      if (created) onClose(); // 登録は済んでいるので、続きは編集画面から
+    } finally {
+      setBusy(false);
+      await reloadConfig().catch(report);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={initial ? `${initial.name} を編集` : "道具を追加"}
+      footer={
+        <>
+          <Button onClick={onClose}>キャンセル</Button>
+          <Button variant="primary" loading={busy} disabled={!kind || missing || (!initial && (!newId || toolProviders.some((p) => p.id === newId)))} onClick={() => void submit()}>
+            保存
+          </Button>
+        </>
+      }
+    >
+      {!initial && (
+        <Field label="種類" hint={kind?.description}>
+          <Select value={kindId} onChange={(e) => setKindId(e.target.value)}>
+            {kinds.map((k) => (
+              <option key={k.kind} value={k.kind}>
+                {k.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      <Field label="名前">
+        <Input maxLength={50} value={name} onChange={(e) => setName(e.target.value)} placeholder={kind?.label} />
+      </Field>
+      {!initial && kind?.multiple && (
+        <Field label="ID" hint={toolProviders.some((p) => p.id === newId) ? "この ID はもう使われています" : "英小文字・数字・- の 24 文字まで。道具の名前の先頭に付きます。作成後は変更できません"}>
+          <Input value={id} onChange={(e) => setId(e.target.value)} className="font-mono" />
+        </Field>
+      )}
+      {kind?.fields.map((f) =>
+        f.type === "boolean" ? (
+          <Checkbox key={f.name} label={f.label} checked={config[f.name] === true} onChange={(v) => setConfig({ ...config, [f.name]: v })} />
+        ) : f.type === "secret" ? (
+          <Field key={f.name} label={f.label} hint={initial?.secrets.includes(f.name) ? "保存済み。変えるときだけ入力してください" : (f.hint ?? "保存時に暗号化されます")}>
+            <Input type="password" autoComplete="off" value={secrets[f.name] ?? ""} onChange={(e) => setSecrets({ ...secrets, [f.name]: e.target.value })} />
+          </Field>
+        ) : (
+          <Field key={f.name} label={f.label} hint={f.hint}>
+            <Input
+              type={f.type}
+              value={String(config[f.name] ?? "")}
+              onChange={(e) => {
+                const { [f.name]: _old, ...rest } = config;
+                const v = e.target.value;
+                setConfig(v === "" ? rest : { ...rest, [f.name]: f.type === "number" ? Number(v) : v });
+              }}
+            />
+          </Field>
+        ),
+      )}
+    </Modal>
+  );
+}

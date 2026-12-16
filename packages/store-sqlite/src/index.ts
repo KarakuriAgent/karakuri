@@ -19,6 +19,9 @@ import type {
   Settings,
   SettingsRepo,
   Stores,
+  ToolOutput,
+  ToolOutputRepo,
+  ToolProviderConfig,
 } from "@karakuri/core";
 import { MAX_MEMORY_REVISIONS } from "@karakuri/core";
 
@@ -65,6 +68,13 @@ const MIGRATIONS: string[] = [
   INSERT INTO groups(id, doc) VALUES ('main', json_object('id', 'main', 'name', 'メイン', 'order', 0, 'createdAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
   UPDATE agents SET doc = json_set(doc, '$.groupId', 'main') WHERE json_extract(doc, '$.kind') = 'bot';
   `,
+  // 道具の提供元と、切り詰めた結果の全文。これまで登録できる提供元はなかったので、残っている割り当ては空に戻す
+  `
+  CREATE TABLE tool_providers (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  CREATE TABLE tool_outputs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE INDEX tool_outputs_session ON tool_outputs(session_id);
+  UPDATE agents SET doc = json_set(doc, '$.tools', json('[]')) WHERE json_array_length(doc, '$.tools') > 0;
+  `,
 ];
 
 export function openDatabase(path: string): DatabaseSync {
@@ -88,7 +98,7 @@ export function openDatabase(path: string): DatabaseSync {
 class DocRepo<T extends { id: string }> implements Repository<T> {
   constructor(
     protected readonly db: DatabaseSync,
-    protected readonly table: "providers" | "models" | "agents" | "groups",
+    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers",
   ) {}
   async list(): Promise<T[]> {
     return (this.db.prepare(`SELECT doc FROM ${this.table} ORDER BY id`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
@@ -170,7 +180,26 @@ class SqliteMessageRepo implements MessageRepo {
     return { messages: rows.slice(0, q.limit).reverse().map((r) => JSON.parse(r.doc) as ChatMessage), hasMore: rows.length > q.limit };
   }
   async deleteBySession(sessionId: string): Promise<void> {
-    this.db.prepare("DELETE FROM messages WHERE session_id = ?").run(sessionId);
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM messages WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM tool_outputs WHERE session_id = ?").run(sessionId);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+}
+
+class SqliteToolOutputRepo implements ToolOutputRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  async save(o: ToolOutput): Promise<void> {
+    this.db.prepare("INSERT INTO tool_outputs(id, session_id, text, created_at) VALUES (?, ?, ?, ?)").run(o.id, o.sessionId, o.text, o.createdAt);
+  }
+  async get(id: string): Promise<ToolOutput | null> {
+    const r = this.db.prepare("SELECT id, session_id AS sessionId, text, created_at AS createdAt FROM tool_outputs WHERE id = ?").get(id);
+    return r ? ({ ...r } as unknown as ToolOutput) : null;
   }
 }
 
@@ -304,6 +333,8 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     models: new DocRepo<ModelConfig>(db, "models"),
     agents: new DocRepo<AgentProfile>(db, "agents"),
     groups: new DocRepo<BotGroup>(db, "groups"),
+    toolProviders: new DocRepo<ToolProviderConfig>(db, "tool_providers"),
+    toolOutputs: new SqliteToolOutputRepo(db),
     sessions: new SqliteSessionRepo(db),
     messages: new SqliteMessageRepo(db),
     inbox: new SqliteInboxRepo(db),

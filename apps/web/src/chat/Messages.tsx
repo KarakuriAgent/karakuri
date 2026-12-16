@@ -1,10 +1,12 @@
-import { memo, useState } from "react";
+import { Fragment, memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2, Wrench } from "lucide-react";
+import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2 } from "lucide-react";
 import type { ChatMessage } from "../lib/api";
 import { AgentMessage, SentToAgent } from "../bots/AgentCards";
-import type { Draft, ToolActivity } from "./useRunView";
+import { ToolCard } from "./ToolCard";
+import type { ToolCallView } from "./toolCalls";
+import type { Draft } from "./useRunView";
 import { cx } from "../components/ui";
 
 type Part = ChatMessage["parts"][number];
@@ -79,10 +81,9 @@ function UserMessage({ m }: { m: ChatMessage }) {
 
 const bubble = "w-fit max-w-[92%] rounded-3xl bg-zinc-100 px-4 py-2.5 sm:max-w-[85%] dark:bg-[#252525]";
 
-function AssistantMessage({ m }: { m: ChatMessage }) {
+function AssistantMessage({ m, calls }: { m: ChatMessage; calls?: ToolCallView[] }) {
   const thinking = m.parts.flatMap((p) => (p.type === "thinking" ? [p.text] : [])).join("\n");
   const text = textOf(m.parts);
-  const calls = m.parts.filter((p): p is Extract<Part, { type: "toolCall" }> => p.type === "toolCall");
   const usage = m.meta.usage;
   return (
     <div className="group">
@@ -92,15 +93,7 @@ function AssistantMessage({ m }: { m: ChatMessage }) {
           <Markdown text={text} />
         </div>
       )}
-      {calls.map((c) =>
-        c.name === "message_agent" ? (
-          <SentToAgent key={c.callId} args={c.args} />
-        ) : (
-        <div key={c.callId} className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1 text-[13px] text-zinc-600 dark:border-zinc-800 dark:text-zinc-400">
-          <Wrench className="size-3.5" /> {c.name}
-        </div>
-        ),
-      )}
+      {calls && <ToolCalls calls={calls} />}
       {m.meta.error && m.meta.stopReason !== "aborted" && (
         <div className="mt-2 flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {m.meta.error}
@@ -120,36 +113,28 @@ function AssistantMessage({ m }: { m: ChatMessage }) {
   );
 }
 
-function ToolResultMessage({ m }: { m: ChatMessage }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      {m.parts.map((p, i) =>
-        p.type === "toolResult" && (p.name !== "message_agent" || p.isError) ? (
-          <div key={i} className="text-[13px]">
-            <button className="inline-flex items-center gap-1.5 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200" onClick={() => setOpen((o) => !o)}>
-              <Wrench className="size-3.5" /> {p.name === "message_agent" ? "上のメッセージは送信されていません" : `${p.name} の結果`}
-              {p.isError && p.name !== "message_agent" && <span className="text-red-500">（エラー）</span>}
-              <ChevronRight className={cx("size-3.5 transition-transform", open && "rotate-90")} />
-            </button>
-            {open && (
-              <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-xs whitespace-pre-wrap dark:bg-zinc-900">{textOf(p.content)}</pre>
-            )}
-          </div>
-        ) : null,
-      )}
-    </>
+function ToolCalls({ calls }: { calls: ToolCallView[] }) {
+  return calls.map((c, i) =>
+    c.name !== "message_agent" ? (
+      <ToolCard key={i} call={c} />
+    ) : (
+      <Fragment key={i}>
+        {c.args !== undefined && <SentToAgent args={c.args} />}
+        {c.status === "error" && <ToolCard call={{ ...c, args: undefined }} title="送信されていません" />}
+      </Fragment>
+    ),
   );
 }
 
-export const MessageView = memo(function MessageView({ m }: { m: ChatMessage }) {
+export const MessageView = memo(function MessageView({ m, calls }: { m: ChatMessage; calls?: ToolCallView[] }) {
   if (m.role === "user" && m.author?.type === "agent") return <AgentMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user") return <UserMessage m={m} />;
-  if (m.role === "tool") return <ToolResultMessage m={m} />;
-  return <AssistantMessage m={m} />;
+  if (m.role === "tool") return calls ? <ToolCalls calls={calls} /> : null; // 普段は呼び出しの側に出す
+  return <AssistantMessage m={m} calls={calls} />;
 });
 
-export function DraftView({ draft, tools }: { draft: Draft | null; tools: ToolActivity[] }) {
+/** 道具の実行中は、カードが動いているので「…」を出さない */
+export function DraftView({ draft, toolRunning }: { draft: Draft | null; toolRunning: boolean }) {
   const thinkingOnly = !!draft && !draft.text && !!draft.thinking;
   return (
     <div>
@@ -159,7 +144,8 @@ export function DraftView({ draft, tools }: { draft: Draft | null; tools: ToolAc
           <Markdown text={draft.text} />
         </div>
       ) : (
-        !thinkingOnly && (
+        !thinkingOnly &&
+        (draft || !toolRunning) && (
           <div className={cx(bubble, "flex items-center gap-1 !py-4")}>
             {[0, 1, 2].map((i) => (
               <span key={i} className="size-1.5 animate-bounce rounded-full bg-zinc-400" style={{ animationDelay: `${i * 120}ms` }} />
@@ -167,12 +153,6 @@ export function DraftView({ draft, tools }: { draft: Draft | null; tools: ToolAc
           </div>
         )
       )}
-      {tools.map((t) => (
-        <div key={t.callId} className="mt-2 flex items-center gap-1.5 text-[13px] text-zinc-500">
-          {t.done ? <Check className={cx("size-3.5", t.isError && "text-red-500")} /> : <Loader2 className="size-3.5 animate-spin" />}
-          {t.name === "message_agent" ? "Bot にメッセージを送信" : t.name}
-        </div>
-      ))}
     </div>
   );
 }

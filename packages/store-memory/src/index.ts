@@ -1,4 +1,4 @@
-import type { BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores } from "@karakuri/core";
+import type { BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolOutput, ToolOutputRepo } from "@karakuri/core";
 
 import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS } from "@karakuri/core";
 
@@ -39,7 +39,22 @@ class MemorySessionRepo extends MemoryRepo<Session> implements SessionRepo {
   }
 }
 
+class MemoryToolOutputRepo implements ToolOutputRepo {
+  private readonly items = new Map<string, ToolOutput>();
+  async save(o: ToolOutput) {
+    this.items.set(o.id, clone(o));
+  }
+  async get(id: string) {
+    const v = this.items.get(id);
+    return v ? clone(v) : null;
+  }
+  deleteBySession(sessionId: string) {
+    for (const o of [...this.items.values()]) if (o.sessionId === sessionId) this.items.delete(o.id);
+  }
+}
+
 class MemoryMessageRepo implements MessageRepo {
+  constructor(private readonly outputs: MemoryToolOutputRepo) {}
   private readonly items: ChatMessage[] = [];
   async append(messages: ChatMessage[]) {
     for (const m of messages) {
@@ -62,6 +77,7 @@ class MemoryMessageRepo implements MessageRepo {
   }
   async deleteBySession(sessionId: string) {
     for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i]!.sessionId === sessionId) this.items.splice(i, 1);
+    this.outputs.deleteBySession(sessionId);
   }
 }
 
@@ -149,14 +165,17 @@ export function createMemoryStores(): Stores {
   const groups = new MemoryRepo<BotGroup>();
   void groups.upsert({ id: MAIN_GROUP_ID, name: "メイン", order: 0, createdAt: new Date().toISOString() });
   const sessions = new MemorySessionRepo();
+  const toolOutputs = new MemoryToolOutputRepo();
   return {
     providers: new MemoryRepo(),
     models: new MemoryRepo(),
     agents: new MemoryRepo(),
     groups,
+    toolProviders: new MemoryRepo(),
+    toolOutputs,
     sessions,
     memory: new MemoryBotMemoryRepo(sessions),
-    messages: new MemoryMessageRepo(),
+    messages: new MemoryMessageRepo(toolOutputs),
     inbox: new MemoryInboxRepo(),
     settings: new MemorySettingsRepo(),
     secrets: new MemorySecretStore(),

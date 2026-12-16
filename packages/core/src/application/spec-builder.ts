@@ -1,22 +1,30 @@
 import { invalid, notFound } from "../domain/errors.js";
 import type { AgentProfile, ProviderConfig } from "../domain/types.js";
 import type {
+  Clock,
   HookProvider,
+  IdGenerator,
+  Logger,
   PromptContributor,
   ResolveContext,
   ResolvedAgentSpec,
   RunHooks,
   SecretStore,
   Stores,
-  ToolProvider,
   ToolSpec,
 } from "../ports/index.js";
+import { effectiveWindow } from "./context-window.js";
+import { ToolRunner } from "./tool-runner.js";
+import type { ToolService } from "./tool-service.js";
 
 export const providerSecretRef = (providerId: string) => `provider:${providerId}`;
 
 export interface SpecBuilderDeps {
   stores: Stores;
-  toolProviders?: ToolProvider[];
+  ids: IdGenerator;
+  clock: Clock;
+  logger: Logger;
+  tools?: Pick<ToolService, "collect">;
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
   env?: Record<string, string | undefined>;
@@ -44,6 +52,9 @@ export class AgentSpecBuilder {
 
     const ctx: ResolveContext = { agent, model, provider, sessionId };
 
+    const { ids, clock, logger } = this.deps;
+    const runner = new ToolRunner({ outputs: stores.toolOutputs, ids, clock, logger }, effectiveWindow(model, provider));
+
     return {
       agentId: agent.id,
       model,
@@ -52,7 +63,8 @@ export class AgentSpecBuilder {
       systemPrompt: await this.buildSystemPrompt(agent, ctx, extras.prompt),
       thinkingLevel: model.reasoning ? agent.thinkingLevel : "off",
       params: agent.params ?? {},
-      tools: await this.collectTools(agent, ctx, extras.tools),
+      tools: (await this.collectTools(agent, extras.tools)).map((t) => runner.wrap(t)),
+      fullOutputs: runner.fullOutputs,
       hooks: await this.collectHooks(ctx),
     };
   }
@@ -67,22 +79,10 @@ export class AgentSpecBuilder {
     return sections.filter(Boolean).join("\n\n");
   }
 
-  private async collectTools(agent: AgentProfile, ctx: ResolveContext, extra: ToolSpec[] = []): Promise<ToolSpec[]> {
-    const providers = new Map((this.deps.toolProviders ?? []).map((p) => [p.id, p]));
-    const tools: ToolSpec[] = [...extra];
-    const seen = new Set<string>(extra.map((t) => t.name));
-    for (const binding of agent.tools) {
-      const p = providers.get(binding.providerId);
-      if (!p) throw invalid(`ツールプロバイダー '${binding.providerId}' は登録されていません`);
-      for (const t of await p.listTools(ctx)) {
-        if (binding.include && !binding.include.includes(t.name)) continue;
-        if (binding.exclude?.includes(t.name)) continue;
-        if (seen.has(t.name)) throw invalid(`ツール名 '${t.name}' が重複しています`);
-        seen.add(t.name);
-        tools.push(t);
-      }
-    }
-    return tools;
+  private async collectTools(agent: AgentProfile, extra: ToolSpec[] = []): Promise<ToolSpec[]> {
+    const names = new Set(extra.map((t) => t.name));
+    const selected = (await this.deps.tools?.collect(agent)) ?? [];
+    return [...extra, ...selected.filter((t) => !names.has(t.name))];
   }
 
   private async collectHooks(ctx: ResolveContext): Promise<RunHooks> {

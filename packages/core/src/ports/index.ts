@@ -16,6 +16,10 @@ import type {
   ThinkingConfig,
   ThinkingControl,
   ThinkingLevel,
+  ToolDefinition,
+  ToolField,
+  ToolOutput,
+  ToolProviderConfig,
   Usage,
   UserInput,
 } from "../domain/types.js";
@@ -72,6 +76,8 @@ export interface ResolvedAgentSpec {
   thinkingLevel: ThinkingLevel;
   params: { temperature?: number; maxTokens?: number };
   tools: ToolSpec[];
+  /** 切り詰めた結果の callId → 全文の ID（実行中に増える） */
+  fullOutputs: ReadonlyMap<string, string>;
   hooks: RunHooks;
 }
 
@@ -84,6 +90,10 @@ export interface ToolSpec {
   label?: string;
   description: string;
   inputSchema: JSONSchema;
+  /** 既定は 120 秒 */
+  timeoutMs?: number;
+  /** 登録された提供元の道具なら、その元の名前 */
+  origin?: { providerId: string; tool: string };
   execute(args: unknown, ctx: ToolContext): Promise<ToolResult>;
 }
 
@@ -106,7 +116,7 @@ export interface RunHooks {
   afterToolCall?(call: { name: string; args: unknown; callId: string; result: ToolResult }): Promise<Partial<ToolResult> | void>;
 }
 
-// ── 拡張点（v0 では未登録） ─────────────────────────────────
+// ── 拡張点 ─────────────────────────────────
 
 export interface ResolveContext {
   agent: AgentProfile;
@@ -115,9 +125,28 @@ export interface ResolveContext {
   sessionId: string;
 }
 
-export interface ToolProvider {
+/** 道具の種類。ここから、ユーザーが提供元（ToolProviderConfig）を登録する */
+export interface ToolDriver {
+  kind: string;
+  label: string;
+  description: string;
+  /** 複数の提供元を登録できるか。できる種類では、道具の名前に提供元の ID を付ける */
+  multiple: boolean;
+  fields: ToolField[];
+  /** 正しくなければ KarakuriError("invalid") を投げる */
+  parseConfig(raw: Record<string, unknown>): Record<string, unknown>;
+  /** 道具の一覧を得る。接続の確認も兼ねる */
+  discover(p: ToolProviderRuntime, signal: AbortSignal): Promise<ToolDefinition[]>;
+  execute(p: ToolProviderRuntime, tool: string, args: unknown, ctx: ToolContext & { agentId: string }): Promise<ToolResult>;
+  timeoutMs?: number;
+  /** 設定の変更・削除・サーバーの停止のとき。つないだままのものを閉じる */
+  close?(providerId: string): Promise<void>;
+}
+
+export interface ToolProviderRuntime {
   id: string;
-  listTools(ctx: ResolveContext): Promise<ToolSpec[]>;
+  config: Record<string, unknown>;
+  secret(name: string): Promise<string | undefined>;
 }
 
 export interface PromptContributor {
@@ -214,11 +243,19 @@ export interface MemoryRepo {
 
 export const MAX_MEMORY_REVISIONS = 50;
 
+export type ToolProviderRepo = Repository<ToolProviderConfig>;
+
+export interface ToolOutputRepo {
+  save(output: ToolOutput): Promise<void>;
+  get(id: string): Promise<ToolOutput | null>;
+}
+
 export interface MessageRepo {
   append(messages: ChatMessage[]): Promise<void>;
   listBySession(sessionId: string): Promise<ChatMessage[]>;
   /** 新しい方から limit 件（返す並びは古い順）。before はその ID より前。before が無ければ null */
   page(sessionId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean } | null>;
+  /** 切り詰めた結果の全文（ToolOutput）も一緒に消す */
   deleteBySession(sessionId: string): Promise<void>;
 }
 
@@ -243,6 +280,8 @@ export interface Stores {
   messages: MessageRepo;
   inbox: InboxRepo;
   memory: MemoryRepo;
+  toolProviders: ToolProviderRepo;
+  toolOutputs: ToolOutputRepo;
   settings: SettingsRepo;
   secrets: SecretStore;
 }

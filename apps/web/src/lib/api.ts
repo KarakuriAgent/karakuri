@@ -1,8 +1,9 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, RunEvent, ServerEvent, Session, Settings, ToolBinding, ToolField, ToolProviderView } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolBinding, ToolProviderView };
+export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
 export type Me = { sub: string; email?: string; name?: string; via: string };
 export type SessionDetail = Session & { activeRunId: string | null };
@@ -85,6 +86,15 @@ export const api = {
   createAgent: (a: AgentBody) => json<AgentProfile>("POST", "/v1/agents", a),
   updateAgent: (id: string, a: AgentBody) => json<AgentProfile>("PUT", `/v1/agents/${enc(id)}`, a),
   deleteAgent: (id: string) => json<void>("DELETE", `/v1/agents/${enc(id)}`),
+
+  toolKinds: () => json<ToolKind[]>("GET", "/v1/tool-kinds"),
+  toolProviders: () => json<ToolProviderView[]>("GET", "/v1/tool-providers"),
+  createToolProvider: (p: Pick<ToolProviderView, "id" | "kind" | "name" | "config">) => json<ToolProviderView>("POST", "/v1/tool-providers", p),
+  updateToolProvider: (id: string, p: Partial<Pick<ToolProviderView, "name" | "enabled" | "config">>) => json<ToolProviderView>("PUT", `/v1/tool-providers/${enc(id)}`, p),
+  deleteToolProvider: (id: string) => json<void>("DELETE", `/v1/tool-providers/${enc(id)}`),
+  setToolSecret: (id: string, name: string, value: string) => json<void>("PUT", `/v1/tool-providers/${enc(id)}/secrets/${enc(name)}`, { value }),
+  refreshTools: (id: string) => json<ToolProviderView>("POST", `/v1/tool-providers/${enc(id)}/refresh`),
+  toolOutput: async (id: string) => (await raw("GET", `/v1/tool-outputs/${enc(id)}`)).text(),
 
   groups: () => json<BotGroup[]>("GET", "/v1/groups"),
   createGroup: (name: string) => json<BotGroup>("POST", "/v1/groups", { name }),

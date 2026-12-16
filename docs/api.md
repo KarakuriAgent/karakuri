@@ -40,6 +40,19 @@
 | GET / POST | `/v1/groups` | Bot のグループ一覧・作成。やりとりできるのは同じグループの中だけ |
 | PATCH / DELETE | `/v1/groups/:id` | `{"name"?,"order"?}` で更新。メイングループ（`main`）と、Bot が残っているグループは削除不可（409） |
 
+### 道具（ツール）
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/v1/tool-kinds` | 登録できる種類と、その設定項目（`fields`） |
+| GET / POST | `/v1/tool-providers` | 提供元の一覧・登録（`{"id","kind","name","enabled"?,"config"?}`）。1 つしか登録できない種類の 2 つ目は 409 |
+| GET / PUT / DELETE | `/v1/tool-providers/:id` | 取得・更新（省略した項目は維持）・削除。使っている Bot があれば削除は 409 |
+| PUT / DELETE | `/v1/tool-providers/:id/secrets/:name` | `{"value":"..."}` を暗号化して保存・削除。値は返さず、保存済みの名前だけを `secrets` で返す |
+| POST | `/v1/tool-providers/:id/refresh` | 道具の一覧を取り直す。登録や変更の後に呼ぶ。つながらなくても 200 で、理由は `check.error` |
+| GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |
+
+Bot とエージェントの `tools` は `[{"providerId":"basic","include":["current_time"]}]` の形で、省略すると今の選択を保ちます。`include` に書いた道具だけが渡ります。
+
 ### Bot・Bot の会話・中期記憶
 
 | メソッド | パス | 説明 |
@@ -105,4 +118,5 @@
 - OpenAI 互換サーバーのモデルでは、`thinking.control` で思考の切り替え方を指定します（`effort` / `toggle` / `template`）。omlx では `discover` で自動で入ります。ほかのサーバーで不明な場合は `detect-thinking` で判定できます
 - 思考の深さはエージェントの `thinkingLevel`（`off` / `minimal` / `low` / `medium` / `high` / `xhigh`）で指定します。モデルにない深さは、近いものに置き換わります
 - `discover` の `register` は、プロバイダーが返した項目（omlx ならコンテキスト長・最大出力・画像対応・思考の深さ）をすべて上書きします。**手動で変更した値も上書きされます。** 返ってこない項目（料金など）は現在値を残します。起動時の自動登録は新しいモデルを足すだけで、登録済みのモデルは変更しません
+- 道具の結果は、1 件につき 8,000 トークンかコンテキスト長の 1 割の小さい方まで、1 回の実行の合計で 4 割までに切り詰めます。道具は 120 秒で打ち切ります（詳細は [docs/tools.md](tools.md)）
 - 同じツール呼び出しが 3 回失敗するか、応答が 50 回に達した実行は止めて `run.failed` にします

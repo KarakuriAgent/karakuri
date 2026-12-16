@@ -24,6 +24,9 @@ import {
   sessionCreateSchema,
   sessionUpdateSchema,
   settingsInputSchema,
+  toolProviderInputSchema,
+  toolProviderUpdateSchema,
+  toolSecretSchema,
   userInputSchema,
   type BotService,
   type ChatService,
@@ -34,6 +37,7 @@ import {
   type RunChannel,
   type RunEvent,
   type ServerEvent,
+  type ToolService,
 } from "@karakuri/core";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
 
@@ -42,6 +46,7 @@ export interface AppDeps {
   chat: ChatService;
   bots: BotService;
   memory: MemoryService;
+  tools: ToolService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -175,6 +180,31 @@ export function createApp(d: AppDeps) {
   app.delete("/v1/agents/:id/avatar", async (c) => {
     await d.config.setAvatar(c.req.param("id"), null);
     return c.body(null, 204);
+  });
+
+  // ── tools ────────────────────────────────────────────
+  app.get("/v1/tool-kinds", (c) => c.json(d.tools.kinds()));
+  app.get("/v1/tool-providers", async (c) => c.json(await d.tools.list()));
+  app.post("/v1/tool-providers", async (c) => c.json(await d.tools.create(await body(c, toolProviderInputSchema)), 201));
+  app.get("/v1/tool-providers/:id", async (c) => c.json(await d.tools.get(c.req.param("id"))));
+  app.put("/v1/tool-providers/:id", async (c) => c.json(await d.tools.update(c.req.param("id"), await body(c, toolProviderUpdateSchema))));
+  app.delete("/v1/tool-providers/:id", async (c) => {
+    await d.tools.delete(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.put("/v1/tool-providers/:id/secrets/:name", async (c) => {
+    await d.tools.setSecret(c.req.param("id"), c.req.param("name"), (await body(c, toolSecretSchema)).value);
+    return c.body(null, 204);
+  });
+  app.delete("/v1/tool-providers/:id/secrets/:name", async (c) => {
+    await d.tools.deleteSecret(c.req.param("id"), c.req.param("name"));
+    return c.body(null, 204);
+  });
+  /** つながらなくても 200。理由は check.error に入る */
+  app.post("/v1/tool-providers/:id/refresh", async (c) => c.json(await d.tools.refresh(c.req.param("id"))));
+  app.get("/v1/tool-outputs/:id", async (c) => {
+    const text = await d.tools.output(c.req.param("id"));
+    return c.text(text, 200, { "x-content-type-options": "nosniff" });
   });
 
   // ── groups（Bot がやりとりできる範囲） ────────────────

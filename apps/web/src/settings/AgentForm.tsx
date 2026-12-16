@@ -6,6 +6,7 @@ import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/ap
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingOptions } from "../lib/thinking";
+import { ToolPicker } from "./ToolPicker";
 import { Button, Checkbox, Field, Input, Modal, numOrUndef, Select, Textarea } from "../components/ui";
 
 /** 名前から ID を作る。ID はほかの Bot への宛先にもなるので、英数字の名前ならそのまま使う */
@@ -34,7 +35,7 @@ export function AgentForm({
   asMain?: boolean;
   onClose(): void;
 }) {
-  const { agents, bots, groups, models, settings, reloadConfig, toast, report } = useApp();
+  const { agents, bots, groups, models, settings, toolProviders, reloadConfig, toast, report } = useApp();
   const isBot = kind === "bot";
   const isMain = !!initial && initial.id === settings.mainBotId;
   const [id, setId] = useState(initial?.id ?? "");
@@ -50,6 +51,7 @@ export function AgentForm({
   const [prompt, setPrompt] = useState(initial?.systemPrompt ?? "");
   const [temp, setTemp] = useState(String(initial?.params?.temperature ?? ""));
   const [maxTok, setMaxTok] = useState(String(initial?.params?.maxTokens ?? ""));
+  const [tools, setTools] = useState(initial?.tools ?? []);
   const [busy, setBusy] = useState(false);
   const model = models.find((m) => m.id === modelId);
 
@@ -81,7 +83,7 @@ export function AgentForm({
         thinkingLevel: closestLevel(model, thinking),
         systemPrompt: prompt,
         params: params.temperature === undefined && params.maxTokens === undefined ? undefined : params,
-        tools: initial?.tools ?? [],
+        tools: tools.filter((b) => toolProviders.some((p) => p.id === b.providerId)),
         skills: initial?.skills ?? [],
         ...(isBot ? { description: description.trim(), groupId, messaging } : {}),
       };
@@ -215,7 +217,8 @@ export function AgentForm({
           <Input inputMode="numeric" value={maxTok} onChange={(e) => setMaxTok(e.target.value)} />
         </Field>
       </div>
-      <div className="rounded-lg border border-dashed border-zinc-300 px-3 py-2.5 text-sm text-zinc-500 dark:border-zinc-700">ツール（MCP）とスキルは今後のバージョンで設定できるようになります。</div>
+      <ToolPicker value={tools} onChange={setTools} />
+      <div className="rounded-lg border border-dashed border-zinc-300 px-3 py-2.5 text-sm text-zinc-500 dark:border-zinc-700">スキルは今後のバージョンで設定できるようになります。</div>
     </Modal>
   );
 }

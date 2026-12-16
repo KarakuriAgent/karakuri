@@ -8,6 +8,7 @@ karakuri のパッケージ構成、依存の向き、差し替えポイント�
 packages/
   core/          ドメイン型・ポート・ユースケース（pi に依存しない）
   engine-pi/     AgentEngine / ModelCatalog の pi 実装（pi-agent-core + pi-ai）
+  tools-basic/   設定のいらない組み込みの道具（現在時刻）
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
   store-memory/  テスト用のインメモリ実装
 apps/
@@ -17,7 +18,7 @@ apps/
 
 ## 依存の向き
 
-依存の向きは `server → (engine-pi | store-*) → core` の一方向だけです。
+依存の向きは `server → (engine-pi | store-* | tools-*) → core` の一方向だけです。
 
 - `packages/core` は `pi-agent-core` や `pi-ai` を import しません
 - 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
@@ -31,15 +32,15 @@ apps/
 | `AgentEngine` | `PiAgentEngine`（1 実行ごとに `Agent` を作り、状態を持たない） | 別エンジン |
 | `ModelCatalog` | `PiModelCatalog`（`pi-ai` のカタログ + `/models` の探索） | |
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
-| `ToolProvider` | なし | MCP、組み込みツール、skills |
+| `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`） | MCP、Web 検索、Home Assistant など |
 | `PromptContributor` | なし | skills の一覧、長期記憶など |
 | `HookProvider` | なし | ツール実行の権限確認 |
 | 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |
 
-拡張は `createContainer(cfg, { toolProviders, promptContributors, hookProviders })` で差し込み、`AgentProfile.tools` / `AgentProfile.skills` でエージェントごとに有効化する設計です（Bot 間の `message_agent` のように設定の割り当てに依らないものは実行時に追加します）。
+拡張は `createContainer(cfg, { toolDrivers, promptContributors, hookProviders })` で差し込み、道具は、種類（`ToolDriver`）からユーザーが提供元を登録し、`AgentProfile.tools` でエージェントごとに選びます。`AgentProfile.skills` は未実装です（Bot 間の `message_agent` のように設定の割り当てに依らないものは実行時に追加します）。
 
 ## 関連する設計ドキュメント
 
 - [docs/bot-memory.md](bot-memory.md) — 構造化メッセージ・思考の設定・会話の切り詰めと中期記憶
 - [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計
-- [docs/tools.md](tools.md) — 道具（ツール）の設計（未実装）
+- [docs/tools.md](tools.md) — 道具（ツール）の設計

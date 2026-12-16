@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { withColors } from "./avatar";
-import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings } from "./api";
+import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type ToolProviderView } from "./api";
 
 type Toast = { id: number; kind: "info" | "error" | "success"; text: string };
 
@@ -11,6 +11,7 @@ interface AppState {
   models: ModelConfig[];
   agents: AgentProfile[];
   groups: BotGroup[];
+  toolProviders: ToolProviderView[];
   bots: BotView[];
   sessions: Session[];
   loaded: boolean;
@@ -37,6 +38,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [groups, setGroups] = useState<BotGroup[]>([]);
+  const [toolProviders, setToolProviders] = useState<ToolProviderView[]>([]);
   const [bots, setBots] = useState<BotView[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -59,12 +61,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const reloadConfig = useCallback(async () => {
-    const [s, p, m, a, g, b] = await Promise.all([api.settings(), api.providers(), api.models(), api.agents(), api.groups(), api.bots()]);
+    const [s, p, m, a, g, b, t] = await Promise.all([api.settings(), api.providers(), api.models(), api.agents(), api.groups(), api.bots(), api.toolProviders()]);
     setSettings(s);
     setProviders(p);
     setModels(m);
     setAgents(await withColors(a));
     setGroups(g);
+    setToolProviders(t);
     setBots(await withColors(b));
   }, []);
 
@@ -141,8 +144,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [reloadConfig, reloadSessions, report]);
 
   const value = useMemo(
-    () => ({ me, settings, providers, models, agents, groups, bots, sessions, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
-    [me, settings, providers, models, agents, groups, bots, sessions, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
+    () => ({ me, settings, providers, models, agents, groups, toolProviders, bots, sessions, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
+    [me, settings, providers, models, agents, groups, toolProviders, bots, sessions, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
   );
 
   return (

@@ -55,11 +55,50 @@ export interface ModelConfig {
   cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
 
-/** ツールの割り当て（v1 以降で使用） */
+/** Bot が使う道具。後から増えた道具は、選ぶまで使えない */
 export interface ToolBinding {
   providerId: string;
-  include?: string[];
-  exclude?: string[];
+  /** 提供元での元の名前 */
+  include: string[];
+}
+
+export interface ToolDefinition {
+  name: string;
+  label?: string;
+  description: string;
+  /** JSON Schema */
+  inputSchema: Record<string, unknown>;
+}
+
+/** 道具の提供元。種類（kind）ごとの動きは ToolDriver が持つ */
+export interface ToolProviderConfig {
+  id: string;
+  kind: string;
+  name: string;
+  /** false なら、どの Bot にも渡さない（選択は残る） */
+  enabled: boolean;
+  /** 秘密でない設定 */
+  config: Record<string, unknown>;
+  /** SecretStore に保存済みの秘密の名前（値は持たない） */
+  secrets: string[];
+  /** 最後に取得できた一覧 */
+  tools: ToolDefinition[];
+  /** 最後に取得を試した結果 */
+  check?: { at: string; error?: string };
+}
+
+/** API で返す形 */
+export type ToolProviderView = Omit<ToolProviderConfig, "tools"> & {
+  tools: (ToolDefinition & { /** モデルに見せる名前 */ callName: string; /** 定義の長さの見積もり */ tokens: number })[];
+};
+
+/** 設定画面の入力欄 */
+export interface ToolField {
+  name: string;
+  label: string;
+  type: "text" | "url" | "number" | "boolean" | "secret";
+  required?: boolean;
+  hint?: string;
 }
 
 /**
@@ -135,7 +174,7 @@ export type Part =
   | { type: "image"; mimeType: string; data: string }
   | { type: "thinking"; text: string }
   | { type: "toolCall"; callId: string; name: string; args: unknown }
-  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean };
+  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string };
 
 export interface Usage {
   input: number;
@@ -248,6 +287,14 @@ export interface MemoryRevision {
   createdAt: string;
 }
 
+/** 切り詰めた結果の全文。画面で読むためだけに残す */
+export interface ToolOutput {
+  id: string;
+  sessionId: string;
+  text: string;
+  createdAt: string;
+}
+
 // ── 実行イベント ────────────────────────────────────────────
 
 export type RunEvent =
@@ -258,8 +305,8 @@ export type RunEvent =
   | { type: "text.delta"; runId: string; messageId: string; delta: string }
   | { type: "thinking.delta"; runId: string; messageId: string; delta: string }
   | { type: "tool.started"; runId: string; callId: string; name: string; args: unknown }
-  | { type: "tool.updated"; runId: string; callId: string; partial: unknown }
-  | { type: "tool.completed"; runId: string; callId: string; result: unknown; isError: boolean }
+  | { type: "tool.updated"; runId: string; callId: string; partial: { content: Part[] } }
+  | { type: "tool.completed"; runId: string; callId: string; result: { content: Part[] }; isError: boolean }
   | { type: "message.completed"; runId: string; message: ChatMessage }
   | { type: "run.completed"; runId: string; usage: Usage }
   | { type: "run.failed"; runId: string; error: string; aborted?: boolean };

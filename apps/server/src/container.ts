@@ -19,10 +19,12 @@ import {
   type ModelCatalog,
   type PromptContributor,
   type Stores,
-  type ToolProvider,
+  ToolService,
+  type ToolDriver,
 } from "@karakuri/core";
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
+import { basicTools } from "@karakuri/tools-basic";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
 import type { ServerConfig } from "./config.js";
@@ -36,6 +38,7 @@ export interface Container {
   chat: ChatService;
   bots: BotService;
   memory: MemoryService;
+  tools: ToolService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
@@ -47,8 +50,9 @@ export interface ContainerOverrides {
   catalog?: ModelCatalog;
   logger?: Logger;
   authSessions?: AuthSessionStore;
-  // 将来の拡張（MCP / skills / 権限）はここに差し込む
-  toolProviders?: ToolProvider[];
+  /** 道具の種類。省略時は組み込みのもの */
+  toolDrivers?: ToolDriver[];
+  // 将来の拡張（skills / 権限）はここに差し込む
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
 }
@@ -62,9 +66,18 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const catalog = o.catalog ?? new PiModelCatalog();
 
   const config = new ConfigService(stores, catalog);
+  const tools = new ToolService({
+    stores,
+    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone })],
+    clock: systemClock,
+    logger,
+  });
   const specBuilder = new AgentSpecBuilder({
     stores,
-    toolProviders: o.toolProviders ?? [],
+    ids: randomIds,
+    clock: systemClock,
+    logger,
+    tools,
     promptContributors: o.promptContributors ?? [],
     hookProviders: o.hookProviders ?? [],
   });
@@ -88,5 +101,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, hub, seeder, auth };
 }

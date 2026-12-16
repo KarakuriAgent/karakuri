@@ -208,8 +208,12 @@ export class ConfigService {
         throw conflict("メインの Bot は、メイングループから移せません。先に別の Bot をメインにしてください");
       }
     }
+    for (const b of input.tools ?? []) {
+      if (!(await this.stores.toolProviders.get(b.providerId))) throw invalid(`道具の提供元 '${b.providerId}' は登録されていません`);
+    }
     return this.stores.agents.upsert({
       ...rest,
+      tools: input.tools ?? prev?.tools ?? [],
       kind,
       ...(avatar ? { avatar } : {}),
       ...(kind === "bot" ? { groupId } : {}),

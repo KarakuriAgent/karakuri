@@ -5,6 +5,8 @@ export * from "./ports/index.js";
 export * from "./util/async-queue.js";
 export * from "./application/run-registry.js";
 export * from "./application/spec-builder.js";
+export * from "./application/tool-runner.js";
+export * from "./application/tool-service.js";
 export * from "./application/config-service.js";
 export * from "./application/message-format.js";
 export * from "./application/context-window.js";
