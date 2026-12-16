@@ -73,6 +73,8 @@ export interface AgentProfile {
   id: string;
   kind: AgentKind;
   name: string;
+  /** アイコン（data URL）。color は吹き出しに使う色。なければ画面側で画像から決める */
+  avatar?: { image: string; color?: string };
   /** ほかの Bot に見せる役割の説明 */
   description?: string;
   /** ほかの Bot との送受信（既定は有効。kind が bot のときだけ意味を持つ） */

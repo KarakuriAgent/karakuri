@@ -199,7 +199,8 @@ export class ConfigService {
     const prev = await this.stores.agents.get(input.id);
     if (opts.kind && prev && prev.kind !== opts.kind) throw conflict(`'${input.id}' はチャット用エージェントの ID です`);
     const kind = prev?.kind ?? opts.kind ?? ((await this.getChatAgent()) ? "bot" : "chat");
-    const { groupId: wanted, ...rest } = input;
+    const { groupId: wanted, avatar: icon, ...rest } = input;
+    const avatar = icon === undefined ? prev?.avatar : icon;
     const groupId = wanted ?? prev?.groupId ?? MAIN_GROUP_ID;
     if (kind === "bot") {
       await this.getGroup(groupId);
@@ -210,10 +211,17 @@ export class ConfigService {
     return this.stores.agents.upsert({
       ...rest,
       kind,
+      ...(avatar ? { avatar } : {}),
       ...(kind === "bot" ? { groupId } : {}),
       description: input.description ?? prev?.description,
       messaging: input.messaging ?? prev?.messaging ?? true,
     });
+  }
+
+  /** アイコンだけを変える。null で外す */
+  async setAvatar(id: string, avatar: AgentProfile["avatar"] | null): Promise<AgentProfile> {
+    const { avatar: _old, ...rest } = await this.getAgent(id);
+    return this.stores.agents.upsert({ ...rest, ...(avatar ? { avatar } : {}) });
   }
 
   async getChatAgent(): Promise<AgentProfile | undefined> {

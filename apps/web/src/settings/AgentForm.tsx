@@ -1,6 +1,8 @@
-import { useState } from "react";
-import { Trash2 } from "lucide-react";
-import { api, MAIN_GROUP_ID, type AgentProfile } from "../lib/api";
+import { useRef, useState } from "react";
+import { Camera, Trash2 } from "lucide-react";
+import { Avatar } from "../components/Avatar";
+import { readAvatar } from "../lib/avatar";
+import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingOptions } from "../lib/thinking";
@@ -36,6 +38,8 @@ export function AgentForm({
   const isBot = kind === "bot";
   const isMain = !!initial && initial.id === settings.mainBotId;
   const [id, setId] = useState(initial?.id ?? "");
+  const [avatar, setAvatar] = useState(initial?.avatar);
+  const file = useRef<HTMLInputElement>(null);
   const [description, setDescription] = useState(initial?.description ?? "");
   const [groupId, setGroupId] = useState(initial?.groupId ?? initialGroup);
   const [messaging, setMessaging] = useState(initial?.messaging ?? true);
@@ -70,7 +74,8 @@ export function AgentForm({
     setBusy(true);
     try {
       const params = { temperature: numOrUndef(temp), maxTokens: numOrUndef(maxTok) };
-      const body: Partial<AgentProfile> = {
+      const body: AgentBody = {
+        avatar: avatar ?? null,
         name: name.trim(),
         modelId,
         thinkingLevel: closestLevel(model, thinking),
@@ -114,6 +119,33 @@ export function AgentForm({
         </>
       }
     >
+      <div className="flex items-center gap-4">
+        <button type="button" className="relative rounded-full" onClick={() => file.current?.click()} aria-label="アイコンを選ぶ">
+          <Avatar agent={{ id: newId || "new", name: name.trim() || "?", avatar }} className="size-16 text-2xl" />
+          <span className="absolute -right-1 -bottom-1 rounded-full border-2 border-white bg-zinc-900 p-1 text-white dark:border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900">
+            <Camera className="size-3" />
+          </span>
+        </button>
+        <input
+          ref={file}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) await readAvatar(f).then(setAvatar, report);
+          }}
+        />
+        <div className="text-sm">
+          <p className="text-zinc-500">アイコンの画像。正方形に切り抜かれます</p>
+          {avatar && (
+            <button type="button" className="mt-1 text-red-600 hover:underline dark:text-red-400" onClick={() => setAvatar(undefined)}>
+              画像を外す
+            </button>
+          )}
+        </div>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="名前">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={isBot ? "秘書" : "アシスタント"} />

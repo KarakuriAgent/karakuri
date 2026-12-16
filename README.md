@@ -111,6 +111,7 @@ BFF 方式を使う。サーバーが OIDC の Authorization Code + PKCE でロ�
 | POST | `/v1/models/:id/detect-thinking` | 思考のオン・オフを切り替える方法を実際に試し、見つかれば保存する |
 | GET/POST | `/v1/agents` | チャット用と Bot の両方。最初の 1 体がチャット用（`kind: "chat"`）、以後は Bot になる |
 | GET/PUT/DELETE | `/v1/agents/:id` | チャット用は削除できない（409） |
+| GET/PUT/DELETE | `/v1/agents/:id/avatar` | アイコン（Bot も同じ）。JPEG・PNG・WebP の画像ファイルをそのまま送る（512KB まで。色は `?color=%23rrggbb`、省略すると画像から決まる）。JSON の `{"image": data URL, "color"?}` でもよい |
 | GET/POST | `/v1/bots` | Bot だけ。`description`（ほかの Bot に見せる役割）、`messaging`（Bot 間の送受信。既定は true）、`groupId`（省略するとメイングループ）。一覧は `state: {unread, running, waiting, error?}` を含む |
 | POST | `/v1/bots/abort-all` | すべての Bot を止め、順番待ちも取り消す |
 | GET/POST | `/v1/groups` | Bot のグループ。やりとりできるのは同じグループの中だけ |

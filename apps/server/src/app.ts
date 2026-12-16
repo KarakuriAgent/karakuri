@@ -6,6 +6,9 @@ import { streamSSE } from "hono/streaming";
 import { ZodError, type ZodType } from "zod";
 import {
   agentInputSchema,
+  MAX_AVATAR_BYTES,
+  avatarColorSchema,
+  avatarSchema,
   discoverSchema,
   groupCreateSchema,
   groupUpdateSchema,
@@ -151,6 +154,29 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
 
+  /** 画像ファイルをそのまま送るか（Content-Type: image/*、色は ?color=）、JSON の {image: data URL, color?} で送る */
+  app.put("/v1/agents/:id/avatar", async (c) => {
+    const id = c.req.param("id");
+    if (c.req.header("content-type")?.includes("json")) return c.json(await d.config.setAvatar(id, await body(c, avatarSchema)));
+    const data = Buffer.from(await c.req.arrayBuffer());
+    const type = imageType(data);
+    if (!type) throw new KarakuriError("invalid", "JPEG・PNG・WebP の画像を送ってください");
+    if (data.length > MAX_AVATAR_BYTES) throw new KarakuriError("invalid", "画像は 512KB までです。256px ほどに縮めてください");
+    const color = c.req.query("color");
+    const avatar = avatarSchema.parse({ image: `data:${type};base64,${data.toString("base64")}`, ...(color ? { color: avatarColorSchema.parse(color) } : {}) });
+    return c.json(await d.config.setAvatar(id, avatar));
+  });
+  app.get("/v1/agents/:id/avatar", async (c) => {
+    const { avatar } = await d.config.getAgent(c.req.param("id"));
+    if (!avatar) throw new KarakuriError("not_found", "アイコンが設定されていません");
+    const [head, data] = avatar.image.split(",") as [string, string];
+    return c.body(Buffer.from(data, "base64"), 200, { "content-type": head.slice(5, head.indexOf(";")), "x-content-type-options": "nosniff" });
+  });
+  app.delete("/v1/agents/:id/avatar", async (c) => {
+    await d.config.setAvatar(c.req.param("id"), null);
+    return c.body(null, 204);
+  });
+
   // ── groups（Bot がやりとりできる範囲） ────────────────
   app.get("/v1/groups", async (c) => c.json(await d.config.listGroups()));
   app.post("/v1/groups", async (c) => c.json(await d.config.createGroup((await body(c, groupCreateSchema)).name), 201));
@@ -273,6 +299,14 @@ function mountWeb(app: Hono<{ Variables: AuthVariables }>, webDir: string, auth:
     // 再ビルドでアセット名が変わっても再起動不要なよう、毎回読む
     return c.html(readFileSync(join(webDir, "index.html"), "utf8"));
   });
+}
+
+/** 送られた Content-Type ではなく、中身の先頭で判断する */
+function imageType(b: Buffer): string | undefined {
+  if (b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "image/jpeg";
+  if (b.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) return "image/png";
+  if (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+  return undefined;
 }
 
 type SseItem = { type: string; data: unknown };

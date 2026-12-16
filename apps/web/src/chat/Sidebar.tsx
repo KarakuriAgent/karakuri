@@ -1,23 +1,12 @@
 import { useState } from "react";
-import { Bot, ChevronLeft, ChevronRight, CircleAlert, Folder, Loader2, LogOut, MoreHorizontal, OctagonX, PanelLeftClose, Pencil, Plus, Settings, SquarePen, Star, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, Folder, Loader2, MoreHorizontal, OctagonX, Pencil, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
+import { Avatar } from "../components/Avatar";
 import { api, type BotState, type BotView, type Session } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
 import { GroupForm } from "../bots/GroupForm";
 import { AgentForm } from "../settings/AgentForm";
-
-function groupLabel(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
-  if (days <= 0) return "今日";
-  if (days === 1) return "昨日";
-  if (days < 7) return "過去 7 日間";
-  if (days < 30) return "過去 30 日間";
-  return `${d.getFullYear()}年${d.getMonth() + 1}月`;
-}
 
 function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; onNavigate(): void }) {
   const { reloadSessions, report } = useApp();
@@ -63,8 +52,8 @@ function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; o
           onNavigate();
         }}
         className={cx(
-          "block truncate rounded-lg px-2.5 py-1.5 pr-8 text-sm",
-          active ? "bg-zinc-200/80 font-medium dark:bg-zinc-800" : "text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/60",
+          "block truncate rounded-xl px-3 py-2.5 pr-9 text-[15px] md:py-2 md:text-sm",
+          active ? "bg-zinc-300/70 font-medium dark:bg-[#262626]" : "text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/60",
         )}
       >
         {s.title || "新しいチャット"}
@@ -115,7 +104,7 @@ function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; o
   );
 }
 
-function BotItem({ bot, active, star, onNavigate }: { bot: BotView; active: boolean; star?: boolean; onNavigate(): void }) {
+function BotItem({ bot, active, star, label, onNavigate }: { bot: BotView; active: boolean; star?: boolean; label?: string; onNavigate(): void }) {
   const path = `/b/${encodeURIComponent(bot.id)}`;
   return (
     <a
@@ -126,10 +115,11 @@ function BotItem({ bot, active, star, onNavigate }: { bot: BotView; active: bool
         navigate(path);
         onNavigate();
       }}
-      className={cx(row, active ? "bg-zinc-200/80 font-medium dark:bg-zinc-800" : "text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/60")}
+      className={cx(row, active ? "bg-zinc-300/70 font-medium dark:bg-[#262626]" : "text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/60")}
     >
-      {star ? <Star className="size-4 shrink-0 fill-amber-400 text-amber-400" /> : <Bot className="size-4 shrink-0 text-zinc-400" />}
-      <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+      <Avatar agent={bot} working={bot.state.running} className="size-7 text-xs" />
+      <span className="min-w-0 flex-1 truncate">{label ?? bot.name}</span>
+      {star && <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="メイン" />}
       <StateMark states={[bot.state]} hideUnread={active} />
     </a>
   );
@@ -151,7 +141,10 @@ function StateMark({ states, hideUnread }: { states: BotState[]; hideUnread?: bo
   );
 }
 
-const row = "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm";
+const row = "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[15px] md:py-2 md:text-sm";
+const heading = "px-3 pb-1 text-xs font-medium text-zinc-500";
+const round = "flex size-11 shrink-0 items-center justify-center rounded-full bg-zinc-300/60 hover:bg-zinc-300 dark:bg-[#3a3a3a] dark:hover:bg-[#4a4a4a]";
+const line = "mx-3 my-4 border-zinc-300 dark:border-zinc-800";
 const hover = "hover:bg-zinc-200/60 dark:hover:bg-zinc-800";
 
 export function Sidebar({
@@ -168,42 +161,63 @@ export function Sidebar({
   onGroup(id: string | undefined): void;
   onClose(): void;
 }) {
-  const { sessions, groups, bots, settings, me, report, toast } = useApp();
+  const { sessions, groups, bots, settings, report, toast } = useApp();
+  const [query, setQuery] = useState("");
   const [form, setForm] = useState<"new-group" | "edit-group" | "new-bot" | null>(null);
   const group = groups.find((g) => g.id === groupId);
   const main = bots.find((b) => b.id === settings.mainBotId);
   const statesOf = (list: BotView[]) => list.filter((b) => b.id !== botId || !b.state.unread).map((b) => b.state);
   const busy = bots.some((b) => b.state.running || b.state.waiting > 0);
 
-  const dates: [string, Session[]][] = [];
-  for (const s of sessions) {
-    const label = groupLabel(s.updatedAt);
-    const g = dates.find(([l]) => l === label);
-    if (g) g[1].push(s);
-    else dates.push([label, [s]]);
-  }
+  const q = query.trim().toLowerCase();
+  const hit = (text?: string) => !!text?.toLowerCase().includes(q);
+  const go = (path: string) => {
+    navigate(path);
+    onClose();
+  };
+  const sessionList = (list: Session[]) => (
+    <div className="space-y-0.5">
+      {list.map((s) => (
+        <SessionItem key={s.id} s={s} active={s.id === sessionId} onNavigate={onClose} />
+      ))}
+    </div>
+  );
+  const foundBots = q ? bots.filter((b) => hit(b.name) || hit(b.description)) : [];
+  const foundSessions = q ? sessions.filter((s) => hit(s.title || "新しいチャット")) : [];
 
   return (
-    <div className="flex h-full w-64 flex-col bg-zinc-50 dark:bg-zinc-900">
-      <div className="flex items-center justify-between px-3 pt-3 pb-2">
-        <span className="px-1.5 text-[15px] font-semibold tracking-tight">karakuri</span>
-        <button className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-200/60 md:hidden dark:hover:bg-zinc-800" onClick={onClose} aria-label="閉じる">
-          <PanelLeftClose className="size-5" />
-        </button>
-      </div>
-      {group ? (
+    <div className="flex h-full flex-col bg-zinc-200 pt-[env(safe-area-inset-top)] md:bg-zinc-100 dark:bg-black md:dark:bg-[#0f0f0f]">
+      {q ? (
+        <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-5" aria-label="検索結果">
+          {foundBots.length > 0 && (
+            <div className="space-y-0.5">
+              <div className={heading}>Bot</div>
+              {foundBots.map((b) => (
+                <BotItem key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onNavigate={onClose} />
+              ))}
+            </div>
+          )}
+          {foundSessions.length > 0 && (
+            <div>
+              <div className={heading}>チャット</div>
+              {sessionList(foundSessions)}
+            </div>
+          )}
+          {!foundBots.length && !foundSessions.length && <p className="px-3 text-sm text-zinc-500">見つかりませんでした</p>}
+        </nav>
+      ) : group ? (
         <>
-          <div className="px-3 pb-2">
+          <div className="px-3 pt-4">
             <button className={cx(row, hover, "text-zinc-600 dark:text-zinc-400")} onClick={() => onGroup(undefined)}>
-              <ChevronLeft className="size-4 shrink-0" /> <span className="flex-1">戻る</span>
+              <ChevronLeft className="size-5 shrink-0" /> <span className="flex-1">戻る</span>
               <StateMark states={statesOf(bots.filter((b) => b.groupId !== group.id)).filter((s) => s.unread)} />
             </button>
           </div>
           <nav className="flex-1 overflow-y-auto px-3 pb-3" aria-label={group.name}>
-            <div className="flex items-center justify-between pb-1 pl-2.5">
-              <span className="truncate text-sm font-semibold">{group.name}</span>
-              <button className={cx("rounded-md p-1.5 text-zinc-500", hover)} onClick={() => setForm("edit-group")} aria-label="グループを編集">
-                <Pencil className="size-3.5" />
+            <div className="flex items-center justify-between py-3 pl-3">
+              <h2 className="truncate text-xl font-bold">{group.name}</h2>
+              <button className={cx("rounded-full p-2.5 text-zinc-500", hover)} onClick={() => setForm("edit-group")} aria-label="グループを編集">
+                <Pencil className="size-4" />
               </button>
             </div>
             <div className="space-y-0.5">
@@ -214,73 +228,42 @@ export function Sidebar({
                   <BotItem key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onNavigate={onClose} />
                 ))}
               <button className={cx(row, hover, "text-zinc-500")} onClick={() => setForm("new-bot")}>
-                <Plus className="size-4 shrink-0" /> Bot を追加
+                <SquarePlus className="mx-1 size-5 shrink-0" /> Bot を追加
               </button>
             </div>
           </nav>
         </>
       ) : (
-        <>
-          <div className="space-y-0.5 px-3 pb-2">
-            <button
-              className={cx(row, hover, "py-2 font-medium")}
-              onClick={() => {
-                navigate("/new");
-                onClose();
-              }}
-            >
-              <SquarePen className="size-4" /> 新しいチャット
+        <nav className="flex-1 overflow-y-auto px-3 pb-3">
+          <h1 className="truncate px-3 pt-6 pb-5 text-2xl font-bold">{main?.name ?? "karakuri"}</h1>
+          {main ? (
+            <BotItem bot={main} label="メインチャット" active={main.id === botId} onNavigate={onClose} />
+          ) : (
+            <button className={cx(row, hover, "text-zinc-500")} onClick={() => go("/")}>
+              <Star className="mx-1 size-5 shrink-0" /> メインの Bot を設定
             </button>
-            {main ? (
-              <BotItem bot={main} star active={main.id === botId} onNavigate={onClose} />
-            ) : (
-              <button
-                className={cx(row, hover, "text-zinc-500")}
-                onClick={() => {
-                  navigate("/");
-                  onClose();
-                }}
-              >
-                <Star className="size-4 shrink-0" /> メインの Bot を設定
+          )}
+          <hr className={line} />
+          <div className={heading}>グループ</div>
+          <div className="space-y-0.5">
+            {groups.map((g) => (
+              <button key={g.id} className={cx(row, hover)} onClick={() => onGroup(g.id)}>
+                <Folder className="mx-1 size-5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                {/* メインの Bot の印は、上の「メインチャット」に出ている */}
+                <StateMark states={statesOf(bots.filter((b) => b.groupId === g.id && b.id !== main?.id))} />
+                <ChevronRight className="size-4 shrink-0 text-zinc-400" />
               </button>
-            )}
+            ))}
+            <button className={cx(row, hover, "text-zinc-500")} onClick={() => setForm("new-group")}>
+              <SquarePlus className="mx-1 size-5 shrink-0" /> グループを作成
+            </button>
           </div>
-          <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-3">
-            <div>
-              <div className="flex items-center justify-between pb-0.5 pl-2.5">
-                <span className="text-xs font-medium text-zinc-500">グループ</span>
-                <button className={cx("rounded-md p-1.5 text-zinc-500", hover)} onClick={() => setForm("new-group")} aria-label="グループを作成">
-                  <Plus className="size-3.5" />
-                </button>
-              </div>
-              <div className="space-y-0.5">
-                {groups.map((g) => (
-                  <button key={g.id} className={cx(row, hover, "text-zinc-700 dark:text-zinc-300")} onClick={() => onGroup(g.id)}>
-                    <Folder className="size-4 shrink-0 text-zinc-400" />
-                    <span className="min-w-0 flex-1 truncate">{g.name}</span>
-                    {/* メインの Bot の印は、上に固定した行に出ている */}
-                    <StateMark states={statesOf(bots.filter((b) => b.groupId === g.id && b.id !== main?.id))} />
-                    <ChevronRight className="size-4 shrink-0 text-zinc-400" />
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="space-y-3">
-              <div className="px-2.5 text-xs font-medium text-zinc-500">チャット</div>
-              {dates.map(([label, items]) => (
-                <div key={label}>
-                  <div className="px-2.5 pb-1 text-xs text-zinc-400">{label}</div>
-                  <div className="space-y-0.5">
-                    {items.map((s) => (
-                      <SessionItem key={s.id} s={s} active={s.id === sessionId} onNavigate={onClose} />
-                    ))}
-                  </div>
-                </div>
-              ))}
-              {sessions.length === 0 && <p className="px-2.5 text-sm text-zinc-500">まだチャットはありません</p>}
-            </div>
-          </nav>
-        </>
+          <hr className={line} />
+          <div className={heading}>チャット</div>
+          {sessionList(sessions)}
+          {sessions.length === 0 && <p className="px-3 py-1 text-sm text-zinc-500">まだチャットはありません</p>}
+        </nav>
       )}
       {busy && (
         <div className="px-3 pb-2">
@@ -300,36 +283,24 @@ export function Sidebar({
           </button>
         </div>
       )}
-      <div className="space-y-0.5 border-t border-zinc-200 p-3 dark:border-zinc-800">
-        <button
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
-          onClick={() => {
-            navigate("/settings");
-            onClose();
-          }}
-        >
-          <Settings className="size-4" /> 設定
+      <div className="flex items-center gap-2 px-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <button className={round} onClick={() => go("/settings")} aria-label="設定" title="設定">
+          <Settings className="size-5" />
         </button>
-        <div className="flex items-center gap-2 px-2.5 py-1.5">
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-xs font-semibold text-white dark:bg-zinc-200 dark:text-zinc-900">
-            {(me?.name ?? me?.email ?? "?").slice(0, 1).toUpperCase()}
-          </div>
-          <span className="min-w-0 flex-1 truncate text-sm text-zinc-600 dark:text-zinc-400">{me?.email}</span>
-          <button
-            className="rounded-md p-1 text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
-            title="ログアウト"
-            onClick={async () => {
-              try {
-                await api.logout();
-                location.href = "/auth/logged-out";
-              } catch (e) {
-                report(e);
-              }
-            }}
-          >
-            <LogOut className="size-4" />
-          </button>
-        </div>
+        <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full bg-zinc-300/60 px-4 dark:bg-[#3a3a3a]">
+          <Search className="size-4 shrink-0 text-zinc-500 dark:text-zinc-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="検索"
+            aria-label="Bot とチャットを検索"
+            className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-zinc-500 md:text-sm dark:placeholder:text-zinc-400"
+          />
+        </label>
+        <button className={round} onClick={() => go("/new")} aria-label="新しいチャット" title="新しいチャット">
+          <SquarePen className="size-5" />
+        </button>
       </div>
       {form === "new-group" && <GroupForm onClose={() => setForm(null)} onSaved={(g) => onGroup(g.id)} />}
       {form === "edit-group" && group && <GroupForm initial={group} onClose={() => setForm(null)} onDeleted={() => onGroup(undefined)} />}

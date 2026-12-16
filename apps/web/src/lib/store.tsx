@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { withColors } from "./avatar";
 import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings } from "./api";
 
 type Toast = { id: number; kind: "info" | "error" | "success"; text: string };
@@ -62,9 +63,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSettings(s);
     setProviders(p);
     setModels(m);
-    setAgents(a);
+    setAgents(await withColors(a));
     setGroups(g);
-    setBots(b);
+    setBots(await withColors(b));
   }, []);
 
   const onEvent = useCallback((fn: EventListener) => {
@@ -96,7 +97,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const ready = !("event" in e);
             if (ready) {
               failures = 0;
-              setBots(await api.bots());
+              setBots(await withColors(await api.bots()));
             } else if (e.event.type === "bot.state") {
               const { state } = e.event;
               setBots((cur) => cur.map((b) => (b.id === e.agentId ? { ...b, state } : b)));

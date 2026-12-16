@@ -63,11 +63,24 @@ export const modelInputSchema = z.object({
 });
 export type ModelInput = z.infer<typeof modelInputSchema>;
 
+/** エージェントの一覧に毎回含まれるので、小さい画像だけにする */
+export const MAX_AVATAR_BYTES = 512 * 1024;
+export const avatarColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i, "color は #rrggbb で指定してください");
+export const avatarSchema = z.object({
+  image: z
+    .string()
+    .max(Math.ceil(MAX_AVATAR_BYTES / 3) * 4 + 30, "画像は 512KB までです")
+    .regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/, "image は JPEG・PNG・WebP の data URL で指定してください"),
+  color: avatarColorSchema.optional(),
+});
+
 export const agentInputSchema = z.object({
   id,
   name: z.string().min(1),
   // 省略時は今の値を保つ
   description: z.string().max(1000).optional(),
+  /** null で外す。画像は縮小済みの data URL */
+  avatar: avatarSchema.nullable().optional(),
   messaging: z.boolean().optional(),
   groupId: id.optional(),
   modelId: id,

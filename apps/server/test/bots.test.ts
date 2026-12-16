@@ -44,7 +44,9 @@ function setup(stores: Stores) {
     const t = await res.text();
     return { status: res.status, json: (t ? JSON.parse(t) : undefined) as any };
   };
-  return { c, call, request };
+  const raw = async (method: string, path: string, data: Buffer) =>
+    app.request(path, { method, headers: { cookie: `${SESSION_COOKIE}=${(await login).token}`, origin: ORIGIN, "content-type": "image/png" }, body: new Uint8Array(data) });
+  return { c, call, request, raw };
 }
 
 const textOf = (m: any): string =>
@@ -214,6 +216,37 @@ describe.each([
     g.open();
     await idle("alice", "bob");
     expect(await summary("alice")).toContain("user:bob:調べた結果");
+  });
+
+  it("keeps, replaces and removes avatars", async () => {
+    const avatar = { image: "data:image/png;base64,aGk=", color: "#a05a32" };
+    expect((await put("bob", { avatar })).json.avatar).toEqual(avatar);
+    expect((await put("bob")).json.avatar).toEqual(avatar); // 省略したら今のまま
+    expect((await put("bob", { avatar: { ...avatar, image: "https://example.com/a.png" } })).status).toBe(400);
+    expect((await put("bob", { avatar: { ...avatar, image: "data:image/svg+xml;base64,aGk=" } })).status).toBe(400);
+    expect((await put("bob", { avatar: null })).json.avatar).toBeUndefined();
+  });
+
+  it("sets the avatar from an image file", async () => {
+    const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("data")]);
+    const send = async (data: Buffer, query = "") => {
+      const res = await t.raw("PUT", `/v1/agents/bob/avatar${query}`, data);
+      return { status: res.status, json: (await res.json()) as any };
+    };
+    const image = `data:image/png;base64,${png.toString("base64")}`;
+    expect((await send(png)).json).toMatchObject({ id: "bob", groupId: "main", description: "bob の役割", avatar: { image } });
+    expect((await send(png, "?color=%23a05a32")).json.avatar).toEqual({ image, color: "#a05a32" });
+    const got = await t.request("GET", "/v1/agents/bob/avatar");
+    expect(got.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await got.arrayBuffer()).equals(png)).toBe(true);
+
+    expect((await send(Buffer.from("<svg/>"))).status).toBe(400);
+    expect((await send(png, "?color=red")).status).toBe(400);
+    expect((await send(Buffer.concat([png, Buffer.alloc(600_000)]))).status).toBe(400);
+    expect((await t.call("PUT", "/v1/agents/chat/avatar", { image })).json.avatar).toEqual({ image });
+    expect((await t.call("PUT", "/v1/agents/nope/avatar", { image })).status).toBe(404);
+    expect((await t.call("DELETE", "/v1/agents/bob/avatar")).status).toBe(204);
+    expect((await t.call("GET", "/v1/agents/bob/avatar")).status).toBe(404);
   });
 
   it("keeps the main bot inside the main group", async () => {

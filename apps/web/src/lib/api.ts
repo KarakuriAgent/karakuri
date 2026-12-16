@@ -6,6 +6,8 @@ export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerE
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
 export type Me = { sub: string; email?: string; name?: string; via: string };
 export type SessionDetail = Session & { activeRunId: string | null };
+/** avatar は、省略すると今のままで、null で外す */
+export type AgentBody = Partial<Omit<AgentProfile, "avatar">> & { avatar?: AgentProfile["avatar"] | null };
 export type BotView = AgentProfile & { state: BotState };
 export type BotChat = Session & { activeRunId: string | null; pending: InboxItem[] };
 export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
@@ -80,8 +82,8 @@ export const api = {
   deleteModel: (id: string) => json<void>("DELETE", `/v1/models/${id.split("/").map(enc).join("/")}`),
 
   agents: () => json<AgentProfile[]>("GET", "/v1/agents"),
-  createAgent: (a: Partial<AgentProfile>) => json<AgentProfile>("POST", "/v1/agents", a),
-  updateAgent: (id: string, a: Partial<AgentProfile>) => json<AgentProfile>("PUT", `/v1/agents/${enc(id)}`, a),
+  createAgent: (a: AgentBody) => json<AgentProfile>("POST", "/v1/agents", a),
+  updateAgent: (id: string, a: AgentBody) => json<AgentProfile>("PUT", `/v1/agents/${enc(id)}`, a),
   deleteAgent: (id: string) => json<void>("DELETE", `/v1/agents/${enc(id)}`),
 
   groups: () => json<BotGroup[]>("GET", "/v1/groups"),
@@ -90,8 +92,8 @@ export const api = {
   deleteGroup: (id: string) => json<void>("DELETE", `/v1/groups/${enc(id)}`),
 
   bots: () => json<BotView[]>("GET", "/v1/bots"),
-  createBot: (a: Partial<AgentProfile>) => json<AgentProfile>("POST", "/v1/bots", a),
-  updateBot: (id: string, a: Partial<AgentProfile>) => json<AgentProfile>("PUT", `/v1/bots/${enc(id)}`, a),
+  createBot: (a: AgentBody) => json<AgentProfile>("POST", "/v1/bots", a),
+  updateBot: (id: string, a: AgentBody) => json<AgentProfile>("PUT", `/v1/bots/${enc(id)}`, a),
   abortAllBots: () => json<{ aborted: number; cancelled: number }>("POST", "/v1/bots/abort-all"),
   botChat: (id: string) => json<BotChat>("GET", `/v1/bots/${enc(id)}/chat`),
   botMessages: (id: string, before?: string) => json<{ messages: ChatMessage[]; hasMore: boolean }>("GET", `/v1/bots/${enc(id)}/chat/messages${before ? `?before=${enc(before)}` : ""}`),

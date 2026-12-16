@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { Bot, SquarePen } from "lucide-react";
+import { Bot, Pencil, SquarePen } from "lucide-react";
 import { api, type UserInput } from "../lib/api";
 import { navigate, type Route } from "../lib/router";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingLabel } from "../lib/thinking";
-import { Button } from "../components/ui";
+import { Button, cx } from "../components/ui";
 import { BotChatView } from "../bots/BotChatView";
 import { MainBotSetup } from "../bots/MainBotSetup";
 import { Conversation } from "./Conversation";
@@ -38,19 +38,28 @@ export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }
     />
   );
 
+  // スマホでは、会話の画面を右にずらして、後ろのメニューを見せる。
+  // ずらしていないときは transform を付けない（中の fixed の基準が変わるため）
   return (
-    <div className="flex h-full">
-      <aside className="hidden border-r border-zinc-200 md:block dark:border-zinc-800">{sidebar}</aside>
-      {sidebarOpen && (
-        <div className="fixed inset-0 z-30 md:hidden">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setSidebarOpen(false)} />
-          <div className="absolute inset-y-0 left-0 shadow-xl">{sidebar}</div>
-        </div>
-      )}
-      <main className="flex min-w-0 flex-1 flex-col">
+    <div className="flex h-full overflow-hidden bg-zinc-200 md:bg-transparent dark:bg-black md:dark:bg-transparent">
+      <aside
+        className={cx(
+          "w-[82vw] max-w-80 shrink-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:transition-[visibility] max-md:duration-300 md:w-72",
+          !sidebarOpen && "max-md:invisible",
+        )}
+      >
+        {sidebar}
+      </aside>
+      <main
+        className={cx(
+          "relative flex min-w-0 flex-1 flex-col bg-white transition-[translate,border-radius] duration-300 ease-out dark:bg-[#191919]",
+          sidebarOpen && "overflow-hidden max-md:translate-x-[min(82vw,20rem)] max-md:rounded-l-[2.5rem] max-md:shadow-2xl",
+        )}
+      >
         {route.name === "chat" && <ChatView key={route.sessionId ?? "new"} sessionId={route.sessionId} onOpenSidebar={open} />}
         {botId && !lost && <BotChatView key={botId} botId={botId} onOpenSidebar={open} />}
         {route.name === "home" && !main && <MainBotSetup onOpenSidebar={open} />}
+        {sidebarOpen && <button className="absolute inset-0 z-30 bg-white/40 md:hidden dark:bg-black/40" onClick={() => setSidebarOpen(false)} aria-label="メニューを閉じる" />}
       </main>
     </div>
   );
@@ -88,21 +97,13 @@ function ChatView({ sessionId, onOpenSidebar }: { sessionId?: string; onOpenSide
     <Conversation
       {...chat}
       onOpenSidebar={onOpenSidebar}
-      title={
-        <>
-          {agent && (
-            <button className="truncate rounded-lg px-2.5 py-1.5 text-[15px] font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-800" onClick={() => navigate("/settings/agents")} title="エージェントの設定">
-              {agent.name}
-            </button>
-          )}
-          {model && <span className="hidden truncate text-xs text-zinc-400 sm:inline">{model.name ?? model.modelId} · 思考 {thinkingLabel(model, closestLevel(model, agent!.thinkingLevel))}</span>}
-        </>
-      }
-      actions={
-        <button className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 md:hidden dark:hover:bg-zinc-800" onClick={() => navigate("/new")} aria-label="新しいチャット">
-          <SquarePen className="size-5" />
-        </button>
-      }
+      agent={agent}
+      onAgent={() => navigate("/settings/agents")}
+      info={model && agent ? `${model.name ?? model.modelId} · 思考 ${thinkingLabel(model, closestLevel(model, agent.thinkingLevel))}` : undefined}
+      menu={[
+        { label: "新しいチャット", icon: SquarePen, onClick: () => navigate("/new") },
+        { label: "エージェントの設定", icon: Pencil, onClick: () => navigate("/settings/agents") },
+      ]}
       noComposer={!agent}
       empty={
         agent ? (

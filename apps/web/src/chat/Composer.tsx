@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, ImagePlus, Square, X } from "lucide-react";
+import { ArrowUp, Plus, Square, X } from "lucide-react";
 import type { UserInput } from "../lib/api";
 import { cx } from "../components/ui";
 
@@ -75,7 +75,7 @@ export function Composer({
   };
 
   return (
-    <div className="rounded-3xl border border-zinc-200 bg-white shadow-sm focus-within:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:focus-within:border-zinc-600">
+    <div className="rounded-[1.75rem] bg-zinc-100 shadow-sm dark:bg-[#303030]">
       {images.length > 0 && (
         <div className="flex flex-wrap gap-2 px-4 pt-3">
           {images.map((img, i) => (
@@ -92,59 +92,61 @@ export function Composer({
           ))}
         </div>
       )}
-      <textarea
-        ref={ta}
-        rows={1}
-        value={text}
-        disabled={disabled}
-        placeholder={placeholder ?? "メッセージを入力"}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          // 日本語入力の変換確定の Enter では送信しない
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-            e.preventDefault();
-            submit();
-          }
-        }}
-        onPaste={(e) => {
-          if (!allowImages) return;
-          const files = [...e.clipboardData.files];
-          if (files.some((f) => f.type.startsWith("image/"))) {
-            e.preventDefault();
-            void addFiles(files);
-          }
-        }}
-        className="block max-h-60 w-full resize-none bg-transparent px-5 pt-3.5 pb-1 text-[15px] leading-7 outline-none placeholder:text-zinc-400"
-      />
-      <div className="flex items-center justify-between px-3 pb-2.5">
-        <div>
-          {allowImages && (
-            <>
-              <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => {
-                  if (e.target.files) void addFiles([...e.target.files]);
-                  e.target.value = ""; // 同じ画像をもう一度選べるように
-                }} />
-              <button
-                className="rounded-full p-2 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-                onClick={() => file.current?.click()}
-                title="画像を添付"
-              >
-                <ImagePlus className="size-5" />
-              </button>
-            </>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5">
+      <div className="flex items-end gap-1 p-2">
+        {allowImages ? (
+          <>
+            <input
+              ref={file}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files) void addFiles([...e.target.files]);
+                e.target.value = ""; // 同じ画像をもう一度選べるように
+              }}
+            />
+            <button className="shrink-0 rounded-full p-2.5 hover:bg-black/6 dark:hover:bg-white/10" onClick={() => file.current?.click()} title="画像を添付">
+              <Plus className="size-5" />
+            </button>
+          </>
+        ) : (
+          <div className="w-2" />
+        )}
+        <textarea
+          ref={ta}
+          rows={1}
+          value={text}
+          disabled={disabled}
+          placeholder={placeholder ?? "メッセージを入力"}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            // 日本語入力の変換確定の Enter では送信しない
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          onPaste={(e) => {
+            if (!allowImages) return;
+            const files = [...e.clipboardData.files];
+            if (files.some((f) => f.type.startsWith("image/"))) {
+              e.preventDefault();
+              void addFiles(files);
+            }
+          }}
+  className="block max-h-60 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[16px] leading-7 outline-none placeholder:text-zinc-500 sm:text-[15px]"
+        />
         {running && (
-          <button className="rounded-full bg-zinc-900 p-2 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900" onClick={onStop} title="停止">
+          <button className="m-0.5 shrink-0 rounded-full bg-zinc-900 p-2.5 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900" onClick={onStop} title="停止">
             <Square className="size-4 fill-current" />
           </button>
         )}
         {(!running || sendWhileRunning) && (
           <button
             className={cx(
-              "rounded-full p-2 transition-colors",
-              canSend ? "bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900" : "bg-zinc-200 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-600",
+              "m-0.5 shrink-0 rounded-full p-2.5 transition-colors",
+              canSend ? "bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900" : "text-zinc-400 dark:text-zinc-500",
             )}
             onClick={submit}
             disabled={!canSend}
@@ -153,7 +155,6 @@ export function Composer({
             <ArrowUp className="size-4" />
           </button>
         )}
-        </div>
       </div>
     </div>
   );

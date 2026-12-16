@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Avatar } from "../components/Avatar";
 import { api, type AgentProfile } from "../lib/api";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingLabel } from "../lib/thinking";
@@ -32,7 +33,8 @@ export function AgentsTab() {
           return (
             <Card key={a.id} className="flex flex-col p-4">
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
+                <Avatar agent={a} className="size-10" />
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-medium">{a.name}</span>
                     <Badge tone={isChat ? "green" : "zinc"}>{isChat ? "チャット用" : `Bot · ${groups.find((g) => g.id === a.groupId)?.name ?? ""}`}</Badge>

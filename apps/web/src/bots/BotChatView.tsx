@@ -19,7 +19,6 @@ function useVisible() {
   return visible;
 }
 
-const iconButton = "rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200";
 
 export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSidebar(): void }) {
   const { bots, models, groups, report } = useApp();
@@ -47,8 +46,8 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
     <div className="space-y-2">
       {chat.pending.map((i) => (
         <div key={i.id} className="flex flex-col items-end gap-1">
-          <div className="max-w-[85%] rounded-3xl bg-zinc-100 px-4 py-2.5 text-[15px] leading-7 whitespace-pre-wrap opacity-60 dark:bg-zinc-800">
-            {i.author.type === "agent" && <div className="text-xs text-zinc-500">{i.author.name} から</div>}
+          <div className="max-w-[85%] rounded-3xl bg-(--accent) px-4 py-2 text-[15px] leading-7 whitespace-pre-wrap text-white opacity-60">
+            {i.author.type === "agent" && <div className="text-xs opacity-80">{i.author.name} から</div>}
             <div className="line-clamp-6 [overflow-wrap:anywhere]">{i.text}</div>
           </div>
           <span className="inline-flex items-center gap-1 pr-2 text-xs text-zinc-500">
@@ -64,34 +63,18 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
       <Conversation
         {...chat}
         onOpenSidebar={onOpenSidebar}
-        title={
-          <>
-            <span className="truncate px-2.5 text-[15px] font-semibold">{bot.name}</span>
-            <span className="hidden truncate text-xs text-zinc-400 sm:inline">
-              {groups.find((g) => g.id === bot.groupId)?.name} · {model?.name ?? bot.modelId} · 思考 {thinkingLabel(model, closestLevel(model, bot.thinkingLevel))}
-            </span>
-          </>
-        }
-        actions={
-          <>
-            {chat.organizing && <span className="hidden animate-pulse text-xs text-zinc-400 sm:inline">記憶を整理しています…</span>}
-            <button className={iconButton} onClick={() => setPanel("memory")} title="今やっていること（記憶）" aria-label="記憶">
-              <Brain className="size-[18px]" />
-            </button>
-            <button className={iconButton} onClick={() => setPanel("edit")} title="Bot を編集" aria-label="Bot を編集">
-              <Pencil className="size-[18px]" />
-            </button>
-            <button className={iconButton} onClick={() => void reset()} title="会話を最初からにする" aria-label="会話をリセット">
-              <RotateCcw className="size-[18px]" />
-            </button>
-          </>
-        }
+        agent={bot}
+        onAgent={() => setPanel("edit")}
+        info={`${groups.find((g) => g.id === bot.groupId)?.name} · ${model?.name ?? bot.modelId} · 思考 ${thinkingLabel(model, closestLevel(model, bot.thinkingLevel))}`}
+        note={chat.organizing ? "記憶を整理しています…" : undefined}
+        menu={[
+          { label: "今やっていること", icon: Brain, onClick: () => setPanel("memory") },
+          { label: "Bot を編集", icon: Pencil, onClick: () => setPanel("edit") },
+          { label: "会話をリセット", icon: RotateCcw, danger: true, onClick: () => void reset() },
+        ]}
         tail={tail}
         empty={
-          <div className="mb-8 text-center">
-            <h1 className="text-2xl font-semibold tracking-tight">{bot.name}</h1>
-            {bot.description && <p className="mt-2 max-w-md text-sm text-zinc-500">{bot.description}</p>}
-          </div>
+          <p className="mb-8 max-w-md text-center text-sm text-zinc-500">{bot.description || "話しかけてみましょう"}</p>
         }
         composer={{
           onSend: (i) => void chat.send(i),

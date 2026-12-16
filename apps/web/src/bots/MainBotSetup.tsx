@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Bot, PanelLeft, Star } from "lucide-react";
+import { Bot, Menu } from "lucide-react";
+import { Avatar } from "../components/Avatar";
 import { api, MAIN_GROUP_ID } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
@@ -25,7 +26,7 @@ export function MainBotSetup({ onOpenSidebar }: { onOpenSidebar(): void }) {
     <>
       <header className="flex h-14 shrink-0 items-center px-3 md:hidden">
         <button className="rounded-lg p-2 text-zinc-500" onClick={onOpenSidebar} aria-label="サイドバーを開く">
-          <PanelLeft className="size-5" />
+          <Menu className="size-5" />
         </button>
       </header>
       <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-24 text-center">
@@ -51,7 +52,7 @@ export function MainBotSetup({ onOpenSidebar }: { onOpenSidebar(): void }) {
                     className="flex w-full items-center gap-3 rounded-xl border border-zinc-200 px-4 py-3 text-left hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-900"
                     onClick={() => void choose(b.id)}
                   >
-                    <Star className="size-4 shrink-0 text-zinc-400" />
+                    <Avatar agent={b} className="size-9" />
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium">{b.name}</span>
                       {b.description && <span className="block truncate text-xs text-zinc-500">{b.description}</span>}

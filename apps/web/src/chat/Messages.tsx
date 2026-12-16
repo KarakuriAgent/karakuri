@@ -72,10 +72,12 @@ function UserMessage({ m }: { m: ChatMessage }) {
           ))}
         </div>
       )}
-      <div className="max-w-[85%] whitespace-pre-wrap rounded-3xl bg-zinc-100 px-4 py-2.5 text-[15px] leading-7 dark:bg-zinc-800">{textOf(m.parts)}</div>
+      <div className="user-bubble max-w-[85%] rounded-3xl bg-(--accent) px-4 py-2 text-[15px] leading-7 whitespace-pre-wrap text-white [overflow-wrap:anywhere]">{textOf(m.parts)}</div>
     </div>
   );
 }
+
+const bubble = "w-fit max-w-[92%] rounded-3xl bg-zinc-100 px-4 py-2.5 sm:max-w-[85%] dark:bg-[#252525]";
 
 function AssistantMessage({ m }: { m: ChatMessage }) {
   const thinking = m.parts.flatMap((p) => (p.type === "thinking" ? [p.text] : [])).join("\n");
@@ -85,7 +87,11 @@ function AssistantMessage({ m }: { m: ChatMessage }) {
   return (
     <div className="group">
       <Thinking text={thinking} />
-      {text && <Markdown text={text} />}
+      {text && (
+        <div className={bubble}>
+          <Markdown text={text} />
+        </div>
+      )}
       {calls.map((c) =>
         c.name === "message_agent" ? (
           <SentToAgent key={c.callId} args={c.args} />
@@ -101,7 +107,7 @@ function AssistantMessage({ m }: { m: ChatMessage }) {
         </div>
       )}
       {m.meta.stopReason === "aborted" && <div className="mt-2 text-xs text-zinc-500">（中断しました）</div>}
-      <div className="mt-1 flex items-center gap-2 text-xs text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100">
+      <div className="mt-0.5 flex items-center gap-2 pl-2 text-xs text-zinc-400 transition-opacity pointer-fine:opacity-0 group-hover:opacity-100">
         {text && <CopyButton text={text} />}
         {m.meta.modelId && <span>{m.meta.modelId}</span>}
         {usage && usage.totalTokens > 0 && (
@@ -149,12 +155,12 @@ export function DraftView({ draft, tools }: { draft: Draft | null; tools: ToolAc
     <div>
       {draft && <Thinking text={draft.thinking} streaming={thinkingOnly} />}
       {draft?.text ? (
-        <div>
+        <div className={bubble}>
           <Markdown text={draft.text} />
         </div>
       ) : (
         !thinkingOnly && (
-          <div className="flex items-center gap-1 py-2">
+          <div className={cx(bubble, "flex items-center gap-1 !py-4")}>
             {[0, 1, 2].map((i) => (
               <span key={i} className="size-1.5 animate-bounce rounded-full bg-zinc-400" style={{ animationDelay: `${i * 120}ms` }} />
             ))}

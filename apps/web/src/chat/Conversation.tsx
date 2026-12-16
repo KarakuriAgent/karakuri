@@ -1,6 +1,9 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowDown, Loader2, PanelLeft, X } from "lucide-react";
-import type { ChatMessage, UserInput } from "../lib/api";
+import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { AlertTriangle, ArrowDown, Loader2, Menu, MoreHorizontal, X, type LucideIcon } from "lucide-react";
+import { Avatar } from "../components/Avatar";
+import { cx } from "../components/ui";
+import { accentOf } from "../lib/avatar";
+import type { AgentProfile, ChatMessage, UserInput } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Composer } from "./Composer";
 import { DraftView, MessageView } from "./Messages";
@@ -8,9 +11,14 @@ import type { Draft, ToolActivity } from "./useRunView";
 
 export interface ConversationProps {
   onOpenSidebar(): void;
-  /** 見出しの左側・右側 */
-  title: ReactNode;
-  actions?: ReactNode;
+  /** 上の中央に出す相手。running の間はアイコンが動く */
+  agent?: AgentProfile;
+  onAgent(): void;
+  /** 名前の下に一時的に出す説明 */
+  note?: string;
+  /** 右上のメニュー */
+  menu: { label: string; icon: LucideIcon; danger?: boolean; onClick(): void }[];
+  info?: string;
   messages: ChatMessage[];
   draft: Draft | null;
   tools: ToolActivity[];
@@ -35,11 +43,24 @@ export interface ConversationProps {
   };
 }
 
+const round = "flex size-10 items-center justify-center rounded-full bg-zinc-200/80 backdrop-blur hover:bg-zinc-300/80 dark:bg-[#34383c]/80 dark:hover:bg-[#44484c]";
+
+/** 前の発言から間が空いたときに出す日時。今日なら時刻だけ */
+function timeLabel(m: ChatMessage, prev?: ChatMessage): string | undefined {
+  const at = new Date(m.createdAt);
+  if (prev && at.getTime() - Date.parse(prev.createdAt) < 30 * 60_000) return undefined;
+  const time = at.toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" });
+  const now = new Date();
+  if (at.toDateString() === now.toDateString()) return time;
+  return `${at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()}年`}${at.getMonth() + 1}月${at.getDate()}日 ${time}`;
+}
+
 /** 見出し・会話・入力欄。チャットと Bot で共通の見た目 */
 export function Conversation(p: ConversationProps) {
   const { bots } = useApp();
   const scroller = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [menu, setMenu] = useState(false);
   const first = p.messages[0]?.id;
   const anchor = useRef<{ first?: string; fromBottom: number }>({ fromBottom: 0 });
 
@@ -66,19 +87,50 @@ export function Conversation(p: ConversationProps) {
 
   return (
     <>
-      <header className="flex h-14 shrink-0 items-center gap-2 px-3">
-        <button className="relative rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 md:hidden dark:hover:bg-zinc-800" onClick={p.onOpenSidebar} aria-label="サイドバーを開く">
-          <PanelLeft className="size-5" />
-          {bots.some((b) => b.state.unread) && <span className="absolute top-1 right-1 size-2 rounded-full bg-blue-500" aria-label="新着あり" />}
+      {/* 会話の上に浮かせる。後ろの文字は薄れて消える */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-32 items-start justify-between bg-linear-to-b from-white via-white/70 to-transparent px-3 pt-3 *:pointer-events-auto dark:from-[#191919] dark:via-[#191919]/70">
+        <button className={cx(round, "relative md:invisible")} onClick={p.onOpenSidebar} aria-label="メニューを開く">
+          <Menu className="size-5" />
+          {bots.some((b) => b.state.unread) && <span className="absolute top-0 right-0 size-2.5 rounded-full bg-blue-500" aria-label="新着あり" />}
         </button>
-        {p.title}
-        <div className="flex-1" />
-        {p.actions}
+        {p.agent && (
+          <button className="absolute top-3 left-1/2 flex max-w-[55%] -translate-x-1/2 flex-col items-center" onClick={p.onAgent} title={`${p.agent.name} の設定`}>
+            <Avatar agent={p.agent} working={p.running} className="size-14 text-2xl" />
+            <span className="relative -mt-1.5 max-w-full truncate rounded-full bg-zinc-200/90 px-3 py-0.5 text-[13px] font-medium backdrop-blur dark:bg-[#34383c]/90">{p.agent.name}</span>
+            {p.note && <span className="mt-1 animate-pulse text-xs text-zinc-500">{p.note}</span>}
+          </button>
+        )}
+        <div className="relative">
+          <button className={round} onClick={() => setMenu((m) => !m)} aria-label="会話のメニュー" aria-expanded={menu}>
+            <MoreHorizontal className="size-5" />
+          </button>
+          {menu && (
+            <>
+              <div className="fixed inset-0" onClick={() => setMenu(false)} />
+              <div className="absolute top-12 right-0 w-60 overflow-hidden rounded-2xl border border-zinc-200 bg-white py-1.5 text-sm shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
+                {p.info && <p className="px-4 pt-1 pb-2 text-xs text-zinc-500 [overflow-wrap:anywhere]">{p.info}</p>}
+                {p.menu.map((m) => (
+                  <button
+                    key={m.label}
+                    className={cx("flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800", m.danger && "text-red-600 dark:text-red-400")}
+                    onClick={() => {
+                      setMenu(false);
+                      m.onClick();
+                    }}
+                  >
+                    <m.icon className="size-4" /> {m.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
       </header>
 
       <div
         ref={scroller}
         className="relative flex-1 overflow-y-auto [overflow-anchor:none]"
+        style={{ "--accent": accentOf(p.agent) } as CSSProperties}
         onScroll={(e) => {
           const el = e.currentTarget;
           anchor.current.fromBottom = el.scrollHeight - el.scrollTop;
@@ -97,7 +149,7 @@ export function Conversation(p: ConversationProps) {
             )}
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-3xl space-y-8 px-4 pt-4 pb-10">
+          <div className="mx-auto w-full max-w-3xl space-y-4 px-4 pt-32 pb-8">
             {p.older?.hasMore && (
               <div className="flex justify-center">
                 <button className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" onClick={p.older.load} disabled={p.older.loading}>
@@ -105,9 +157,15 @@ export function Conversation(p: ConversationProps) {
                 </button>
               </div>
             )}
-            {p.messages.map((m) => (
-              <MessageView key={m.id} m={m} />
-            ))}
+            {p.messages.map((m, i) => {
+              const time = timeLabel(m, p.messages[i - 1]);
+              return (
+                <Fragment key={m.id}>
+                  {time && <div className="py-2 text-center text-xs text-zinc-500">{time}</div>}
+                  <MessageView m={m} />
+                </Fragment>
+              );
+            })}
             {p.running && <DraftView draft={p.draft} tools={p.tools} />}
             {p.tail}
           </div>
@@ -115,7 +173,7 @@ export function Conversation(p: ConversationProps) {
       </div>
 
       {!isEmpty && (
-        <div className="relative shrink-0 px-4 pb-4">
+        <div className="relative shrink-0 px-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {!atBottom && (
             <button
               className="absolute -top-12 left-1/2 -translate-x-1/2 rounded-full border border-zinc-200 bg-white p-2 shadow-md dark:border-zinc-700 dark:bg-zinc-900"
