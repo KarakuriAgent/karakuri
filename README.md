@@ -2,7 +2,7 @@
 
 自分専用の AI エージェントを自分のマシンで動かすためのアプリです。API サーバーと、PC・スマホの両方から使える Web 画面で構成されています。
 
-現在開発中のため、使える道具（ツール）は現在時刻の確認・Web 検索・ページの読み取り・コマンドの実行（macOS のみ）と、MCP サーバーの道具（一部の機能は作成中）です。今後の予定は [GitHub Issues](https://github.com/KarakuriAgent/karakuri/issues) で管理しています。
+現在開発中のため、使える道具（ツール）は現在時刻の確認・Web 検索・ページの読み取り・コマンドの実行（macOS のみ）と、MCP サーバーの道具です。今後の予定は [GitHub Issues](https://github.com/KarakuriAgent/karakuri/issues) で管理しています。
 
 ## できること
 
@@ -126,4 +126,4 @@ pnpm start
 - [docs/web-tools.md](docs/web-tools.md) — Web 検索とページの読み取りの設計
 - [docs/command-execution.md](docs/command-execution.md) — コマンド実行の設計
 - [docs/skills.md](docs/skills.md) — スキル（手順書）の設計
-- [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（作成中。今は道具・リソース・定型文・OAuth・途中の質問・変更の見張り・長い処理・スキルの取り込み・画面まで）
+- [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（道具・リソース・定型文・OAuth・途中の質問・変更の見張り・長い処理・スキルの取り込み・画面）

@@ -10,7 +10,7 @@ packages/
   engine-pi/     AgentEngine / ModelCatalog の pi 実装（pi-agent-core + pi-ai）
   tools-basic/   設定のいらない組み込みの道具（現在時刻）
   tools-web/     Web 検索（SearXNG・Brave Search）とページの読み取り
-  tools-mcp/     MCP サーバーへの接続（作成中）
+  tools-mcp/     MCP サーバーへの接続
   tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行。macOS のみ）
   skills-fs/     スキル（手順書）をフォルダから読み書きする
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
@@ -53,4 +53,4 @@ apps/
 - [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
 - [docs/command-execution.md](command-execution.md) — コマンド実行の設計
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
-- [docs/mcp.md](mcp.md) — MCP 接続の設計（作成中。今は道具・リソース・定型文・OAuth まで）
+- [docs/mcp.md](mcp.md) — MCP 接続の設計

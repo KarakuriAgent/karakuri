@@ -9,6 +9,8 @@ import { reveal, showArgs } from "./toolCalls";
 
 const MAX_HEIGHT = 900;
 const MAX_TEXT = 20_000;
+/** 確認を待つ数の上限。定期的に呼ぶ画面で、際限なくたまらないように */
+const MAX_ASKS = 5;
 const dark = () => matchMedia("(prefers-color-scheme: dark)");
 
 type CallResult = Awaited<ReturnType<NonNullable<AppBridge["oncalltool"]>>>;
@@ -36,6 +38,7 @@ export default function AppFrame({ id }: { id: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   /** この画面を開いている間は聞かないもの */
   const trusted = useRef(new Set<string>());
+  const waiting = useRef(0);
   const hostRef = useRef(host);
   hostRef.current = host;
 
@@ -71,7 +74,10 @@ export default function AppFrame({ id }: { id: string }) {
     bridge.oncalltool = async ({ name, arguments: args = {} }) => {
       const first = await api.callAppTool(id, { name, args, ...(trusted.current.has(name) ? { confirmed: true } : {}) });
       if ("result" in first) return first.result as CallResult;
-      const ok = await new Promise<boolean>((done) => setAsks((cur) => [...cur, { name, args, ...first.confirm, done }]));
+      if (waiting.current >= MAX_ASKS) return { content: [{ type: "text", text: "確認待ちが多すぎます" }], isError: true };
+      waiting.current++;
+      const ok = trusted.current.has(name) || (await new Promise<boolean>((done) => setAsks((cur) => [...cur, { name, args, ...first.confirm, done }])));
+      waiting.current--;
       if (!ok) return { content: [{ type: "text", text: "ユーザーが拒否しました" }], isError: true };
       const r = await api.callAppTool(id, { name, args, confirmed: true });
       return ("result" in r ? r.result : { content: [], isError: true }) as CallResult;
@@ -128,10 +134,12 @@ export default function AppFrame({ id }: { id: string }) {
   const ask = asks[0];
   const decide = (ok: boolean) => {
     if (!ask) return;
+    // 待っている間にたまった、同じ道具の分も決まる
+    const decided = ok && trust ? asks.filter((a) => a.name === ask.name) : [ask];
     if (ok && trust) trusted.current.add(ask.name);
     setTrust(false);
-    setAsks((cur) => cur.slice(1));
-    ask.done(ok);
+    setAsks((cur) => cur.filter((a) => !decided.includes(a)));
+    for (const a of decided) a.done(ok);
   };
   const closeLink = (ok: boolean) => {
     if (ok) window.open(link!.url.href, "_blank", "noopener,noreferrer");
