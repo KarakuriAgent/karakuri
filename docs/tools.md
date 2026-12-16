@@ -1,6 +1,6 @@
 # 設計：道具（ツール）
 
-状態：実装済み（omlx の実機では未確認）。2026-12-16。対象は [#1](https://github.com/KarakuriAgent/karakuri/issues/1)
+状態：実装済み。2026-12-16。omlx の実機では `current_time` の呼び出しを確認済み（切り詰めと失敗の表示は、自動テストと模擬モデルで確認）。対象は [#1](https://github.com/KarakuriAgent/karakuri/issues/1)
 
 ## 1. 目的と範囲
 
