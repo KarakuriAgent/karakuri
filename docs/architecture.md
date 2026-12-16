@@ -34,7 +34,7 @@ apps/
 | 差し替えポイント | 現在の実装 | 将来の拡張例 |
 |---|---|---|
 | `AgentEngine` | `PiAgentEngine`（1 実行ごとに `Agent` を作り、状態を持たない） | 別エンジン |
-| `ModelCatalog` | `PiModelCatalog`（`pi-ai` のカタログ + `/models` の探索） | |
+| `ModelCatalog` | `PiModelCatalog`（各社の API でモデルを探し、`pi-ai` のカタログで補う） | |
 | `Stores` / `SecretStore` | SQLite（`packages/store-sqlite`） | Postgres、Keychain など |
 | `ToolDriver`（道具の種類） | `basicTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`）、`mcpHttpTools`・`mcpCommandTools`（`packages/tools-mcp`） | Home Assistant など |
 | `CommandSandbox`（コマンドの囲い） | `MxcSandbox`（macOS の Seatbelt。専用の子プロセスで動かす） | VM、Linux など |

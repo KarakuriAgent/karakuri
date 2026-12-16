@@ -260,7 +260,7 @@ describe("model discovery & local seeding", () => {
     const refetch = () => call("POST", "/v1/providers/omlx/discover", { register: "all" });
 
     // 登録しなければ、候補を返すだけ
-    expect((await call("POST", "/v1/providers/omlx/discover", {})).json[0]).toMatchObject({ registered: true, contextWindow: 393216 });
+    expect((await call("POST", "/v1/providers/omlx/discover", {})).json.models[0]).toMatchObject({ registered: true, contextWindow: 393216 });
     expect((await model()).contextWindow).toBe(32768);
 
     await refetch();
@@ -290,11 +290,34 @@ describe("model discovery & local seeding", () => {
   });
 
   it("creates providers from the pi-ai catalog", async () => {
-    const { call } = setup();
+    let status = 200;
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe("https://api.anthropic.com/v1/models?limit=1000");
+      if (status !== 200) return new Response("", { status });
+      expect(new Headers(init?.headers).get("x-api-key")).toBe("sk-test");
+      return Response.json({ data: [{ type: "model", id: "claude-opus-5-5", display_name: "Claude Opus 5.5", max_input_tokens: 1000000, max_tokens: 128000 }, { type: "model", id: "claude-haiku-4-5" }, { type: "model", id: "claude-next" }], has_more: false });
+    }) as typeof fetch;
+    const { call } = setup(fetchFn);
     const r = await call("POST", "/v1/providers/from-catalog", { catalog: "anthropic" });
     expect(r.status).toBe(201);
     expect(r.json).toMatchObject({ id: "anthropic", kind: "anthropic-messages", baseUrl: "https://api.anthropic.com", apiKeyEnv: "ANTHROPIC_API_KEY" });
-    const d = await call("POST", "/v1/providers/anthropic/discover", { register: ["claude-haiku-4-5"] });
-    expect(d.json.find((m: any) => m.modelId === "claude-haiku-4-5").registered).toBe(true);
+    await call("PUT", "/v1/providers/anthropic/secret", { apiKey: "sk-test" });
+    const d = await call("POST", "/v1/providers/anthropic/discover", { register: ["claude-opus-5-5", "claude-next"] });
+    expect(d.json.warning).toBeUndefined();
+    expect(d.json.models.map((m: any) => [m.modelId, m.registered, m.contextWindow])).toEqual([
+      ["claude-opus-5-5", true, 1000000],
+      ["claude-haiku-4-5", false, 200000], // API にない項目は組み込みカタログで補う
+      ["claude-next", true, 32768],
+    ]);
+    expect(d.json.models[1].cost.input).toBeGreaterThan(0);
+    expect(d.json.models.map((m: any) => m.contextGuessed)).toEqual([undefined, undefined, true]);
+    expect((await call("GET", "/v1/models/anthropic/claude-next")).json.contextGuessed).toBeUndefined();
+
+    // 取れないときは、理由を添えて組み込みカタログで代える
+    status = 401;
+    const f = await call("POST", "/v1/providers/anthropic/discover", {});
+    expect(f.status).toBe(200);
+    expect(f.json.warning).toContain("HTTP 401");
+    expect(f.json.models.some((m: any) => m.modelId === "claude-haiku-4-5")).toBe(true);
   });
 });

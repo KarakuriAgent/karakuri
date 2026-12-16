@@ -5,7 +5,7 @@ export { MAIN_GROUP_ID } from "@karakuri/core/types";
 export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, RunEvent, Session, Settings, CatalogProvider, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
-export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
+export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
 export type Me = { sub: string; email?: string; name?: string; via: string };
 export type SessionDetail = Session & { activeRunId: string | null };
 /** avatar は、省略すると今のままで、null で外す */
@@ -80,7 +80,7 @@ export const api = {
   deleteProvider: (id: string) => json<void>("DELETE", `/v1/providers/${enc(id)}`),
   setProviderSecret: (id: string, apiKey: string) => json<void>("PUT", `/v1/providers/${enc(id)}/secret`, { apiKey }),
   deleteProviderSecret: (id: string) => json<void>("DELETE", `/v1/providers/${enc(id)}/secret`),
-  discover: (id: string, register?: "all" | string[]) => json<ModelCandidate[]>("POST", `/v1/providers/${enc(id)}/discover`, register ? { register } : {}),
+  discover: (id: string, register?: "all" | string[]) => json<{ models: ModelCandidate[]; warning?: string }>("POST", `/v1/providers/${enc(id)}/discover`, register ? { register } : {}),
   testProvider: (id: string, model?: string) => json<TestResult>("POST", `/v1/providers/${enc(id)}/test${model ? `?model=${enc(model)}` : ""}`),
 
   models: () => json<ModelConfig[]>("GET", "/v1/models"),

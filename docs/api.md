@@ -26,7 +26,7 @@
 | POST | `/v1/providers/from-catalog` | `{"catalog":"anthropic"}` などで `kind` / `baseUrl` / `apiKeyEnv` を自動入力して作成 |
 | GET / PUT / DELETE | `/v1/providers/:id` | 取得・更新・削除。GET は API キーを返さず `hasApiKey` のみ返す |
 | PUT / DELETE | `/v1/providers/:id/secret` | `{"apiKey":"..."}` を暗号化して保存・削除 |
-| POST | `/v1/providers/:id/discover` | モデル候補の一覧。`{"register":"all"}` または `{"register":["id",...]}` で登録・更新（詳細は後述） |
+| POST | `/v1/providers/:id/discover` | プロバイダーの API から取ったモデル候補の一覧 `{"models":[...],"warning"?}`。`{"register":"all"}` または `{"register":["id",...]}` で登録・更新（詳細は後述） |
 | POST | `/v1/providers/:id/test?model=` | 短い補完による疎通テスト |
 | GET / POST | `/v1/models` | モデル一覧・作成。ID は `provider/modelId` |
 | GET / PUT / DELETE | `/v1/models/:id` | 取得・更新・削除。`thinking` は省略すると現在値を維持、`null` で削除 |
@@ -190,6 +190,9 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 - メッセージは、送信者と受信日時を付けて `<message from="user" at="…">…</message>` の形でモデルに渡します。DB と API に保存・返却する本文はそのままです
 - OpenAI 互換サーバーのモデルでは、`thinking.control` で思考の切り替え方を指定します（`effort` / `toggle` / `template`）。omlx では `discover` で自動で入ります。ほかのサーバーで不明な場合は `detect-thinking` で判定できます
 - 思考の深さはエージェントの `thinkingLevel`（`off` / `minimal` / `low` / `medium` / `high` / `xhigh`）で指定します。モデルにない深さは、近いものに置き換わります
+- `discover` は、どのプロバイダーでも API から一覧を取ります。API が返さない項目（料金など）は、登録済みの値、`pi-ai` の組み込みカタログ、既定値の順に補います。コンテキスト長が分からず既定値を入れた候補には `contextGuessed: true` が付きます。画像・音声・埋め込みなど、会話に使えないモデルは除きます
+- API から取れないときは、組み込みカタログの一覧を返し、`warning` に理由を入れます。カタログにないプロバイダーではエラーになります。一覧の API を使えないのは `google-vertex` と `openai-codex` です。`amazon-bedrock` は Bedrock の API キーが必要で、IAM の鍵では取れません。`azure-openai-responses` は、デプロイ済みのものではなく、リソースで使えるモデルを返します
+- Claude 4.7 以降には、思考の深さを `effort` で送ります（`adaptive`）。`temperature` は受け付けないので送りません。思考を止められないモデル（Opus 5.5、Sonnet 5.5、Fable など）で `off` を選ぶと、いちばん浅い `low` になります
 - `discover` の `register` は、プロバイダーが返した項目（omlx ならコンテキスト長・最大出力・画像対応・思考の深さ）をすべて上書きします。**手動で変更した値も上書きされます。** 返ってこない項目（料金など）は現在値を残します。起動時の自動登録は新しいモデルを足すだけで、登録済みのモデルは変更しません
 - 道具の結果は、1 件につき 8,000 トークンかコンテキスト長の 1 割の小さい方まで、1 回の実行の合計で 4 割までに切り詰めます。道具は 120 秒で打ち切ります（詳細は [docs/tools.md](tools.md)）
 - 同じツール呼び出しが 3 回失敗するか、応答が 50 回に達した実行は止めて `run.failed` にします。自動判定の拒否が続けて 3 回か合計 20 回になったときも同じです

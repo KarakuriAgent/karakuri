@@ -7,19 +7,27 @@ import { defaultTimezone } from "./message-format.js";
 import { makeApiKeyResolver, providerSecretRef } from "./spec-builder.js";
 import type { ToolService } from "./tool-service.js";
 
-export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean };
+/** contextGuessed は、コンテキスト長がどこからも分からず共通の既定値を入れたもの（保存しない） */
+export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
+/** warning は、API から取れず組み込みカタログで代えた理由 */
+export interface ModelCandidates {
+  models: ModelCandidate[];
+  warning?: string;
+}
 
 export const modelInternalId = (providerId: string, modelId: string) => `${providerId}/${modelId}`;
 
 const MODEL_DEFAULTS: Pick<ModelConfig, "contextWindow" | "maxTokens" | "reasoning" | "input"> = { contextWindow: 32768, maxTokens: 8192, reasoning: false, input: ["text"] };
 
-/** 優先順：プロバイダーが返した値 → 登録済みの値 → プロバイダーの既定値 → 共通の既定値 */
-function mergeDiscovered(found: DiscoveredModel, current: ModelConfig | undefined, provider: ProviderConfig): Omit<ModelConfig, "id" | "providerId"> {
-  const { id: _id, providerId: _p, ...base } = current ?? { id: "", providerId: "", modelId: found.modelId, name: found.modelId, ...MODEL_DEFAULTS, ...provider.modelDefaults };
+/** 優先順：プロバイダーが返した値 → 登録済みの値 → 組み込みカタログの値 → プロバイダーの既定値 → 共通の既定値 */
+function mergeDiscovered(found: DiscoveredModel, current: ModelConfig | undefined, known: Omit<ModelConfig, "id" | "providerId"> | undefined, provider: ProviderConfig): Omit<ModelConfig, "id" | "providerId"> {
+  const { id: _id, providerId: _p, ...saved } = current ?? { id: "", providerId: "" };
+  const base = { name: found.modelId, ...MODEL_DEFAULTS, ...provider.modelDefaults, ...known, ...saved };
   const { thinking: reported, ...rest } = found;
   const { thinking: kept, ...merged } = { ...base, ...rest };
+  const compat = { ...base.compat, ...found.compat };
   const thinking = reported === undefined ? kept : (reported ?? undefined);
-  return { ...merged, ...(thinking ? { thinking, reasoning: true } : {}) };
+  return { ...merged, ...(Object.keys(compat).length ? { compat } : {}), ...(thinking ? { thinking, reasoning: true } : {}) };
 }
 
 /** 何も決めていなければ、設定なしにそろえる */
@@ -103,25 +111,32 @@ export class ConfigService {
   }
 
   /**
-   * モデル候補を返す。register 指定時は登録する。
+   * プロバイダーの API からモデル候補を取る。register 指定時は登録する。
    * 登録済みのモデルも、プロバイダーが返した項目はすべて上書きする。返さない項目は今の値を残す。
+   * API から取れないときは、組み込みカタログがあればその一覧で代え、理由を warning で返す。
    */
-  async discoverModels(providerId: string, register?: "all" | string[]): Promise<ModelCandidate[]> {
+  async discoverModels(providerId: string, register?: "all" | string[]): Promise<ModelCandidates> {
     const provider = await this.getProvider(providerId);
+    const known = new Map((provider.catalog ? this.catalog.listModels(provider.catalog) : []).map((m) => [m.modelId, m]));
     let discovered: DiscoveredModel[];
-    if (provider.catalog) {
-      discovered = this.catalog.listModels(provider.catalog);
-    } else {
-      const apiKey = await makeApiKeyResolver(provider, this.stores.secrets, this.env)();
-      try {
-        discovered = await this.catalog.discover(provider, apiKey);
-      } catch (e) {
-        throw upstream(`モデル一覧の取得に失敗しました: ${(e as Error).message}`);
-      }
+    let warning: string | undefined;
+    try {
+      discovered = await this.catalog.discover(provider, await makeApiKeyResolver(provider, this.stores.secrets, this.env)());
+    } catch (e) {
+      const message = `モデル一覧の取得に失敗しました: ${(e as Error).message}`;
+      if (known.size === 0) throw upstream(message);
+      warning = message;
+      discovered = [...known.keys()].map((modelId) => ({ modelId }));
     }
     const current = new Map((await this.stores.models.list()).map((m) => [m.id, m]));
     const existing = new Set(current.keys());
-    const found = discovered.map((m) => mergeDiscovered(m, current.get(modelInternalId(providerId, m.modelId)), provider));
+    const guessed = new Set<string>();
+    const found = discovered.map((m) => {
+      const saved = current.get(modelInternalId(providerId, m.modelId));
+      const listed = known.get(m.modelId);
+      if (!m.contextWindow && !saved && !listed && !provider.modelDefaults?.contextWindow) guessed.add(m.modelId);
+      return mergeDiscovered(m, saved, listed, provider);
+    });
     if (register) {
       const wanted = register === "all" ? found : found.filter((m) => register.includes(m.modelId));
       if (register !== "all") {
@@ -134,7 +149,8 @@ export class ConfigService {
         existing.add(id);
       }
     }
-    return found.map((m) => ({ ...m, registered: existing.has(modelInternalId(providerId, m.modelId)) }));
+    const models = found.map((m) => ({ ...m, registered: existing.has(modelInternalId(providerId, m.modelId)), ...(guessed.has(m.modelId) ? { contextGuessed: true as const } : {}) }));
+    return { models, ...(warning ? { warning } : {}) };
   }
 
   /** 短い補完を 1 回投げて疎通を確認する */

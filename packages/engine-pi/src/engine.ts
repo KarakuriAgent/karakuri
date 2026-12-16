@@ -1,5 +1,5 @@
 import { Agent, type AgentEvent, type AgentMessage } from "@mariozechner/pi-agent-core";
-import { streamSimple, type Message } from "@mariozechner/pi-ai";
+import type { Message, streamSimple } from "@mariozechner/pi-ai";
 import {
   addUsage,
   AsyncQueue,
@@ -15,6 +15,7 @@ import {
   type RunResult,
 } from "@karakuri/core";
 import { ENGINE_ID, fromPiMessage, toPiMessages, toPiModel, toPiTool } from "./mappers.js";
+import { streamModel } from "./stream.js";
 
 export interface PiAgentEngineOptions {
   ids?: IdGenerator;
@@ -33,7 +34,7 @@ export class PiAgentEngine implements AgentEngine {
 
   constructor(opts: PiAgentEngineOptions = {}) {
     this.ids = opts.ids ?? randomIds;
-    this.baseStream = opts.streamFn ?? streamSimple;
+    this.baseStream = opts.streamFn ?? streamModel;
   }
 
   start(req: RunRequest): RunHandle {

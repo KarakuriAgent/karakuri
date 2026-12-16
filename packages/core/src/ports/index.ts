@@ -313,7 +313,7 @@ export interface ModelCatalog {
   listProviders(): CatalogProvider[];
   /** 組み込みカタログのモデル一覧（ModelConfig の id/providerId は呼び出し側で埋める） */
   listModels(catalog: string): Omit<ModelConfig, "id" | "providerId">[];
-  /** プロバイダーへ問い合わせてモデル候補を得る（OpenAI 互換の /models など） */
+  /** プロバイダーの API に問い合わせてモデル候補を得る。一覧の API がない、または失敗したら例外 */
   discover(provider: ProviderConfig, apiKey: string | undefined): Promise<DiscoveredModel[]>;
   /**
    * 思考を実際に切り替えられる方式を調べる（短い補完を数回）。

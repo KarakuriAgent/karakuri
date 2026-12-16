@@ -152,7 +152,7 @@ function CatalogForm({ onClose, onCustom }: { onClose(): void; onCustom(): void 
           <option value="">選択してください</option>
           {catalog.map((c) => (
             <option key={c.catalog} value={c.catalog} disabled={providers.some((p) => p.id === c.catalog)}>
-              {c.catalog}（{c.modelCount} モデル）
+              {c.catalog}
             </option>
           ))}
         </Select>
@@ -333,14 +333,16 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
   const { reloadConfig, toast, report } = useApp();
   const [items, setItems] = useState<ModelCandidate[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     api.discover(provider.id).then(
-      (found) => {
+      ({ models: found, warning: w }) => {
         setItems(found);
+        setWarning(w ?? null);
         setPicked(new Set(found.filter((m) => m.registered).map((m) => m.modelId))); // 登録済みのものは更新する
       },
       (e) => setError((e as Error).message),
@@ -382,6 +384,13 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
       }
     >
       {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">{error}</div>}
+      {warning && (
+        <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+          {warning}
+          <br />
+          代わりに組み込みの一覧を表示しています。新しいモデルは含まれません。
+        </div>
+      )}
       {!items && !error && <p className="text-sm text-zinc-500">読み込み中…</p>}
       {items && (
         <>
@@ -392,7 +401,6 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
           {items.some((m) => m.registered) && (
             <p className="text-xs text-zinc-500">登録済みのモデルは、プロバイダーから届いた内容（コンテキスト長、思考の深さなど）で上書きします。残したいものはチェックを外してください。</p>
           )}
-          {provider.catalog && <p className="text-xs text-zinc-500">カタログにないモデル（新しいモデルなど）は「モデル」タブから手動で追加できます。</p>}
           <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
             {shown.map((m) => (
               <label key={m.modelId} className={"flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/50"}>
@@ -416,7 +424,7 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
                 <div className="flex shrink-0 gap-1">
                   {m.reasoning && <Badge tone="blue">思考</Badge>}
                   {m.input.includes("image") && <Badge>画像</Badge>}
-                  <Badge>{Math.round(m.contextWindow / 1000)}K</Badge>
+                  {m.contextGuessed ? <Badge tone="amber">長さ不明（仮 {Math.round(m.contextWindow / 1000)}K）</Badge> : <Badge>{Math.round(m.contextWindow / 1000)}K</Badge>}
                   {m.registered && <Badge tone="green">登録済み</Badge>}
                 </div>
               </label>

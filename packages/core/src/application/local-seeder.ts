@@ -63,7 +63,7 @@ export class LocalProviderSeeder {
     }
 
     try {
-      const candidates = await this.config.discoverModels(c.id);
+      const { models: candidates } = await this.config.discoverModels(c.id);
       const fresh = candidates.filter((m) => !m.registered && !looksLikeEmbeddingModel(m.modelId)).map((m) => m.modelId);
       if (fresh.length) {
         await this.config.discoverModels(c.id, fresh);
