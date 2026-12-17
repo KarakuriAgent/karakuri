@@ -174,7 +174,8 @@ function Runs({ s }: { s: ScheduleView }) {
   );
 }
 
-function ConfirmInstruction({ s, onDone }: { s: ScheduleView; onDone(): void }) {
+/** onDelete は、削除のボタンがほかにない場所で渡す */
+function ConfirmInstruction({ s, onDone, onDelete }: { s: ScheduleView; onDone(): void; onDelete?(): void }) {
   const { report } = useApp();
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
@@ -190,7 +191,12 @@ function ConfirmInstruction({ s, onDone }: { s: ScheduleView; onDone(): void }) 
   };
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-2.5 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-      <span className="min-w-0 flex-1 basis-60">Bot が書いた指示です。確認するまで、何かを変更する操作は自動判定で止まりやすくなります。</span>
+      <span className="min-w-0 flex-1 basis-60">Bot が書いた指示です。確認するまで、何かを変更する操作は自動判定で止まりやすくなります。{onDelete && "確認しなくても、予定は動きます。"}</span>
+      {onDelete && (
+        <Button size="sm" variant="danger" disabled={busy} onClick={onDelete}>
+          予定を削除
+        </Button>
+      )}
       <Button size="sm" loading={busy} onClick={() => void confirm()}>
         内容を確認した
       </Button>
@@ -296,7 +302,7 @@ export function SchedulesPanel({ bot, onClose }: { bot: BotView; onClose(): void
 
 /** Bot が予定を登録した結果のカードに添える、今の予定の様子 */
 export function SavedSchedule({ result }: { result: string }) {
-  const { onEvent } = useApp();
+  const { onEvent, report } = useApp();
   const [s, setS] = useState<ScheduleView>();
   const id = scheduleIdOf(result);
   const load = useCallback(() => {
@@ -315,6 +321,10 @@ export function SavedSchedule({ result }: { result: string }) {
     };
   }, [load, onEvent]);
   if (!s || s.instructionBy !== "bot" || s.endedAt) return null;
+  const changed = () => {
+    load();
+    window.dispatchEvent(new Event(CHANGED));
+  };
   return (
     <div className="mt-2 w-fit max-w-full space-y-2 rounded-xl border border-zinc-200 p-3 text-[13px] sm:max-w-[85%] dark:border-zinc-800">
       <p>
@@ -327,10 +337,8 @@ export function SavedSchedule({ result }: { result: string }) {
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{s.instruction}</p>
       <ConfirmInstruction
         s={s}
-        onDone={() => {
-          load();
-          window.dispatchEvent(new Event(CHANGED));
-        }}
+        onDone={changed}
+        onDelete={() => confirm(`「${s.name}」を削除しますか？実行の記録も消えます。`) && void api.deleteSchedule(s.agentId, s.id).then(changed, report)}
       />
     </div>
   );
