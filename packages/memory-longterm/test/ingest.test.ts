@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { check, parseJson, type CheckContext, type IngestMessage, type KnownFact } from "../src/ingest.js";
+import { check, ingestPrompt, parseJson, type CheckContext, type IngestMessage, type KnownFact } from "../src/ingest.js";
 
 const msgs: IngestMessage[] = [
   { n: 1, id: "m1", at: "2026-11-03T12:00:00.000Z", from: "ユーザー", byUser: true, outsider: false, text: "来月から大阪に引っ越します。\nコーヒーは浅煎りが好き" },
@@ -56,5 +56,15 @@ describe("check", () => {
     expect(() => check({ episode: {}, facts: [] }, ctx())).toThrow("要約");
     expect(parseJson('はい\n```json\n{"a": 1}\n```')).toEqual({ a: 1 });
     expect(() => parseJson("ありません")).toThrow();
+  });
+
+  it("reads what to look up next, and marks the memories shown in the run", () => {
+    const r = check({ episode: { summary: "話" }, facts: [], next: ["経理の担当", "", 3, "家計簿", "前の作業", "四つ目"] }, ctx());
+    expect(r.next).toEqual(["経理の担当", "家計簿", "前の作業"]);
+    expect(check({ episode: { summary: "話" }, facts: [] }, ctx()).next).toEqual([]);
+    const { text } = ingestPrompt({ botName: "秘書", timezone: "Asia/Tokyo", messages: msgs, known: [{ ...known[0]!, used: true }, known[1]!] }, new Date("2026-11-04T00:00:00Z"));
+    const facts = JSON.parse(text).known_facts;
+    expect(facts[0]).toMatchObject({ id: "F1", used: true });
+    expect(facts[1].used).toBeUndefined();
   });
 });

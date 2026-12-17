@@ -15,6 +15,8 @@ const ITEM_CHARS = 120;
 const MAX_ITEMS = 10;
 const MAX_FACTS = 20;
 const MAX_ENTITIES = 20;
+const MAX_NEXT = 3;
+const NEXT_CHARS = 80;
 const MESSAGE_CHARS = 3_000;
 /** 全体の文字数の上限。モデルに入らなければ、小さい方から順に試す */
 export const TOTAL_CHARS = [30_000, 12_000, 4_000] as const;
@@ -43,6 +45,8 @@ export interface KnownFact {
   confidence: number;
   /** ユーザーが編集した日時 */
   editedByUser?: string;
+  /** このやりとりで Bot に見せた記憶（5 章 ⑤）。会話と食い違っていれば直させる */
+  used?: boolean;
 }
 
 export interface IngestInput {
@@ -86,6 +90,8 @@ export interface FactDraft {
 export interface IngestResult {
   episode: EpisodeDraft;
   facts: FactDraft[];
+  /** 次の発言で要りそうな記憶を探す問い（5 章 ③ 先回り） */
+  next: string[];
   rejected: { reason: string; text: string }[];
 }
 
@@ -121,7 +127,7 @@ function fit(messages: IngestMessage[], budget: number): { n: number; from: stri
 }
 
 export const INGEST_SYSTEM = `あなたは、ユーザーと AI アシスタント（Bot）の会話から、長期記憶に残すものを選ぶ係です。
-渡された JSON の messages は 1 回のやりとりです。known_facts は、すでに覚えている事実です。
+渡された JSON の messages は 1 回のやりとりです。known_facts は、すでに覚えている事実です（used が true のものは、このやりとりで Bot に見せた記憶です）。
 次の形の JSON だけを返してください。説明や前置きは書かないでください。
 
 {
@@ -145,7 +151,8 @@ export const INGEST_SYSTEM = `あなたは、ユーザーと AI アシスタン�
       "depends_on": ["前提にしている known_facts の id"],
       "entities": ["この事実に出てくる名前"]
     }
-  ]
+  ],
+  "next": ["ユーザーの次の発言に備えて、過去の記憶から探しておくとよいことを、検索の問いの形で（3 つまで）"]
 }
 
 事実の決まり：
@@ -158,7 +165,9 @@ export const INGEST_SYSTEM = `あなたは、ユーザーと AI アシスタン�
 - quote は根拠のメッセージの文字列をそのまま写す。言い換えない
 - known_facts と同じ内容なら confirm、内容が変わったなら supersede（古い事実は残り、期限が付く）、新しいことなら add。残す価値がなければ書かない
 - 一時的なこと（今日の天気、1 回きりの調べもの）や、一般的な知識は残さない
-- 残すものがなければ facts は空にする`;
+- known_facts で used が true の事実は、会話と照らし合わせる。ユーザーがそれと違うことを言っていれば supersede で直す。その回だけの違い（「今回は」）なら変えない。成り立つ範囲が狭いとわかったなら、範囲を書いた事実で supersede する
+- 残すものがなければ facts は空にする
+- next は、話の続きで要りそうな過去のこと（関係する人・決めたこと・前の作業）。話が終わっていれば空にする`;
 
 /** モデルに渡す本文 */
 export function ingestPrompt(input: IngestInput, now: Date, budget: number = TOTAL_CHARS[0]): { text: string; ids: Map<string, string> } {
@@ -166,7 +175,7 @@ export function ingestPrompt(input: IngestInput, now: Date, budget: number = TOT
   const known = input.known.map((f, i) => {
     const key = `F${i + 1}`;
     ids.set(key, f.id);
-    return { id: key, text: f.text, kind: f.kind, scope: f.scope, since: formatTimestamp(f.validFrom, input.timezone).slice(0, 10) };
+    return { id: key, text: f.text, kind: f.kind, scope: f.scope, since: formatTimestamp(f.validFrom, input.timezone).slice(0, 10), ...(f.used ? { used: true } : {}) };
   });
   const text = JSON.stringify(
     {
@@ -317,7 +326,7 @@ export function check(raw: unknown, c: CheckContext): IngestResult {
     });
     facts.push({ op, ...(target ? { target } : {}), scope, kind: r.kind as FactKind, text, quote, sourceMessageId: msg.id, validFrom, confidence, dependsOn, entities: list(r.entities, 60) });
   }
-  return { episode, facts, rejected };
+  return { episode, facts, rejected, next: list(o.next, NEXT_CHARS).slice(0, MAX_NEXT) };
 }
 
 const minIso = (a: string, b: string) => (Date.parse(a) <= Date.parse(b) ? a : b);

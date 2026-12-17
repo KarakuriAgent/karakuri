@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventHub, consoleLogger, emptyUsage, systemClock, type AgentProfile, type CallModel, type ChatMessage, type MessageAuthor, type ModelConfig, type Session, type Stores, type ToolProviderRuntime } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
-import { chunk, longTermMemory, outsider, runText, textDiff, type LongTermMemory } from "../src/index.js";
+import { chunk, longTermMemory, outsider, runText, textDiff, type LongTermMemory, type LongTermMemoryDeps } from "../src/index.js";
 
 // 文字の 2-gram を数えるだけの、決まった結果を返す埋め込みと並べ直し
 const DIM = 512;
@@ -74,7 +74,7 @@ function msg(sessionId: string, runId: string, role: ChatMessage["role"], text: 
   return { id: `m${++n}`, sessionId, role, parts: [{ type: "text", text }], meta: { runId }, createdAt: at(min), receivedAt: at(min), ...extra };
 }
 
-async function setup(o: { origins?: Record<string, MessageAuthor>; callModel?: CallModel } = {}) {
+async function setup(o: { origins?: Record<string, MessageAuthor>; callModel?: CallModel; tuning?: LongTermMemoryDeps["tuning"] } = {}) {
   const stores: Stores = createMemoryStores();
   await stores.settings.update({ timezone: "Asia/Tokyo" });
   for (const [id, name, kind] of [["alice", "秘書", "bot"], ["bob", "開発", "bot"], ["chat", "チャット", "chat"]] as const) {
@@ -95,6 +95,7 @@ async function setup(o: { origins?: Record<string, MessageAuthor>; callModel?: C
     origin: async (id) => o.origins?.[id],
     subscribe: (signal) => hub.subscribe(signal),
     ...(o.callModel ? { callModel: o.callModel } : {}),
+    ...(o.tuning ? { tuning: o.tuning } : {}),
   });
   mem = m;
   m.start();
@@ -571,6 +572,48 @@ describe("自動で添える記録", () => {
     const out = await ask(m, "2026年11月3日に決めた、ユーザーは家計簿アプリのデータベースにSQLiteを使いたい");
     expect(out).toContain("SQLiteを使いたい（2026-11-03 から）");
     expect(out).toContain("[r1]");
+  });
+
+  it("checks the memories it showed against the conversation, and shelves what may be needed next", async () => {
+    const inputs: { known_facts: { id: string; text: string; used?: boolean }[] }[] = [];
+    const next: CallModel = async (c) => {
+      const input = JSON.parse(c.text);
+      inputs.push(input);
+      return { text: JSON.stringify({ ...facts(input), next: ["ユーザーは家計簿アプリのデータベースにSQLiteを使いたい", "要約：私は家計簿アプリのデータベースにSQLiteを使いたい"] }), truncated: false };
+    };
+    const t = await setup({ callModel: next, tuning: { shelfBonus: 1 } });
+    await t.stores.agents.upsert({ id: "bob", name: "開発", kind: "bot", tools: [{ providerId: "memory", include: ["recall", "read_memory"] }] } as unknown as AgentProfile);
+    await t.stores.messages.append([msg("s-alice", "r1", "user", "私は家計簿アプリのデータベースにSQLiteを使いたい", 0)]);
+    await t.m.driver.discover(t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", rerankModel: "ruri-v3-reranker-310m", ingestModel: "cloud" }), AbortSignal.timeout(5000));
+    await t.m.idle();
+    const shown = await ask(t.m, "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい");
+    const factId = /\[(fact_[0-9a-f]+)\]/.exec(shown!)![1]!;
+    // 埋め込みが遠ければ、棚が空のうちは何も添えない
+    const far = "夕飯の献立をアプリで管理したい";
+    expect(await ask(t.m, far)).toBeUndefined();
+
+    // 添えた記憶を使ったやりとりが終わると、取り込みで照らし合わせ、次に要りそうなものを棚に置く
+    const now = new Date().toISOString();
+    await t.stores.messages.append([
+      { ...msg("s-bob", "r9", "user", "今回はPostgresにしようかな", 0), createdAt: now, receivedAt: now, recall: shown!.split("\n").filter((l) => !l.startsWith("- [") || l.includes(factId)).join("\n") },
+      { ...msg("s-bob", "r9", "assistant", "Postgres ですね", 0), createdAt: now, receivedAt: now },
+    ]);
+    t.hub.publish({ sessionId: "s-bob", agentId: "bob", event: { type: "run.completed", runId: "r9", usage: emptyUsage() } });
+    await new Promise((r) => setTimeout(r, 30));
+    await t.m.idle();
+    expect(inputs.at(-1)!.known_facts[0]).toMatchObject({ text: "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい", used: true });
+
+    // 棚にあるものは、近さが足りなくても候補になり、並べ直しで残れば出る（直近に添えたものは出さない）
+    await t.stores.messages.append([{ ...msg("s-bob", "r10", "user", "x", 0), createdAt: now, receivedAt: now }]);
+    const shelved = await ask(t.m, far);
+    expect(shelved ?? "").not.toContain(factId);
+    expect(shelved).toContain("[r1]");
+    // 棚は、その会話のものだけ。リセットすると消える
+    expect(await ask(t.m, far, "bob", "s-bob2")).toBeUndefined();
+    t.hub.publish({ agentId: "bob", event: { type: "chat.reset", sessionId: "s-bob" } });
+    await new Promise((r) => setTimeout(r, 30));
+    await t.m.idle();
+    expect(await ask(t.m, far)).toBeUndefined();
   });
 
   it("measures text difference", () => {
