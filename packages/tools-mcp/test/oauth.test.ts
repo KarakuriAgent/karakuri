@@ -1,6 +1,7 @@
 import type { AgentToolContext, ToolContext, ToolDriver, ToolProviderRuntime } from "@karakuri/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpHttpTools } from "../src/index.js";
+import { withOfflineAccess } from "../src/oauth.js";
 import { protectedMcp } from "./idp.js";
 
 const ctx = { runId: "r", sessionId: "s", callId: "c", agentId: "a", settings: {}, agentSecret: async () => undefined } as ToolContext & AgentToolContext;
@@ -204,5 +205,20 @@ describe("mcp-http with OAuth", () => {
     secrets.set("oauth", JSON.stringify({ url: idp.url, clientId: "machine", issuer: "https://first.example" }));
     expect((await call()).isError).toBe(true);
     expect(idp.state.grants).toHaveLength(2);
+  });
+});
+
+describe("withOfflineAccess", () => {
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth?client_id=c&state=s");
+  it("Google には、更新用のトークンを渡すよう頼む", () => {
+    const next = withOfflineAccess(url, "https://accounts.google.com");
+    expect(next.searchParams.get("access_type")).toBe("offline");
+    expect(next.searchParams.get("prompt")).toBe("consent");
+    expect(next.searchParams.get("state")).toBe("s");
+    expect(url.searchParams.has("access_type")).toBe(false);
+  });
+  it("ほかの認可サーバーには足さない", () => {
+    expect(withOfflineAccess(new URL("https://idp.example/auth?x=1"), "https://idp.example").href).toBe("https://idp.example/auth?x=1");
+    expect(withOfflineAccess(new URL("https://idp.example/auth"), undefined).href).toBe("https://idp.example/auth");
   });
 });

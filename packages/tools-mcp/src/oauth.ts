@@ -85,6 +85,18 @@ function authFetch(serverUrl: string): FetchLike {
   };
 }
 
+/**
+ * Google は offline_access のスコープを使わず、access_type=offline がないと更新用のトークンを渡さない。
+ * なければ 1 時間でログインし直しになる。prompt=consent は、前に許可したことがあっても渡させるため
+ */
+export function withOfflineAccess(url: URL, issuer: string | undefined): URL {
+  if (!issuer || new URL(issuer).hostname !== "accounts.google.com") return url;
+  const next = new URL(url);
+  next.searchParams.set("access_type", "offline");
+  next.searchParams.set("prompt", "consent");
+  return next;
+}
+
 /** 認可サーバーに見せる karakuri の情報。動的登録と、公開する URL（CIMD）の両方で使う */
 export function clientMetadata(redirectUrl: string, method = "none"): OAuthClientMetadata {
   return {
@@ -168,7 +180,7 @@ export class OAuth {
       }
       const scope = config.scope ?? hint.scope;
       await auth(flow, { serverUrl: config.url, fetchFn, forceReauthorization: true, ...(scope ? { scope } : {}) });
-      const url = flow.opened;
+      const url = flow.opened && withOfflineAccess(flow.opened, meta?.issuer ?? discovery.authorizationServerUrl);
       if (!url || (url.protocol !== "https:" && !(isLoopback(config.url) && isLoopback(url.href)))) throw new Error("認可の URL が正しくありません");
 
       this.sweep();
