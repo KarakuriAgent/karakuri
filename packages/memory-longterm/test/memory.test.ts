@@ -622,3 +622,40 @@ describe("自動で添える記録", () => {
     expect(textDiff("", "a")).toBe(1);
   });
 });
+
+describe("夜の整理", () => {
+  it("merges duplicate facts, writes the user profile, and skips groups it already reviewed", async () => {
+    const systems: string[] = [];
+    const call: CallModel = async (c) => {
+      systems.push(c.system.slice(0, 20));
+      if (c.system.includes("整理する係")) return { text: JSON.stringify({ actions: [{ op: "merge", keep: "F2", drop: ["F1"] }] }), truncated: false };
+      if (c.system.includes("ユーザー像")) return { text: "- 好み：浅煎りのコーヒー", truncated: false };
+      const input = JSON.parse(c.text);
+      const user = input.messages.find((m: { from: string }) => m.from === "ユーザー");
+      return { text: JSON.stringify({ episode: { summary: user.text }, facts: [{ op: "add", scope: "user", kind: "preference", text: user.text.replace("私は", "ユーザーは"), message: user.n, quote: user.text, confidence: 0.9 }] }), truncated: false };
+    };
+    const t = await setup({ callModel: call });
+    await t.stores.messages.append([msg("s-alice", "r1", "user", "私は浅煎りのコーヒーが好き", 0), msg("s-bob", "r2", "user", "私は浅煎りのコーヒーが好きです", 10)]);
+    await t.m.driver.discover(t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" }), AbortSignal.timeout(5000));
+    await t.m.idle();
+    expect(await t.call("read_memory", { id: "profile" })).toContain("まだユーザー像はありません");
+
+    expect(await t.m.consolidate()).toEqual({ groups: 1, merged: 1, superseded: 0, expired: 0, profile: true });
+    const found = await t.call("recall", { query: "ユーザーは浅煎りのコーヒーが好き" });
+    expect(found).toContain("ユーザーは浅煎りのコーヒーが好きです");
+    expect(found).not.toMatch(/ユーザーは浅煎りのコーヒーが好き（/);
+    expect(await t.call("read_memory", { id: "profile" })).toContain("- 好み：浅煎りのコーヒー");
+
+    // 同じ組と、変わっていない事実からのユーザー像は、もう作らない
+    systems.length = 0;
+    expect(await t.m.consolidate()).toEqual({ groups: 0, merged: 0, superseded: 0, expired: 0, profile: false });
+    expect(systems).toEqual([]);
+
+    // ユーザー像の元にした会話を消すと、作り直すまで出さない。まとめられていた事実は戻る
+    t.hub.publish({ agentId: "bob", event: { type: "session.deleted", sessionId: "s-bob" } });
+    await new Promise((r) => setTimeout(r, 30));
+    await t.m.idle();
+    expect(await t.call("read_memory", { id: "profile" }, t.ctx("alice", "s-alice"))).toContain("まだユーザー像はありません");
+    expect(await t.call("recall", { query: "ユーザーは浅煎りのコーヒーが好き" }, t.ctx("alice", "s-alice"))).toMatch(/ユーザーは浅煎りのコーヒーが好き（/);
+  });
+});

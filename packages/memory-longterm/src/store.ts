@@ -164,6 +164,10 @@ export class MemoryIndex {
     return (this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
   }
 
+  deleteMeta(key: string): void {
+    this.db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+  }
+
   setMeta(key: string, value: string): void {
     this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
   }
@@ -309,6 +313,18 @@ export class MemoryIndex {
     for (const c of x.confirm) {
       const f = this.factMap.get(c.id);
       if (f) Object.assign(f, { confidence: Math.max(f.confidence, c.confidence), confirmedAt: now });
+    }
+  }
+
+  /** 夜の整理で、事実に期限を付ける。もう期限のある事実は変えない */
+  retire(list: { id: string; validUntil: string; supersededBy?: string }[]): void {
+    const up = this.db.prepare("UPDATE facts SET valid_until = ?, superseded_by = ? WHERE id = ? AND valid_until IS NULL");
+    this.tx(() => {
+      for (const r of list) up.run(r.validUntil, r.supersededBy ?? null, r.id);
+    });
+    for (const r of list) {
+      const f = this.factMap.get(r.id);
+      if (f && !f.validUntil) Object.assign(f, { validUntil: r.validUntil, ...(r.supersededBy ? { supersededBy: r.supersededBy } : {}) });
     }
   }
 

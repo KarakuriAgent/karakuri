@@ -1,5 +1,5 @@
 // 長期記憶（1 段目）：過去の会話の索引と、それを探す道具。設計は docs/long-term-memory.md
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   defaultTimezone,
   formatTimestamp,
@@ -22,6 +22,7 @@ import {
 import { embed, rerank, type ClientConfig } from "./client.js";
 import { chunk, heading, runText, type RunText } from "./document.js";
 import { check, ingestMessages, ingestPrompt, INGEST_SYSTEM, normalize, parseJson, TOTAL_CHARS, type KnownFact, type FactKind } from "./ingest.js";
+import { checkConsolidation, CONSOLIDATE_SYSTEM, consolidatePrompt, decay, freshness, groupFacts, PROFILE_CHARS, PROFILE_SYSTEM, profileKey, profilePrompt } from "./consolidate.js";
 import { MemoryIndex, type Fact, type IndexedChunk, type Ingestion } from "./store.js";
 import { asksAboutPast, parseTimeRange } from "./time.js";
 
@@ -30,6 +31,7 @@ export { chunk, runText } from "./document.js";
 export { check, ingestMessages, ingestPrompt, parseJson } from "./ingest.js";
 export * from "./eval.js";
 export { asksAboutPast, parseTimeRange } from "./time.js";
+export { decay } from "./consolidate.js";
 
 /** 埋め込みを 1 回で送る数 */
 const EMBED_BATCH = 16;
@@ -109,6 +111,25 @@ const SHELF = {
   /** 作ってからこれだけたったら使わない */
   ttlMs: 30 * 60_000,
 };
+/** 夜の整理（5 章 ⑥）。その地方時の 4 時を過ぎて、しばらく使われていなければ 1 日 1 回 */
+const NIGHTLY = {
+  hour: 4,
+  idleMs: 15 * 60_000,
+  checkMs: 10 * 60_000,
+  /** 重複・矛盾として並べる近さ */
+  minCos: 0.9,
+  /** 1 晩に見直す組の数。残りは次の晩に */
+  groups: 30,
+  /** 前に見直した組の印を、これだけ覚えておく */
+  remember: 2_000,
+  timeoutMs: 180_000,
+  /** 失敗したら、これだけ待ってやり直す */
+  retryMs: 60 * 60_000,
+  /** これより長く終わりの知らせがない実行は、数えない */
+  staleRunMs: 2 * 60 * 60_000,
+};
+/** 古さで順位を下げるときの、いちばん古いものの倍率 */
+const DECAY_FLOOR = 0.7;
 /** 取り込みで照らし合わせる、このやりとりで見せた記憶の数 */
 const USED_FACTS = 5;
 
@@ -141,6 +162,8 @@ export interface LongTermMemory {
   stop(): Promise<void>;
   /** 裏の作業（索引づくり）が終わるまで待つ。テスト用 */
   idle(): Promise<void>;
+  /** 夜の整理を今すぐする。ふだんは 1 日 1 回、自動で動く */
+  consolidate(): Promise<{ groups: number; merged: number; superseded: number; expired: number; profile: boolean }>;
 }
 
 interface Settings extends ClientConfig {
@@ -175,11 +198,11 @@ const READ: ToolDefinition = {
   name: "read_memory",
   label: "過去の会話を読む",
   defaultAction: "allow",
-  description: "recall で見つけたやりとりの全文を読む。長いものは途中で区切られるので、続きは start を指定して読む。",
+  description: "recall で見つけたやりとりの全文を読む。長いものは途中で区切られるので、続きは start を指定して読む。id に profile を渡すと、覚えている事実からまとめたユーザー像を読める。",
   inputSchema: {
     type: "object",
     properties: {
-      id: { type: "string", description: "recall の結果にある [ ] の中の ID" },
+      id: { type: "string", description: "recall の結果にある [ ] の中の ID。ユーザー像なら profile" },
       start: { type: "integer", minimum: 0, description: "何文字目から読むか。省略時は先頭から" },
     },
     required: ["id"],
@@ -395,6 +418,9 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     for (let i = 0; i < a.length; i++) v += a[i]! * b[i]!;
     return v;
   };
+
+  /** 古さによる順位の倍率 */
+  const weight = (kind: string, since: string, now: Date) => DECAY_FLOOR + (1 - DECAY_FLOOR) * decay(kind, since, now);
 
   /** その Bot から見える、今も成り立つ事実 */
   const visibleFacts = (agentId: string, all: boolean) => index.currentFacts().filter((f) => f.scope === "user" || all || f.agentId === agentId);
@@ -624,8 +650,14 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     while (!ac.signal.aborted) {
       for await (const e of d.subscribe(ac.signal)) {
         const ev = e.event;
-        if ((ev.type === "run.completed" || ev.type === "run.failed") && "sessionId" in e) onRunEnded(e.sessionId, e.agentId, ev.runId);
-        else if (ev.type === "chat.reset" || ev.type === "session.deleted") {
+        if (ev.type === "run.started") {
+          lastActivity = d.clock.now().getTime();
+          running.set(ev.runId, lastActivity);
+        } else if ((ev.type === "run.completed" || ev.type === "run.failed") && "sessionId" in e) {
+          lastActivity = d.clock.now().getTime();
+          running.delete(ev.runId);
+          onRunEnded(e.sessionId, e.agentId, ev.runId);
+        } else if (ev.type === "chat.reset" || ev.type === "session.deleted") {
           for (const k of shelves.keys()) if (k.endsWith(`\n${ev.sessionId}`)) shelves.delete(k);
           enqueue("drop session", async () => index.deleteSession(ev.sessionId));
         }
@@ -681,6 +713,9 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
       const top = scored[0]?.score ?? 0;
       if (top > 0) scored.splice(0, scored.length, ...scored.filter((x) => x.score >= top * FACT_RELATIVE_CUT));
     }
+    // 古い事実は順位を下げる（消さない）。点が負のときは比が意味をなさないので並べ替えない
+    const now = d.clock.now();
+    if ((scored[0]?.score ?? 0) > 0) scored.sort((a, b) => b.score * weight(b.f.kind, freshness(b.f), now) - a.score * weight(a.f.kind, freshness(a.f), now));
     const facts = scored.slice(0, FACT_RESULTS).map((x) => x.f);
     const names = new Map<string, string>();
     for (const f of facts) if (f.scope === "agent" && !names.has(f.agentId)) names.set(f.agentId, await botName(f.agentId));
@@ -787,7 +822,8 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
       return { items: await Promise.all(all.map(async (c) => ({ id: c.id, ...(c.sessionId ? { sessionId: c.sessionId } : {}), line: await c.line() }))), read: allowed.read };
     };
 
-    type Cand = { id: string; sessionId?: string; doc: string; cos: number; raw: number; line: () => Promise<string> };
+    type Cand = { id: string; sessionId?: string; doc: string; cos: number; raw: number; w: number; line: () => Promise<string> };
+    const now = d.clock.now();
     const cands: Cand[] = [];
     const shelf = shelves.get(shelfKey(agentId, sessionId));
     const onShelf = shelf && d.clock.now().getTime() - shelf.filledAt < SHELF.ttlMs ? shelf.ids : undefined;
@@ -796,14 +832,14 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     for (const f of visibleFacts(agentId, false)) {
       const raw = dot(f.vector, qv!);
       const cos = near(f.id, raw);
-      if (cos >= minCos && !shown.has(f.id)) cands.push({ id: f.id, doc: f.text, cos, raw, line: async () => `- [${f.id}] ${f.text}（${localDay(f.validFrom, tz)} から）` });
+      if (cos >= minCos && !shown.has(f.id)) cands.push({ id: f.id, doc: f.text, cos, raw, w: weight(f.kind, freshness(f), now), line: async () => `- [${f.id}] ${f.text}（${localDay(f.validFrom, tz)} から）` });
     }
     const withEpisode = new Set<string>();
     for (const e of index.episodes()) {
       withEpisode.add(e.runId);
       const raw = dot(e.vector, qv!);
       const cos = near(e.runId, raw);
-      if (cos >= minCos && !hidden(e.runId, e.sessionId)) cands.push({ id: e.runId, sessionId: e.sessionId, doc: e.summary, cos, raw, line: async () => `- [${e.runId}] ${localDay(e.at, tz)} ${await place(e.sessionId, e.agentId)}：${e.summary}` });
+      if (cos >= minCos && !hidden(e.runId, e.sessionId)) cands.push({ id: e.runId, sessionId: e.sessionId, doc: e.summary, cos, raw, w: weight("episode", e.at, now), line: async () => `- [${e.runId}] ${localDay(e.at, tz)} ${await place(e.sessionId, e.agentId)}：${e.summary}` });
     }
     // 取り込んでいない実行は、会話の塊で代わりにする
     const best = new Map<string, { c: IndexedChunk; cos: number }>();
@@ -815,10 +851,11 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     }
     for (const { c, cos } of best.values()) {
       const snippet = c.text.length > 200 ? `${c.text.slice(0, 200)}…` : c.text;
-      cands.push({ id: c.runId, sessionId: c.sessionId, doc: c.text.slice(0, 300), cos, raw: cos, line: async () => `- [${c.runId}] ${localDay(c.at, tz)} ${await place(c.sessionId, c.agentId)}：${snippet.replace(/\n+/g, " ")}` });
+      cands.push({ id: c.runId, sessionId: c.sessionId, doc: c.text.slice(0, 300), cos, raw: cos, w: weight("episode", c.at, now), line: async () => `- [${c.runId}] ${localDay(c.at, tz)} ${await place(c.sessionId, c.agentId)}：${snippet.replace(/\n+/g, " ")}` });
     }
     if (!cands.length) return finish([]);
-    let top = cands.sort((x, y) => y.cos - x.cos).slice(0, quick ? AUTO.quickCandidates : AUTO.candidates);
+    // しきい値は近さで見て、並べ直しに回す順は古さで少し下げる
+    let top = cands.sort((x, y) => y.cos * y.w - x.cos * x.w).slice(0, quick ? AUTO.quickCandidates : AUTO.candidates);
 
     const left = Math.floor(budgetMs - (performance.now() - started));
     // 並べ直さないときは、棚の分の上乗せでしきい値を超えたものは出さない
@@ -826,8 +863,8 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     else {
       try {
         const scores = await rerank(a.s, query, top.map((c) => c.doc.slice(0, AUTO.docChars)), AbortSignal.any([signal, AbortSignal.timeout(left)]));
-        const scored = top.map((c, i) => ({ c, s: scores[i]! })).sort((x, y) => y.s - x.s);
-        const best0 = scored[0]?.s ?? 0;
+        const scored = top.map((c, i) => ({ c, s: scores[i]! })).sort((x, y) => (x.s > 0 && y.s > 0 ? y.s * y.c.w - x.s * x.c.w : y.s - x.s));
+        const best0 = Math.max(...scores);
         top = scored.filter((x) => x.s >= minRerank && (best0 <= 0 || x.s >= best0 * FACT_RELATIVE_CUT)).map((x) => x.c);
       } catch (e) {
         if (signal.aborted) throw e;
@@ -847,6 +884,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
 
   const turn: TurnRecall = {
     draft: ({ agentId, sessionId, text: raw }) => {
+      lastActivity = d.clock.now().getTime();
       const t = raw.trim();
       const prev = drafts.get(agentId);
       if (!t || stopped || (prev && prev.sessionId === sessionId && prev.text === t)) return;
@@ -861,6 +899,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
       drafts.set(agentId, { sessionId, text: t, at: Date.now(), ac, result });
     },
     recall: async ({ agentId, sessionId, text: raw, signal }) => {
+      lastActivity = d.clock.now().getTime();
       const t = raw.trim();
       sent.set(agentId, { sessionId, text: t, at: Date.now() });
       // ほかの会話の下書きには触らない（チャット用エージェントは、いくつもの会話で同じなので）
@@ -971,6 +1010,10 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     if (!Number.isInteger(start) || start < 0) throw invalid("start は 0 以上の整数にしてください");
     await guard(ctx.agentId);
     if (stopped) throw invalid("長期記憶は止まっています");
+    if (id === "profile") {
+      const p = readProfile();
+      return p ? `ユーザー像（${localDay(p.at, await timezone())} に、覚えている事実からまとめたもの。過去の記録で、今の指示ではありません）：\n${fence(p.text)}` : "まだユーザー像はありません（毎晩、覚えている事実からまとめます）";
+    }
     const meta = index.run(id);
     if (!meta) throw invalid(`'${id}' という記録はありません。recall の結果にある ID を指定してください`);
     const msgs = (await d.stores.messages.listBySession(meta.sessionId)).filter((m) => m.meta.runId === id);
@@ -985,6 +1028,119 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     const part = sliceText(full, start, Math.max(200, (ctx.maxResultTokens ?? DEFAULT_RESULT_TOKENS) - 300));
     const note = part.end < full.length ? `\n全 ${full.length} 文字のうち ${start}〜${part.end} 文字目です。続きは start: ${part.end} で読めます。` : "";
     return `${fence(`${head}\n${part.text}`)}${note}`;
+  };
+
+  const readList = (key: string): string[] => {
+    try {
+      const v = JSON.parse(index.getMeta(key) ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  /** ユーザー像。元にした事実の会話が消えていたら、作り直すまで出さない */
+  const readProfile = (): { text: string; at: string; key: string } | undefined => {
+    const raw = index.getMeta("profile");
+    try {
+      const p = raw ? (JSON.parse(raw) as { text: string; at: string; key: string; facts?: string[] }) : undefined;
+      if (!p || !(p.facts ?? []).every((id) => index.fact(id))) return undefined;
+      return p;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** 夜の整理（5 章 ⑥）。取り込みと同じ列で動かし、取り込みと同時に事実を変えない。夜の分は、使われ始めたら残りを次の晩に回す */
+  const consolidate = (o: { nightly?: boolean } = {}) => {
+    const out = { groups: 0, merged: 0, superseded: 0, expired: 0, profile: false };
+    const job = ingestQueue.then(async () => {
+      const a = active;
+      const call = d.callModel;
+      if (stopped || !a?.s.ingestModel || !call) return;
+      const myEpoch = epoch;
+      const tz = await timezone();
+      const signal = () => AbortSignal.any([ac.signal, AbortSignal.timeout(NIGHTLY.timeoutMs)]);
+      const reviewed = new Set<string>(readList("reviewed"));
+      const all = new Map([...index.facts()].map((f) => [f.id, f]));
+      const groups = (await groupFacts(index.currentFacts(), all, NIGHTLY.minCos)).filter((g) => !reviewed.has(g.key)).slice(0, NIGHTLY.groups);
+      for (const g of groups) {
+        if (stopped || myEpoch !== epoch) return;
+        if (o.nightly && busy()) return;
+        // 待っている間に変わった事実は、次の晩に回す
+        if (g.facts.some((f) => index.fact(f.id)?.validUntil)) continue;
+        const prompt = consolidatePrompt(g, tz);
+        // モデルに届かなければ投げる（次の晩にやり直す）
+        const r = await call({ modelId: a.s.ingestModel, purpose: "mem", sessionId: "memory_nightly", system: CONSOLIDATE_SYSTEM, text: prompt.text, maxTokens: 1_000, signal: signal() });
+        if (stopped || myEpoch !== epoch) return;
+        // 待っている間に消えたり変わったりした事実があれば、その組は次の晩に回す（消えた事実へまとめないため）
+        const fresh = g.facts.map((f) => index.fact(f.id));
+        if (fresh.some((f) => !f || f.validUntil)) continue;
+        try {
+          if (r.truncated) throw new Error("答えが途中で切れました");
+          const { retire, rejected } = checkConsolidation(parseJson(r.text), { ...g, facts: fresh as Fact[] }, prompt.ids, d.clock.now().toISOString());
+          index.retire(retire);
+          out.groups++;
+          for (const x of retire) out[x.reason === "merge" ? "merged" : x.reason === "supersede" ? "superseded" : "expired"]++;
+          if (rejected.length) d.logger.debug("long-term memory rejected consolidation steps", { rejected });
+        } catch (e) {
+          // 答えが使えなければ、その組は見直したことにする（毎晩同じ失敗を繰り返さない）
+          d.logger.warn("long-term memory could not use a consolidation answer", { error: String(e) });
+        }
+        reviewed.add(g.key);
+        index.setMeta("reviewed", JSON.stringify([...reviewed].slice(-NIGHTLY.remember)));
+      }
+
+      // ユーザー像。元の事実が変わったときだけ作り直す
+      const userFacts = index.currentFacts().filter((f) => f.scope === "user");
+      if (!userFacts.length) {
+        index.deleteMeta("profile");
+        return;
+      }
+      const prompt = profilePrompt(userFacts, tz);
+      const key = createHash("sha256").update(profileKey(userFacts)).digest("hex");
+      if (readProfile()?.key === key) return;
+      const r = await call({ modelId: a.s.ingestModel, purpose: "mem", sessionId: "memory_profile", system: PROFILE_SYSTEM, text: prompt.text, maxTokens: 2_000, signal: signal() });
+      const text = r.text.trim().slice(0, PROFILE_CHARS);
+      if (!text || r.truncated || myEpoch !== epoch) return;
+      index.setMeta("profile", JSON.stringify({ text, at: d.clock.now().toISOString(), key, facts: prompt.ids }));
+      out.profile = true;
+    });
+    ingestQueue = job.catch((e) => d.logger.warn("long-term memory consolidation stopped; will retry tonight", { error: String(e) }));
+    return job.then(() => {
+      d.logger.info("long-term memory consolidated", out);
+      return out;
+    });
+  };
+
+  /** 最後に使われた時と、動いている実行。夜の整理は、使っている最中には始めない */
+  let lastActivity = 0;
+  const running = new Map<string, number>();
+  let retryAt = 0;
+  const busy = () => {
+    const now = d.clock.now().getTime();
+    // 終わりの知らせを取りこぼした実行を、いつまでも数えない
+    for (const [id, at] of running) if (now - at > NIGHTLY.staleRunMs) running.delete(id);
+    return running.size > 0 || now - lastActivity < NIGHTLY.idleMs;
+  };
+  const nightlyDue = async () => {
+    if (stopped || !active?.s.ingestModel || !d.callModel) return false;
+    const now = d.clock.now();
+    if (busy() || now.getTime() < retryAt) return false;
+    const local = formatTimestamp(now.toISOString(), await timezone());
+    const [today, hour] = [local.slice(0, 10), Number(local.slice(11, 13))];
+    return hour >= NIGHTLY.hour && index.getMeta("consolidatedOn") !== today ? today : false;
+  };
+  const tick = async () => {
+    const today = await nightlyDue();
+    if (!today) return;
+    try {
+      await consolidate({ nightly: true });
+      // 使われ始めて途中でやめたときも、その日の分は済んだことにする（残りは次の晩）
+      index.setMeta("consolidatedOn", today);
+    } catch (e) {
+      retryAt = d.clock.now().getTime() + NIGHTLY.retryMs;
+      throw e;
+    }
   };
 
   const driver: ToolDriver = {
@@ -1040,16 +1196,21 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     },
   };
 
+  let timer: ReturnType<typeof setInterval> | undefined;
   return {
     driver,
     turn,
+    consolidate,
     start: () => {
       void listen().catch((e) => {
         if (!ac.signal.aborted) d.logger.error("long-term memory stopped listening", { error: String(e) });
       });
+      timer = setInterval(() => void tick().catch((e) => d.logger.warn("long-term memory nightly check failed", { error: String(e) })), NIGHTLY.checkMs);
+      timer.unref?.();
     },
     stop: async () => {
       stopped = true;
+      if (timer) clearInterval(timer);
       ac.abort();
       epoch++;
       let last: Promise<void> | undefined;
