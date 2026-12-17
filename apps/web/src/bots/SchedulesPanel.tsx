@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { ChevronRight, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, ApiError, type BotView, type ScheduleRunView, type ScheduleView } from "../lib/api";
 import { dayNames, fromForm, runLabel, scheduleIdOf, toForm, whenLabel, type WhenKind } from "../lib/schedule";
 import { useApp } from "../lib/store";
+import { AppHostContext } from "../chat/appContext";
 import { Badge, Button, Checkbox, cx, Field, Input, Modal, Select, Textarea } from "../components/ui";
 
 const POLL_MS = 5_000;
@@ -303,6 +304,7 @@ export function SchedulesPanel({ bot, onClose }: { bot: BotView; onClose(): void
 /** Bot が予定を登録した結果のカードに添える、今の予定の様子 */
 export function SavedSchedule({ result }: { result: string }) {
   const { onEvent, report } = useApp();
+  const host = useContext(AppHostContext);
   const [s, setS] = useState<ScheduleView>();
   const id = scheduleIdOf(result);
   const load = useCallback(() => {
@@ -320,6 +322,8 @@ export function SavedSchedule({ result }: { result: string }) {
       off();
     };
   }, [load, onEvent]);
+  // 後から読み込んで高さが変わるので、末尾を見ていれば追いかけてもらう
+  useLayoutEffect(() => host?.resized(), [host, s]);
   // 1 回だけの予定は、ほとんどが知らせるだけなので、ここでは聞かない（予定の画面で確認できる）
   if (!s || s.instructionBy !== "bot" || s.when.type === "once") return null;
   const changed = () => {
