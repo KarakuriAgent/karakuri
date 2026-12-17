@@ -194,6 +194,22 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET | `/v1/runs/:runId/events` | 実行イベントの SSE 再購読（終了後 5 分間はリプレイ可能） |
 | GET | `/v1/events` | 全チャット共通の SSE |
 
+### 外部プラグイン
+
+設計は [docs/plugins.md](plugins.md) を参照してください。
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/v1/plugins` | 導入済みプラグインの一覧（状態・権限・登録したもの・UI・設定・エラー） |
+| POST | `/v1/plugins` | 導入してその場で動かす。`multipart/form-data` の `file`（ZIP、20 MB まで）と `replace`、または JSON の `{"gitUrl","ref"?,"replace"?}`。同じ ID があれば `replace` なしで 409 |
+| PUT / DELETE | `/v1/plugins/:id` | `{"enabled"?,"denyCapabilities"?,"allowedBots"?}` の変更とその場での反映・削除（データ・秘密も消す） |
+| PUT | `/v1/plugins/:id/settings` | `{"values"?,"secrets"?}` プラグイン自身の設定と秘密（`null` で削除） |
+| POST | `/v1/plugins/:id/update` | Git から入れたものを最新にする。新しい版が動かなければ前の版に戻して 400 |
+| GET | `/v1/plugins/:id/logs` | 直近 200 行のログ |
+| ALL | `/v1/plugins/:id/api/*` | プラグイン独自の API（ログイン必須） |
+| ALL | `/webhooks/plugins/:id/*` | プラグイン独自の公開 API（ログイン不要。本文の上限あり） |
+| GET | `/plugin-ui/:id/*` | プラグインの画面のファイル（ログイン必須、sandbox の CSP 付き） |
+
 ## SSE と実行の独立性
 
 実行は HTTP 接続から独立しています。SSE が途中で切れても実行は最後まで走り、結果は DB に保存されます。同じセッションで同時に実行できるのは 1 本までで、チャット（`/v1/sessions`）の 2 本目は `409`（`busy`）になります。

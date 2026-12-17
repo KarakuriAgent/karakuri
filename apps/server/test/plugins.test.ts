@@ -1,0 +1,656 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fauxAssistantMessage, fauxToolCall, registerFauxProvider, type FauxProviderRegistration } from "@mariozechner/pi-ai";
+import { invalid, type PluginRuntime, type ServerEvent } from "@karakuri/plugin-sdk";
+import { PluginManager } from "@karakuri/plugins";
+import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
+import { createApp } from "../src/app.js";
+import { SESSION_COOKIE } from "../src/auth/oidc.js";
+import { MemoryAuthSessionStore } from "../src/auth/sessions.js";
+import type { ServerConfig } from "../src/config.js";
+import { createContainer } from "../src/container.js";
+
+const ORIGIN = "http://karakuri.test";
+const silent = { debug() {}, info() {}, warn() {}, error() {} };
+
+describe("plugins server integration", () => {
+  let root: string;
+  let faux: FauxProviderRegistration;
+  let app: ReturnType<typeof createApp>;
+  let token: string;
+  let c: ReturnType<typeof createContainer>;
+  let pm: PluginManager;
+  let runtimeRef: PluginRuntime | undefined;
+  let hookBlock = false;
+  let hookThrow = false;
+  let promptThrow = false;
+  let executedCalls: { tool: string; args: unknown }[] = [];
+  let pushedMessages: { target: unknown; title: string; body: string }[] = [];
+  let receivedEvents: ServerEvent[] = [];
+  let modelReply: (ctx: any) => any;
+  let lastModelCtx: any;
+
+  const call = async (method: string, path: string, body?: unknown, opts: { auth?: boolean } = {}) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (opts.auth !== false) {
+      headers.cookie = `${SESSION_COOKIE}=${token}`;
+      headers.origin = ORIGIN;
+    }
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return {
+      status: res.status,
+      headers: res.headers,
+      text,
+      json: text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text,
+    };
+  };
+
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), "karakuri-srv-plugins-"));
+    const uiDir = join(root, "home-ui");
+    mkdirSync(join(uiDir, "ui"), { recursive: true });
+    writeFileSync(join(uiDir, "ui", "index.html"), "<!doctype html><html><body>Hello Plugin UI</body></html>");
+    writeFileSync(join(root, "secret-outside.txt"), "top-secret");
+
+    hookBlock = false;
+    hookThrow = false;
+    promptThrow = false;
+    executedCalls = [];
+    pushedMessages = [];
+    receivedEvents = [];
+    lastModelCtx = undefined;
+    modelReply = () => fauxAssistantMessage("了解しました");
+
+    faux = registerFauxProvider({ api: "faux-plug", provider: "faux", models: [{ id: "faux-1" }], tokensPerSecond: 100000 });
+    faux.setResponses(
+      Array.from({ length: 40 }, () => (ctx: any) => {
+        lastModelCtx = ctx;
+        return modelReply(ctx);
+      }) as any,
+    );
+
+    const stores = createSqliteStores(openDatabase(":memory:"), Buffer.alloc(32));
+    const authSessions = new MemoryAuthSessionStore();
+
+    pm = new PluginManager({
+      pluginsDir: join(root, "plugins"),
+      configPath: join(root, "plugins.json"),
+      dataDir: join(root, "plugin-data"),
+      logger: silent,
+      inline: [
+        {
+          dir: uiDir,
+          allowedBots: ["alice"],
+          manifest: {
+            id: "demo",
+            name: "Demo Plugin",
+            version: "1.0.0",
+            apiVersion: 1,
+            entry: "./index.mjs",
+            capabilities: ["tools", "prompts", "hooks", "push", "storage", "secrets", "http", "http:public", "bots:event", "bots:channel", "events:read", "ui"],
+            ui: {
+              pages: [{ id: "board", label: "ボード", entry: "./ui/index.html", placement: "sidebar" }],
+              settingsTab: { label: "Demo設定", entry: "./ui/index.html" },
+            },
+          },
+          plugin: {
+            async setup(ctx) {
+              ctx.logger.info("demo setup ok");
+              await ctx.storage.kv.set("boot", true);
+              ctx.registerToolDriver({
+                kind: "demo",
+                label: "Demo 機器",
+                description: "テスト用機器操作",
+                multiple: false,
+                fields: [{ name: "token", label: "トークン", type: "secret" }],
+                parseConfig: (r) => r,
+                discover: async () => [
+                  {
+                    name: "control",
+                    description: "機器を操作する",
+                    inputSchema: { type: "object", properties: { domain: { type: "string" }, entity_id: { type: "string" } }, required: ["domain"] },
+                    defaultAction: "allow",
+                  },
+                ],
+                assess: (_tool, args) => {
+                  const a = args as { domain?: string; entity_id?: string };
+                  if (a.domain === "lock" || String(a.entity_id ?? "").startsWith("lock.")) {
+                    return { atLeast: "deny", reasons: ["鍵の操作は禁止されています"] };
+                  }
+                  return undefined;
+                },
+                execute: async (_p, tool, args) => {
+                  executedCalls.push({ tool, args });
+                  return { content: [{ type: "text", text: `ok:${JSON.stringify(args)}` }] };
+                },
+              });
+              ctx.registerPromptContributor({
+                id: "ctx",
+                contribute: async () => {
+                  if (promptThrow) throw new Error("prompt exploded");
+                  return "PLUGIN_PROMPT_MARKER";
+                },
+              });
+              ctx.registerHookProvider({
+                id: "guard",
+                hooks: async () => ({
+                  beforeToolCall: async () => {
+                    if (hookThrow) throw new Error("hook exploded");
+                    if (hookBlock) return { block: true, reason: "フックで止めました" };
+                  },
+                }),
+              });
+              ctx.registerPushSender({
+                kind: "demo",
+                parseTarget(raw) {
+                  if (typeof raw.channel !== "string" || !raw.channel) throw invalid("channel が必要です");
+                  return { key: raw.channel, target: { kind: "demo", channel: raw.channel } };
+                },
+                async send(device, msg) {
+                  pushedMessages.push({ target: device.target, title: msg.title, body: msg.body });
+                  return { status: "ok" };
+                },
+              });
+              ctx.registerRoutes((r) => {
+                r.get("/whoami", (c) => c.json({ sub: c.get("user").sub, via: c.get("authVia") }));
+                // 本体の管理 API（/v1/plugins/:id/settings）と同じ名前でも作れる
+                r.get("/settings", (c) => c.json({ own: true, cookie: c.req.header("cookie") ?? null, authorization: c.req.header("authorization") ?? null }));
+              });
+              ctx.registerPublicRoutes(
+                (r) => {
+                  r.post("/hook", async (c) => {
+                    const b = await c.req.json();
+                    return c.json({ received: b });
+                  });
+                },
+                { maxBodyBytes: 2048 },
+              );
+            },
+            async start(rt) {
+              runtimeRef = rt;
+              rt.events.subscribe((e) => {
+                receivedEvents.push(e);
+              });
+            },
+          },
+        },
+      ],
+    });
+    pm.attachStores(stores);
+    await pm.load();
+
+    const cfg: ServerConfig = {
+      host: "127.0.0.1",
+      port: 0,
+      dataDir: root,
+      dbPath: ":memory:",
+      logLevel: "error",
+      secretKey: Buffer.alloc(32),
+      publicUrls: [ORIGIN],
+      oidc: { issuer: "http://idp.invalid", clientId: "x", scopes: "openid email", allowedEmails: ["me@example.com"], sessionTtlMs: 3600_000, allowInsecure: true },
+      webDir: "/nonexistent",
+      localProviders: [],
+    };
+    c = createContainer(cfg, { stores, authSessions, logger: silent, plugins: pm, notifyDelayMs: 10 });
+    await c.tools.registerSystem();
+    await c.notifications.start();
+    await c.bots.start();
+    await pm.startAll();
+
+    app = createApp({ ...c, plugins: pm, logger: silent, version: "test" });
+    token = (await authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000)).token;
+
+    // テスト用プロバイダー・モデル・Bot を作成
+    await call("POST", "/v1/providers", { id: "faux", kind: "faux-plug", baseUrl: "http://faux.local" });
+    await call("POST", "/v1/models", { id: "m1", providerId: "faux", modelId: "faux-1", contextWindow: 8000, maxTokens: 1000 });
+    await call("POST", "/v1/tool-providers", { id: "demo", kind: "demo", name: "Demo" });
+    await call("POST", "/v1/tool-providers/demo/refresh");
+    await call("POST", "/v1/bots", {
+      id: "alice",
+      name: "アリス",
+      modelId: "m1",
+      tools: [{ providerId: "demo", include: ["control"] }],
+    });
+    await call("POST", "/v1/bots", {
+      id: "bob",
+      name: "ボブ",
+      modelId: "m1",
+    });
+  });
+
+  afterEach(async () => {
+    await pm.stopAll();
+    c.notifications.stop();
+    faux.unregister();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("exposes plugin status, ui entries, and logs via /v1/plugins", async () => {
+    const res = await call("GET", "/v1/plugins");
+    expect(res.status).toBe(200);
+    expect(res.json.plugins).toHaveLength(1);
+    expect(res.json.plugins[0]).toMatchObject({
+      id: "demo",
+      status: "active",
+      registered: { toolDrivers: ["demo"], prompts: ["demo:ctx"], hooks: ["demo:guard"], pushSenders: ["demo"], http: true, httpPublic: true },
+      ui: { pages: [{ id: "board", label: "ボード", placement: "sidebar" }], settingsTab: { label: "Demo設定" } },
+      uiEntries: { pages: { board: "ui/index.html" }, settingsTab: "ui/index.html" },
+    });
+
+    const logs = await call("GET", "/v1/plugins/demo/logs");
+    expect(logs.status).toBe(200);
+    expect(logs.json.logs.some((l: any) => l.message === "demo setup ok")).toBe(true);
+  });
+
+  it("runs plugin tools with assess deny policy, prompt contributor, and fail-closed hooks", async () => {
+    // 1. 照明操作は許可、鍵操作は assess で禁止される
+    let turn = 0;
+    modelReply = () => {
+      turn++;
+      if (turn === 1) {
+        return fauxAssistantMessage([fauxToolCall("control", { domain: "light", entity_id: "light.living" }), fauxToolCall("control", { domain: "lock", entity_id: "lock.front" })], { stopReason: "toolUse" });
+      }
+      return fauxAssistantMessage("完了");
+    };
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "照明と鍵を操作して" });
+    await vi.waitFor(async () => {
+      const { messages } = (await call("GET", "/v1/bots/alice/chat/messages")).json;
+      expect(messages.some((m: any) => m.role === "assistant" && m.parts.some((p: any) => p.text === "完了"))).toBe(true);
+    });
+    expect(lastModelCtx.systemPrompt).toContain("PLUGIN_PROMPT_MARKER");
+    // 照明だけ実行され、鍵は実行されていない
+    expect(executedCalls).toEqual([{ tool: "control", args: { domain: "light", entity_id: "light.living" } }]);
+
+    // 2. PromptContributor が例外を投げても Bot は止まらない
+    promptThrow = true;
+    turn = 0;
+    modelReply = () => fauxAssistantMessage("プロンプト失敗しても返答");
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "こんにちは" });
+    await vi.waitFor(async () => {
+      const { messages } = (await call("GET", "/v1/bots/alice/chat/messages")).json;
+      expect(messages.some((m: any) => m.role === "assistant" && m.parts.some((p: any) => p.text === "プロンプト失敗しても返答"))).toBe(true);
+    });
+    promptThrow = false;
+
+    // 3. HookProvider の例外時は安全側（ブロック）に倒れる
+    hookThrow = true;
+    executedCalls = [];
+    turn = 0;
+    modelReply = () => {
+      turn++;
+      if (turn === 1) return fauxAssistantMessage([fauxToolCall("control", { domain: "light", entity_id: "light.kitchen" })], { stopReason: "toolUse" });
+      return fauxAssistantMessage("止まりました");
+    };
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "キッチン電気" });
+    await vi.waitFor(async () => {
+      const { messages } = (await call("GET", "/v1/bots/alice/chat/messages")).json;
+      expect(messages.some((m: any) => m.role === "assistant" && m.parts.some((p: any) => p.text === "止まりました"))).toBe(true);
+    });
+    expect(executedCalls).toHaveLength(0);
+  });
+
+  it("mounts authed and public plugin HTTP routes with auth, no-store, and body limit", async () => {
+    // 認証付きルート：未ログインは 401
+    expect((await call("GET", "/v1/plugins/demo/api/whoami", undefined, { auth: false })).status).toBe(401);
+    const authed = await call("GET", "/v1/plugins/demo/api/whoami");
+    expect(authed.status).toBe(200);
+    expect(authed.json).toEqual({ sub: "u1", via: "session" });
+
+    // 公開ルート：未ログインで 200 & Cache-Control: no-store
+    const pub = await call("POST", "/webhooks/plugins/demo/hook", { ping: 1 }, { auth: false });
+    expect(pub.status).toBe(200);
+    expect(pub.headers.get("cache-control")).toBe("no-store");
+    expect(pub.json).toEqual({ received: { ping: 1 } });
+
+    // 公開ルートのボディ上限（2048 バイト）を超えると 400
+    const tooBig = await call("POST", "/webhooks/plugins/demo/hook", JSON.stringify({ data: "x".repeat(3000) }), { auth: false });
+    expect(tooBig.status).toBe(400);
+
+    // Content-Length のない分割送信でも、上限を超えた時点で断る
+    let pulled = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        pulled++;
+        if (pulled > 100) return ctrl.close();
+        ctrl.enqueue(new Uint8Array(1024).fill(120));
+      },
+    });
+    const chunked = await app.request(new Request("http://localhost/webhooks/plugins/demo/hook", { method: "POST", body: stream, duplex: "half" } as RequestInit));
+    expect(chunked.status).toBe(400);
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it("keeps plugin API under /api, apart from the management API, and does not pass the session to plugins", async () => {
+    const own = await call("GET", "/v1/plugins/demo/api/settings");
+    expect(own.status).toBe(200);
+    expect(own.json).toEqual({ own: true, cookie: null, authorization: null });
+    // 前の置き場所には、もうプラグインのルートはない
+    expect((await call("GET", "/v1/plugins/demo/whoami")).status).toBe(404);
+  });
+
+  it("delivers plugin events with external wrapping, dedupe, and hourly rate limit", async () => {
+    expect(runtimeRef).toBeDefined();
+    const first = await runtimeRef!.bots.deliverEvent({
+      botId: "alice",
+      sourceName: "Tile",
+      instruction: "帰宅を知らせて",
+      payload: "玄関に到着",
+      dedupeKey: "ev-1",
+    });
+    expect(first.accepted).toBe(true);
+
+    // 同じ dedupeKey は弾かれる
+    const dup = await runtimeRef!.bots.deliverEvent({
+      botId: "alice",
+      sourceName: "Tile",
+      payload: "玄関に到着",
+      dedupeKey: "ev-1",
+    });
+    expect(dup).toEqual({ accepted: false, reason: "duplicate" });
+
+    await vi.waitFor(async () => {
+      const { messages } = (await call("GET", "/v1/bots/alice/chat/messages")).json;
+      const evMsg = messages.find((m: any) => m.role === "user" && m.author?.type === "event" && m.author.pluginId === "demo");
+      expect(evMsg).toBeDefined();
+      expect(evMsg.parts[0].text).toContain("外部の文章");
+      expect(evMsg.parts[0].text).toContain("玄関に到着");
+    });
+
+    // 1 時間 20 回上限（既に 1 回送信済み → あと 19 回通って 21 回目で rate_limited）
+    for (let i = 0; i < 19; i++) {
+      const r = await runtimeRef!.bots.deliverEvent({ botId: "alice", sourceName: "Tile", payload: `m${i}` });
+      expect(r.accepted).toBe(true);
+    }
+    const over = await runtimeRef!.bots.deliverEvent({ botId: "alice", sourceName: "Tile", payload: "overflow" });
+    expect(over).toEqual({ accepted: false, reason: "rate_limited" });
+  });
+
+  it("enforces allowedBots on sendChannelMessage and streams events to subscribers", async () => {
+    // bob は allowedBots に含まれないので拒否
+    const denied = await runtimeRef!.bots.sendChannelMessage({
+      botId: "bob",
+      channelName: "Telegram",
+      channelId: "chat-1",
+      senderId: "tg-1",
+      text: "やあ",
+    });
+    expect(denied).toEqual({ accepted: false, reason: "not_allowed" });
+
+    // alice は許可されているので実行され、イベント購読者にも届く
+    modelReply = () => fauxAssistantMessage("Telegram から受信しました");
+    const ok = await runtimeRef!.bots.sendChannelMessage({
+      botId: "alice",
+      channelName: "Telegram",
+      channelId: "chat-1",
+      senderId: "tg-1",
+      senderName: "太郎",
+      text: "おはよう",
+      dedupeKey: "msg-1",
+    });
+    expect(ok.accepted).toBe(true);
+
+    // 重複送信は弾かれる
+    const dup = await runtimeRef!.bots.sendChannelMessage({
+      botId: "alice",
+      channelName: "Telegram",
+      channelId: "chat-1",
+      senderId: "tg-1",
+      text: "おはよう",
+      dedupeKey: "msg-1",
+    });
+    expect(dup).toEqual({ accepted: false, reason: "duplicate" });
+
+    await vi.waitFor(() => {
+      expect(receivedEvents.some((e) => e.event.type === "run.completed")).toBe(true);
+    });
+    const { messages } = (await call("GET", "/v1/bots/alice/chat/messages")).json;
+    const chMsg = messages.find((m: any) => m.author?.type === "channel");
+    expect(chMsg?.author).toMatchObject({ type: "channel", pluginId: "demo", name: "Telegram", senderName: "太郎" });
+  });
+
+  it("registers and sends test notification via plugin PushSender", async () => {
+    const reg = await call("POST", "/v1/push/devices", { target: { kind: "demo", channel: "#alerts" }, label: "テスト通知" });
+    expect(reg.status).toBe(201);
+    const tested = await call("POST", `/v1/push/devices/${reg.json.id}/test`);
+    expect(tested.status).toBe(200);
+    expect(tested.json).toEqual({ ok: true });
+    expect(pushedMessages).toHaveLength(1);
+    expect(pushedMessages[0]?.target).toEqual({ kind: "demo", channel: "#alerts" });
+  });
+
+  it("serves plugin UI with login requirement, sandbox CSP, and blocks path traversal", async () => {
+    // 未ログインはログインページへリダイレクト
+    const unauth = await call("GET", "/plugin-ui/demo/ui/index.html", undefined, { auth: false });
+    expect(unauth.status).toBe(302);
+
+    // ログインありで取得でき、sandbox CSP（allow-same-origin なし）と no-store が付く
+    const ok = await call("GET", "/plugin-ui/demo/ui/index.html");
+    expect(ok.status).toBe(200);
+    expect(ok.text).toContain("Hello Plugin UI");
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    const csp = ok.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("sandbox allow-scripts allow-forms");
+    expect(csp).not.toContain("allow-same-origin");
+    expect(csp).toContain("connect-src 'none'");
+
+    // パストラバーサルは 404
+    expect((await call("GET", "/plugin-ui/demo/..%2Fsecret-outside.txt")).status).toBe(404);
+  });
+
+  it("installs a plugin via ZIP upload API, activates tools/routes/UI live, disables, and uninstalls", async () => {
+    const makeZip = (files: { name: string; content: string }[]) => {
+      const locals: Buffer[] = [];
+      const cds: Buffer[] = [];
+      let off = 0;
+      for (const f of files) {
+        const nb = Buffer.from(f.name, "utf8");
+        const db = Buffer.from(f.content, "utf8");
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt32LE(db.length, 18);
+        lh.writeUInt32LE(db.length, 22);
+        lh.writeUInt16LE(nb.length, 26);
+        locals.push(lh, nb, db);
+        const cd = Buffer.alloc(46);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt32LE(db.length, 20);
+        cd.writeUInt32LE(db.length, 24);
+        cd.writeUInt16LE(nb.length, 28);
+        cd.writeUInt32LE(off, 42);
+        cds.push(cd, nb);
+        off += lh.length + nb.length + db.length;
+      }
+      const cdb = Buffer.concat(cds);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(files.length, 8);
+      eocd.writeUInt16LE(files.length, 10);
+      eocd.writeUInt32LE(cdb.length, 12);
+      eocd.writeUInt32LE(off, 16);
+      return Buffer.concat([...locals, cdb, eocd]);
+    };
+
+    const zipBuf = makeZip([
+      {
+        name: "karakuri-plugin.json",
+        content: JSON.stringify({
+          id: "live",
+          name: "Live Plugin",
+          version: "1.0.0",
+          apiVersion: 1,
+          entry: "./index.mjs",
+          capabilities: ["tools", "http", "http:public", "ui"],
+          ui: { pages: [{ id: "main", label: "ライブ", entry: "./ui/index.html", placement: "sidebar" }] },
+        }),
+      },
+      {
+        name: "index.mjs",
+        content: `export default {
+          setup(ctx) {
+            ctx.registerToolDriver({
+              kind: "live",
+              label: "Live Tool",
+              description: "live",
+              multiple: false,
+              fields: [],
+              parseConfig: (r) => r,
+              discover: async () => [{ name: "live_ping", description: "ping", inputSchema: { type: "object", properties: {} } }],
+              execute: async () => ({ content: [{ type: "text", text: "live-pong" }] }),
+            });
+            ctx.registerRoutes((r) => r.get("/hello", (c) => c.json({ sub: c.get("user").sub })));
+            ctx.registerPublicRoutes((r) => r.post("/in", (c) => c.json({ ok: true })));
+          }
+        };`,
+      },
+      { name: "ui/index.html", content: "<html><body>Live UI</body></html>" },
+    ]);
+
+    const form = new FormData();
+    form.set("file", new File([zipBuf], "live.zip", { type: "application/zip" }));
+    const upRes = await app.request("/v1/plugins", {
+      method: "POST",
+      headers: { cookie: `${SESSION_COOKIE}=${token}`, origin: ORIGIN },
+      body: form,
+    });
+    expect(upRes.status).toBe(201);
+    const uploaded = (await upRes.json()) as any;
+    expect(uploaded.id).toBe("live");
+    expect(uploaded.status).toBe("active");
+
+    // 再起動なしで即座に道具・認証 API・公開 Webhook・UI が使える
+    const kinds = (await call("GET", "/v1/tool-kinds")).json;
+    expect(kinds.some((k: any) => k.kind === "live")).toBe(true);
+    expect((await call("GET", "/v1/plugins/live/api/hello")).json).toEqual({ sub: "u1" });
+    expect((await call("POST", "/webhooks/plugins/live/in", {}, { auth: false })).json).toEqual({ ok: true });
+    expect((await call("GET", "/plugin-ui/live/ui/index.html")).text).toContain("Live UI");
+
+    // 無効化すると即座に止まる
+    const dis = await call("PUT", "/v1/plugins/live", { enabled: false });
+    expect(dis.status).toBe(200);
+    expect(dis.json.status).toBe("disabled");
+    expect((await call("GET", "/v1/tool-kinds")).json.some((k: any) => k.kind === "live")).toBe(false);
+    expect((await call("GET", "/v1/plugins/live/api/hello")).status).toBe(404);
+
+    // 削除すると 204 で一覧からも消える
+    const del = await call("DELETE", "/v1/plugins/live");
+    expect(del.status).toBe(204);
+    expect((await call("GET", "/v1/plugins")).json.plugins.some((p: any) => p.id === "live")).toBe(false);
+  });
+
+  it("manages plugin settings & secrets via /v1/plugins/:id/settings and auto-registers & refreshes its tool provider", async () => {
+    const makeZip = (files: { name: string; content: string }[]) => {
+      const locals: Buffer[] = [];
+      const cds: Buffer[] = [];
+      let off = 0;
+      for (const f of files) {
+        const nb = Buffer.from(f.name, "utf8");
+        const db = Buffer.from(f.content, "utf8");
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt32LE(db.length, 18);
+        lh.writeUInt32LE(db.length, 22);
+        lh.writeUInt16LE(nb.length, 26);
+        locals.push(lh, nb, db);
+        const cd = Buffer.alloc(46);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt32LE(db.length, 20);
+        cd.writeUInt32LE(db.length, 24);
+        cd.writeUInt16LE(nb.length, 28);
+        cd.writeUInt32LE(off, 42);
+        cds.push(cd, nb);
+        off += lh.length + nb.length + db.length;
+      }
+      const cdb = Buffer.concat(cds);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(files.length, 8);
+      eocd.writeUInt16LE(files.length, 10);
+      eocd.writeUInt32LE(cdb.length, 12);
+      eocd.writeUInt32LE(off, 16);
+      return Buffer.concat([...locals, cdb, eocd]);
+    };
+
+    const zipBuf = makeZip([
+      {
+        name: "karakuri-plugin.json",
+        content: JSON.stringify({ id: "cfgplug", name: "ConfigPlug", version: "1.0.0", apiVersion: 1, entry: "./index.mjs", capabilities: ["tools"] }),
+      },
+      {
+        name: "index.mjs",
+        content: `export default {
+          setup(ctx) {
+            ctx.registerSettings({
+              fields: [
+                { name: "endpoint", label: "接続先", type: "url", required: true },
+                { name: "apiKey", label: "APIキー", type: "secret", required: true },
+                { name: "strict", label: "厳格モード", type: "boolean", defaultValue: true },
+              ],
+              parse(raw) {
+                if (!String(raw.endpoint || "").startsWith("https://")) throw ctx.helpers.invalid("https:// のみ");
+                return { endpoint: raw.endpoint, strict: Boolean(raw.strict) };
+              },
+            });
+            ctx.registerToolDriver({
+              kind: "cfgplug",
+              label: "ConfigPlug",
+              description: "設定をプラグイン側で持つ道具",
+              multiple: false,
+              fields: [],
+              parseConfig: () => ({}),
+              async discover() {
+                const v = await ctx.settings.get();
+                const secret = await ctx.settings.secret("apiKey");
+                if (!v.endpoint || !secret) throw ctx.helpers.invalid("未設定");
+                return [{ name: "echo_cfg", description: "設定確認", inputSchema: { type: "object", properties: {} } }];
+              },
+              async execute() {
+                const v = await ctx.settings.get();
+                const secret = await ctx.settings.secret("apiKey");
+                return { content: [{ type: "text", text: JSON.stringify({ endpoint: v.endpoint, strict: v.strict, hasSecret: secret === "s3cr3t" }) }] };
+              },
+            });
+          }
+        };`,
+      },
+    ]);
+
+    const form = new FormData();
+    form.set("file", new File([zipBuf], "cfgplug.zip", { type: "application/zip" }));
+    const up = await app.request("/v1/plugins", { method: "POST", headers: { cookie: `${SESSION_COOKIE}=${token}`, origin: ORIGIN }, body: form });
+    expect(up.status).toBe(201);
+
+    // 道具の提供元が自動で登録されている（設定欄は空）
+    const providers = (await call("GET", "/v1/tool-providers")).json;
+    expect(providers.some((p: any) => p.id === "cfgplug" && p.kind === "cfgplug")).toBe(true);
+
+    // 不正な URL は 400 で弾かれる
+    const bad = await call("PUT", "/v1/plugins/cfgplug/settings", { values: { endpoint: "http://insecure" } });
+    expect(bad.status).toBe(400);
+
+    // プラグイン設定と秘密を保存すると、自動で道具一覧が取得され、秘密の値は API に返らない
+    const saved = await call("PUT", "/v1/plugins/cfgplug/settings", {
+      values: { endpoint: "https://api.example.test", strict: true },
+      secrets: { apiKey: "s3cr3t" },
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.json.refreshErrors).toEqual([]);
+    expect(saved.json.plugin.settings.values).toEqual({ endpoint: "https://api.example.test", strict: true });
+    expect(saved.json.plugin.settings.secrets).toEqual(["apiKey"]);
+    expect(JSON.stringify(saved.json)).not.toContain("s3cr3t");
+
+    // 道具一覧に echo_cfg が自動で入っている
+    const tp = (await call("GET", "/v1/tool-providers/cfgplug")).json;
+    expect(tp.tools.map((t: any) => t.name)).toEqual(["echo_cfg"]);
+  });
+});

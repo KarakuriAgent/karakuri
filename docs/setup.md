@@ -153,6 +153,17 @@ Bot が常に見ているのは、名前と説明だけです。説明には「�
 ~/.karakuri/skills/.venv/bin/pip install openpyxl   # 必要なものを並べる
 ```
 
+## 外部プラグインを入れる
+
+設定の「プラグイン」で、ZIP をアップロードするか Git の URL（`https://`・`ssh://`・`git@...`）を入れると、その場で動き出します。Git から入れたものは、同じ画面から最新に更新できます。
+
+- 置き場所は `~/.karakuri/plugins/<ID>/` です。手で置いたり、`~/.karakuri/plugins.json` の `path` で開発中のフォルダを指したりもできます（手で変えたときは再起動で反映）
+- プラグインは karakuri と同じ権限で動きます。中身を確かめたものだけを入れてください
+- 公開 URL（ログインなしで呼べる `/webhooks/plugins/<ID>/*`）や外部チャット窓口を使うものは、画面に印が出ます。止めたい権限は画面で外せます
+- 外部チャット窓口は、画面の「許可する Bot」で選んだ Bot にだけ届きます
+
+作り方は [docs/plugins.md](plugins.md) を参照してください。`@karakuri/plugin-sdk` は karakuri が用意するので、プラグインの `package.json` では `devDependencies` に入れます。
+
 ## Web 検索を使う
 
 設定の「道具」で「道具を追加」→「Web」を選び、検索の提供元を決めます。登録したら、Bot の編集画面で「Web 検索」と「ページの読み取り」を選びます。

@@ -38,6 +38,7 @@ import {
   type ToolDriver,
 } from "@karakuri/core";
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
+import type { PluginManager } from "@karakuri/plugins";
 import { webPush } from "@karakuri/push-web";
 import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
@@ -48,7 +49,7 @@ import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
 import { webTools } from "@karakuri/tools-web";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
-import { skillsDir, type ServerConfig } from "./config.js";
+import { pluginDataDir, pluginsConfigPath, pluginsDir, skillsDir, type ServerConfig } from "./config.js";
 
 export interface Container {
   logger: Logger;
@@ -68,6 +69,7 @@ export interface Container {
   schedules: ScheduleService;
   remoteTasks: RemoteTaskService;
   notifications: NotificationService;
+  plugins?: PluginManager;
   hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
@@ -87,16 +89,30 @@ export interface ContainerOverrides {
   pushSenders?: PushSender[];
   /** 通知を送るまでに待つ時間 */
   notifyDelayMs?: number;
+  /** 外部プラグイン管理 */
+  plugins?: PluginManager;
   // 将来の拡張はここに差し込む
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
 }
 
 /** コマンドから常に隠す場所。ソースも、書き換えられると次の起動で囲いの外のコードとして動くため */
-function protectedPaths(cfg: ServerConfig): string[] {
+export function protectedPaths(cfg: ServerConfig, extra: string[] = []): string[] {
   const db = cfg.dbPath === ":memory:" ? [] : ["", "-wal", "-shm", "-journal"].map((x) => resolve(cfg.dbPath + x));
-  // スキルを選んだ Bot では、dataDir は skills を除く中身に分かれる。鍵と mcp.json（起動するコマンドを決める）は、まだなくても必ず入れる
-  return [resolve(cfg.dataDir), resolve(cfg.dataDir, "master.key"), resolve(cfg.dataDir, "mcp.json"), ...db, fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, "")];
+  // スキルを選んだ Bot では、dataDir は skills を除く中身に分かれる。鍵・mcp.json・プラグイン関連は、まだなくても必ず入れる
+  return [
+    ...new Set([
+      resolve(cfg.dataDir),
+      resolve(cfg.dataDir, "master.key"),
+      resolve(cfg.dataDir, "mcp.json"),
+      resolve(pluginsDir(cfg.dataDir)),
+      resolve(pluginsConfigPath(cfg.dataDir)),
+      resolve(pluginDataDir(cfg.dataDir)),
+      ...db,
+      fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, ""),
+      ...extra.map((p) => resolve(p)),
+    ]),
+  ];
 }
 
 export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): Container {
@@ -109,10 +125,20 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
 
   const skillRoot = resolve(skillsDir(cfg.dataDir));
   const skills = new SkillService({ store: new FsSkillStore(skillRoot), stores, logger });
+  const pluginDrivers = o.plugins?.toolDrivers() ?? [];
+  const baseDrivers = o.toolDrivers ?? [
+    basicTools({ timezone: async () => (await stores.settings.get()).timezone }),
+    scheduleTools({ service: () => schedules }),
+    webTools(),
+    imageTools(),
+    mcpHttpTools(),
+    mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }),
+    commandTools({ protectedPaths: () => protectedPaths(cfg, o.plugins?.protectedPaths() ?? []), skillsDir: skillRoot }),
+  ];
   const tools = new ToolService({
     stores,
     skills,
-    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), scheduleTools({ service: () => schedules }), webTools(), imageTools(), mcpHttpTools(), mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
+    drivers: [...baseDrivers, ...pluginDrivers],
     clock: systemClock,
     logger,
     // subscriptions・remoteTasks・schedules は、この後で作る
@@ -140,11 +166,12 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? (await bots.send(a.agentId, { text })).inboxId : chat.ask(a.sessionId, { text })),
   });
   const questions = new QuestionService({ runs, stores, hub, ids: randomIds, clock: systemClock });
+  const basePushSenders = o.pushSenders ?? [webPush({ secrets: stores.secrets })];
   const notifications = new NotificationService({
     stores,
     hub,
     questions,
-    senders: o.pushSenders ?? [webPush({ secrets: stores.secrets })],
+    senders: () => [...basePushSenders, ...(o.plugins?.pushSenders() ?? [])],
     clock: systemClock,
     logger,
     delayMs: o.notifyDelayMs,
@@ -152,6 +179,8 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const interactions = new Interactions({ stores, engine, ids: randomIds, questions });
   const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), tools, logger });
   const apps = new AppViewService({ stores, tools, gate, logger });
+  const basePrompts = o.promptContributors ?? [];
+  const baseHooks = o.hookProviders ?? [];
   const specBuilder = new AgentSpecBuilder({
     stores,
     ids: randomIds,
@@ -161,8 +190,8 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     skills,
     gate,
     interactions,
-    promptContributors: o.promptContributors ?? [],
-    hookProviders: o.hookProviders ?? [],
+    promptContributors: () => [...basePrompts, ...(o.plugins?.promptContributors() ?? [])],
+    hookProviders: () => [...baseHooks, ...(o.plugins?.hookProviders() ?? [])],
   });
   const executor = new RunExecutor({ ...common, engine, specBuilder });
   const memory = new MemoryService({ ...common, engine, hub });
@@ -203,5 +232,16 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, hub, seeder, auth };
+  o.plugins?.attachRuntime(
+    {
+      bots,
+      hub,
+      dedupe: stores.pluginDedupe,
+      clock: o.clock ?? systemClock,
+      tools,
+    },
+    stores,
+  );
+
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, auth };
 }

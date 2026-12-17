@@ -1,15 +1,33 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
+import { consoleLogger } from "@karakuri/core";
+import { PluginManager } from "@karakuri/plugins";
+import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { createApp } from "./app.js";
-import { loadConfig } from "./config.js";
+import { SqliteAuthSessionStore } from "./auth/sessions.js";
+import { loadConfig, pluginDataDir, pluginsConfigPath, pluginsDir } from "./config.js";
 import { createContainer } from "./container.js";
 
 const VERSION = "0.1.0";
 
 const cfg = loadConfig();
-const c = createContainer(cfg);
-const { logger } = c;
+const logger = consoleLogger(cfg.logLevel);
+
+const db = openDatabase(cfg.dbPath);
+const stores = createSqliteStores(db, cfg.secretKey);
+const authSessions = new SqliteAuthSessionStore(db);
+
+const plugins = new PluginManager({
+  pluginsDir: pluginsDir(cfg.dataDir),
+  configPath: pluginsConfigPath(cfg.dataDir),
+  dataDir: pluginDataDir(cfg.dataDir),
+  logger,
+});
+plugins.attachStores(stores);
+await plugins.load();
+
+const c = createContainer(cfg, { stores, authSessions, logger, plugins });
 
 c.auth.startPurge();
 await c.seeder.run(cfg.localProviders);
@@ -22,6 +40,7 @@ void c.subscriptions.start().catch((e) => logger.error("subscriptions not starte
 
 void c.schedules.start().catch((e) => logger.error("schedules not started", { error: String(e) }));
 void c.remoteTasks.start().catch((e) => logger.error("remote tasks not started", { error: String(e) }));
+await plugins.startAll();
 
 const app = createApp({
   config: c.config,
@@ -36,6 +55,7 @@ const app = createApp({
   subscriptions: c.subscriptions,
   schedules: c.schedules,
   notifications: c.notifications,
+  plugins,
   hub: c.hub,
   logger,
   auth: c.auth,
@@ -58,7 +78,10 @@ const shutdown = () => {
   c.schedules.stop();
   c.remoteTasks.stop();
   c.notifications.stop();
-  const closed = c.tools.closeAll().catch((e) => logger.warn("tools close failed", { error: String(e) }));
+  const closed = Promise.allSettled([
+    plugins.stopAll().catch((e) => logger.warn("plugins stop failed", { error: String(e) })),
+    c.tools.closeAll().catch((e) => logger.warn("tools close failed", { error: String(e) })),
+  ]);
   server.close(() => void closed.then(() => process.exit(0)));
   setTimeout(() => process.exit(0), 5000).unref();
 };

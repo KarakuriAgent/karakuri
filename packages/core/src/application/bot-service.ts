@@ -258,11 +258,46 @@ export class BotService {
     });
   }
 
-  /** 予定や外からの知らせをきっかけに動いていて、ユーザーが関わっていないか。ほかの Bot からの依頼は、発端までたどる */
+  /** プラグインからの外部イベント。ユーザーの発言とは区別する */
+  async deliverPluginEvent(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string): Promise<string> {
+    return this.lock.run(botId, async () => {
+      await this.ensureChat(botId);
+      const id = this.d.ids.next("inb");
+      await this.enqueue(botId, author, text, id);
+      return id;
+    });
+  }
+
+  /** 外部チャット窓口（プラグイン）から届いたメッセージ */
+  async sendChannelMessage(botId: string, author: Extract<MessageAuthor, { type: "channel" }>, input: UserInput): Promise<SendResult> {
+    return this.lock.run(botId, async () => {
+      await this.ensureChat(botId);
+      const id = this.d.ids.next("inb");
+      const item: InboxItem = {
+        id,
+        agentId: botId,
+        author,
+        text: input.text,
+        ...(input.images?.length ? { images: input.images } : {}),
+        status: "queued",
+        expectsReply: false,
+        chainId: id,
+        createdAt: this.now(),
+      };
+      await this.save([item]);
+      const started = await this.startNext(botId);
+      if (started?.itemId !== id) return { inboxId: id, status: "queued" };
+      if (started.error) throw started.error;
+      return { inboxId: id, status: "started", runId: started.runId };
+    });
+  }
+
+  /** 予定や外からの知らせ・外部チャット窓口をきっかけに動いていて、ユーザーが関わっていないか。ほかの Bot からの依頼は、発端までたどる */
   async unattended(botId: string): Promise<boolean> {
     const a = this.active.get(botId);
     if (!a || a.joined) return false;
-    return ((await this.d.stores.inbox.get(a.item.chainId)) ?? a.item).author.type === "event";
+    const origin = ((await this.d.stores.inbox.get(a.item.chainId)) ?? a.item).author.type;
+    return origin === "event" || origin === "channel";
   }
 
   private async enqueue(botId: string, author: EventAuthor, text: string, id = this.d.ids.next("inb")): Promise<void> {

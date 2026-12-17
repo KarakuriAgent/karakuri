@@ -15,6 +15,8 @@ packages/
   tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行。macOS のみ）
   skills-fs/     スキル（手順書）をフォルダから読み書きする
   push-web/      端末への通知（Web Push）
+  plugin-sdk/    外部プラグイン向けの公開型定義・ヘルパー・UI ブリッジ
+  plugins/       外部プラグインの探索・検証・ライフサイクル・スコープ分離管理
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
   store-memory/  テスト用のインメモリ実装
 apps/
@@ -24,7 +26,7 @@ apps/
 
 ## 依存の向き
 
-依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs | push-web) → core` の一方向だけです。
+依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs | push-web | plugins) → core` の一方向だけです。
 
 - `packages/core` は `pi-agent-core` や `pi-ai` を import しません
 - 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
@@ -60,3 +62,4 @@ apps/
 - [docs/mcp.md](mcp.md) — MCP 接続の設計
 - [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計
 - [docs/notifications.md](notifications.md) — スマホへの通知の設計
+- [docs/plugins.md](plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・保存・HTTP API・Web 画面）

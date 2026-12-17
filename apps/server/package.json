@@ -12,6 +12,8 @@
     "@hono/node-server": "^2.1.13",
     "@karakuri/core": "workspace:*",
     "@karakuri/engine-pi": "workspace:*",
+    "@karakuri/plugin-sdk": "workspace:*",
+    "@karakuri/plugins": "workspace:*",
     "@karakuri/push-web": "workspace:*",
     "@karakuri/skills-fs": "workspace:*",
     "@karakuri/store-memory": "workspace:*",

@@ -1,0 +1,14 @@
+{
+  "name": "@karakuri/plugin-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ui": "./src/ui.ts"
+  },
+  "dependencies": {
+    "@karakuri/core": "workspace:*",
+    "hono": "^4.13.27"
+  }
+}

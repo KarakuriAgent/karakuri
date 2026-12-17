@@ -1,0 +1,345 @@
+import { createHmac } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { verifyHmacSha256, type PluginManifest } from "@karakuri/plugin-sdk";
+import { createMemoryStores } from "@karakuri/store-memory";
+import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
+import { PluginManager } from "../src/index.js";
+
+const silent = { debug() {}, info() {}, warn() {}, error() {} };
+
+function writePlugin(dir: string, manifest: Record<string, unknown>, code: string, extraFiles: Record<string, string> = {}) {
+  mkdirSync(dir, { recursive: true, mode: 0o755 });
+  writeFileSync(join(dir, "karakuri-plugin.json"), JSON.stringify(manifest, null, 2));
+  writeFileSync(join(dir, String(manifest.entry ?? "index.mjs").replace(/^\.\//, "")), code);
+  for (const [rel, content] of Object.entries(extraFiles)) {
+    const full = join(dir, rel);
+    mkdirSync(join(full, ".."), { recursive: true });
+    writeFileSync(full, content);
+  }
+}
+
+describe("PluginManager discovery, validation, isolation", () => {
+  let root: string;
+  let pluginsDir: string;
+  let configPath: string;
+  let dataDir: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "karakuri-plugins-"));
+    pluginsDir = join(root, "plugins");
+    configPath = join(root, "plugins.json");
+    dataDir = join(root, "plugin-data");
+    mkdirSync(pluginsDir, { recursive: true, mode: 0o700 });
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("loads plugins from directory and external path in plugins.json, skipping disabled ones", async () => {
+    const extDir = join(root, "ext-beta");
+    writePlugin(
+      join(pluginsDir, "alpha"),
+      { id: "alpha", name: "Alpha", version: "1.0.0", apiVersion: 1, entry: "./index.mjs", capabilities: ["tools"] },
+      `export default {
+        setup(ctx) {
+          ctx.logger.info("alpha setup");
+          ctx.registerToolDriver({
+            kind: "alpha",
+            label: "Alpha",
+            description: "alpha tool",
+            multiple: false,
+            fields: [],
+            parseConfig: (r) => r,
+            discover: async () => [{ name: "ping", description: "ping", inputSchema: { type: "object", properties: {} } }],
+            execute: async () => ({ content: [{ type: "text", text: "pong" }] }),
+          });
+        }
+      };`,
+    );
+    writePlugin(
+      extDir,
+      { id: "beta", name: "Beta", version: "0.2.0", apiVersion: 1, entry: "./index.mjs", capabilities: ["prompts"] },
+      `export default {
+        setup(ctx) {
+          ctx.registerPromptContributor({ id: "note", contribute: async () => "beta prompt" });
+        }
+      };`,
+    );
+    writePlugin(
+      join(pluginsDir, "gamma"),
+      { id: "gamma", name: "Gamma", version: "0.1.0", apiVersion: 1, entry: "./index.mjs", capabilities: [] },
+      `export default { setup() { throw new Error("should not run"); } };`,
+    );
+
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        plugins: {
+          beta: { enabled: true, path: extDir },
+          gamma: { enabled: false },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    chmodSync(configPath, 0o600);
+
+    const pm = new PluginManager({ pluginsDir, configPath, dataDir, logger: silent });
+    await pm.load();
+
+    const { plugins, configError } = await pm.list();
+    expect(configError).toBeUndefined();
+    expect(plugins.map((p) => [p.id, p.status, p.source.kind])).toEqual([
+      ["alpha", "active", "dir"],
+      ["beta", "active", "external"],
+      ["gamma", "disabled", "dir"],
+    ]);
+    expect(pm.toolDrivers().map((d) => d.kind)).toEqual(["alpha"]);
+    expect(pm.promptContributors().map((p) => p.id)).toEqual(["beta:note"]);
+    expect(pm.logs("alpha")?.some((l) => l.message === "alpha setup")).toBe(true);
+
+    // protectedPaths に plugins, plugins.json, plugin-data, 外部パスが含まれる
+    const prot = pm.protectedPaths();
+    expect(prot).toContain(resolve(pluginsDir));
+    expect(prot).toContain(resolve(configPath));
+    expect(prot).toContain(resolve(dataDir));
+    expect(prot).toContain(resolve(extDir));
+  });
+
+  it("rejects plugins.json with loose permissions", async () => {
+    const extDir = join(root, "ext-only");
+    writePlugin(extDir, { id: "ext", name: "Ext", version: "1.0.0", apiVersion: 1, entry: "./index.mjs", capabilities: [] }, "export default { setup() {} };");
+    writeFileSync(configPath, JSON.stringify({ plugins: { ext: { path: extDir } } }), { mode: 0o644 });
+    chmodSync(configPath, 0o644);
+
+    const pm = new PluginManager({ pluginsDir, configPath, dataDir, logger: silent });
+    await pm.load();
+
+    expect((await pm.list()).configError).toContain("chmod 600");
+    expect((await pm.list()).plugins).toHaveLength(0);
+  });
+
+  it("rejects reserved id, apiVersion mismatch, path traversal entry, and symlink escape", async () => {
+    writePlugin(
+      join(pluginsDir, "core"),
+      { id: "core", name: "Core", version: "1.0.0", apiVersion: 1, entry: "./index.mjs", capabilities: [] },
+      "export default { setup() {} };",
+    );
+    writePlugin(
+      join(pluginsDir, "future"),
+      { id: "future", name: "Future", version: "1.0.0", apiVersion: 99, entry: "./index.mjs", capabilities: [] },
+      "export default { setup() {} };",
+    );
+    writeFileSync(join(root, "outside.mjs"), "export default { setup() {} };");
+    mkdirSync(join(pluginsDir, "escape"), { recursive: true });
+    writeFileSync(
+      join(pluginsDir, "escape", "karakuri-plugin.json"),
+      JSON.stringify({ id: "escape", name: "Escape", version: "1.0.0", apiVersion: 1, entry: "../../outside.mjs", capabilities: [] }),
+    );
+    mkdirSync(join(pluginsDir, "sym"), { recursive: true });
+    symlinkSync(join(root, "outside.mjs"), join(pluginsDir, "sym", "index.mjs"));
+    writeFileSync(
+      join(pluginsDir, "sym", "karakuri-plugin.json"),
+      JSON.stringify({ id: "sym", name: "Sym", version: "1.0.0", apiVersion: 1, entry: "./index.mjs", capabilities: [] }),
+    );
+
+    const pm = new PluginManager({ pluginsDir, configPath, dataDir, logger: silent });
+    await pm.load();
+
+    const byId = Object.fromEntries((await pm.list()).plugins.map((p) => [p.id, p]));
+    expect(byId.core?.status).toBe("failed");
+    expect(byId.future?.status).toBe("failed");
+    expect(byId.future?.error).toContain("apiVersion");
+    expect(byId.escape?.status).toBe("failed");
+    expect(byId.sym?.status).toBe("failed");
+  });
+
+  it("isolates failing setup/start plugins and rolls back partial registrations", async () => {
+    const manifestOk: PluginManifest = { id: "good", name: "Good", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["tools"] };
+    const manifestBadSetup: PluginManifest = { id: "bad-setup", name: "BadSetup", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["tools"] };
+    const manifestBadStart: PluginManifest = { id: "bad-start", name: "BadStart", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["tools"] };
+
+    const makeDriver = (kind: string) => ({
+      kind,
+      label: kind,
+      description: "",
+      multiple: false,
+      fields: [],
+      parseConfig: (r: Record<string, unknown>) => r,
+      discover: async () => [],
+      execute: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
+    });
+
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      inline: [
+        { manifest: manifestOk, plugin: { setup: (ctx) => ctx.registerToolDriver(makeDriver("good")) } },
+        {
+          manifest: manifestBadSetup,
+          plugin: {
+            setup(ctx) {
+              ctx.registerToolDriver(makeDriver("bad-setup"));
+              throw new Error("boom in setup");
+            },
+          },
+        },
+        {
+          manifest: manifestBadStart,
+          plugin: {
+            setup: (ctx) => ctx.registerToolDriver(makeDriver("bad-start")),
+            start: async () => {
+              throw new Error("boom in start");
+            },
+          },
+        },
+      ],
+    });
+    await pm.load();
+    await pm.startAll();
+
+    const byId = Object.fromEntries((await pm.list()).plugins.map((p) => [p.id, p]));
+    expect(byId.good?.status).toBe("active");
+    expect(byId["bad-setup"]?.status).toBe("failed");
+    expect(byId["bad-setup"]?.error).toContain("boom in setup");
+    expect(byId["bad-start"]?.status).toBe("degraded");
+    expect(byId["bad-start"]?.error).toContain("boom in start");
+
+    // bad-setup の途中登録はロールバックされている
+    expect(pm.toolDrivers().map((d) => d.kind)).toEqual(["good", "bad-start"]);
+  });
+
+  it("enforces capabilities, denyCapabilities, tool kind namespace, and rejects system tools", async () => {
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      inline: [
+        {
+          manifest: { id: "nocap", name: "NoCap", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: [] },
+          plugin: { setup: (ctx) => ctx.registerPublicRoutes((r) => r.get("/x", (c) => c.text("x"))) },
+        },
+        {
+          manifest: { id: "denied", name: "Denied", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["http:public"] },
+          deniedCapabilities: ["http:public"],
+          plugin: { setup: (ctx) => ctx.registerPublicRoutes((r) => r.get("/x", (c) => c.text("x"))) },
+        },
+        {
+          manifest: { id: "badns", name: "BadNs", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["tools"] },
+          plugin: {
+            setup: (ctx) =>
+              ctx.registerToolDriver({
+                kind: "other",
+                label: "Other",
+                description: "",
+                multiple: false,
+                fields: [],
+                parseConfig: (r) => r,
+                discover: async () => [],
+                execute: async () => ({ content: [] }),
+              }),
+          },
+        },
+        {
+          manifest: { id: "sys", name: "Sys", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["tools"] },
+          plugin: {
+            setup: (ctx) =>
+              ctx.registerToolDriver({
+                kind: "sys",
+                label: "Sys",
+                description: "",
+                multiple: false,
+                system: true,
+                fields: [],
+                parseConfig: (r) => r,
+                discover: async () => [],
+                execute: async () => ({ content: [] }),
+              }),
+          },
+        },
+      ],
+    });
+
+    await pm.load();
+    const byId = Object.fromEntries((await pm.list()).plugins.map((p) => [p.id, p]));
+    expect(byId.nocap?.status).toBe("failed");
+    expect(byId.denied?.status).toBe("failed");
+    expect(byId.badns?.status).toBe("failed");
+    expect(byId.sys?.status).toBe("failed");
+    expect(pm.toolDrivers()).toHaveLength(0);
+    expect(pm.publicRoutes()).toHaveLength(0);
+  });
+
+  it.each([
+    ["memory", () => createMemoryStores()],
+    ["sqlite", () => createSqliteStores(openDatabase(":memory:"), Buffer.alloc(32))],
+  ])("isolates plugin kv, secrets, and data dir per plugin (%s)", async (_name, makeStores) => {
+    const stores = makeStores();
+    await stores.secrets.set("provider:openai", "core-secret");
+
+    let ctxA: any;
+    let ctxB: any;
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      inline: [
+        {
+          manifest: { id: "plug-a", name: "A", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["storage", "secrets"] },
+          plugin: { setup: (c) => void (ctxA = c) },
+        },
+        {
+          manifest: { id: "plug-b", name: "B", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["storage", "secrets"] },
+          plugin: { setup: (c) => void (ctxB = c) },
+        },
+      ],
+    });
+    pm.attachStores(stores);
+    await pm.load();
+
+    // KVS 分離
+    await ctxA.storage.kv.set("k1", { a: 1 });
+    await ctxA.storage.kv.set("pref/x", "hello");
+    await ctxB.storage.kv.set("k1", { b: 2 });
+
+    expect(await ctxA.storage.kv.get("k1")).toEqual({ a: 1 });
+    expect(await ctxB.storage.kv.get("k1")).toEqual({ b: 2 });
+    expect((await ctxA.storage.kv.list("pref/")).map((e: any) => e.key)).toEqual(["pref/x"]);
+    expect(await ctxB.storage.kv.delete("pref/x")).toBe(false);
+
+    // 1 MB 超えの値は拒否
+    await expect(ctxA.storage.kv.set("huge", "x".repeat(1024 * 1024 + 10))).rejects.toThrow();
+
+    // 専用データフォルダとパス外抜け防止
+    expect(ctxA.storage.dir).toBe(join(dataDir, "plug-a"));
+    expect(ctxA.storage.resolvePath("sub/file.txt")).toContain(join("plug-a", "sub", "file.txt"));
+    expect(() => ctxA.storage.resolvePath("../plug-b/secret.txt")).toThrow();
+
+    // Secrets 分離
+    await ctxA.secrets.set("token", "secret-a");
+    await ctxB.secrets.set("token", "secret-b");
+    expect(await ctxA.secrets.get("token")).toBe("secret-a");
+    expect(await ctxB.secrets.get("token")).toBe("secret-b");
+    expect(await ctxA.secrets.get("openai")).toBeUndefined();
+    expect(await stores.secrets.get("provider:openai")).toBe("core-secret");
+  });
+
+  it("verifies HMAC-SHA256 signatures with timing-safe comparison", () => {
+    const secret = "top-secret";
+    const body = '{"event":"moved"}';
+    // openssl/node と一致する期待値
+    const sig = "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
+    expect(verifyHmacSha256(secret, body, sig)).toBe(true);
+    expect(verifyHmacSha256(secret, body, sig.slice(7))).toBe(true);
+    expect(verifyHmacSha256(secret, body + "!", sig)).toBe(false);
+    expect(verifyHmacSha256(secret, body, "sha256=deadbeef")).toBe(false);
+    expect(verifyHmacSha256(secret, body, undefined)).toBe(false);
+  });
+});

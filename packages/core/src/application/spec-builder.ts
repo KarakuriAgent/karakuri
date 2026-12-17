@@ -31,8 +31,8 @@ export interface SpecBuilderDeps {
   skills?: Pick<SkillService, "tool">;
   gate: ToolGate;
   interactions?: Interactions;
-  promptContributors?: PromptContributor[];
-  hookProviders?: HookProvider[];
+  promptContributors?: PromptContributor[] | (() => PromptContributor[]);
+  hookProviders?: HookProvider[] | (() => HookProvider[]);
   env?: Record<string, string | undefined>;
 }
 
@@ -77,9 +77,14 @@ export class AgentSpecBuilder {
 
   private async buildSystemPrompt(agent: AgentProfile, ctx: ResolveContext, extra?: string): Promise<string> {
     const sections = [agent.systemPrompt.trim()];
-    for (const c of this.deps.promptContributors ?? []) {
-      const s = await c.contribute(ctx);
-      if (s?.trim()) sections.push(s.trim());
+    const contributors = typeof this.deps.promptContributors === "function" ? this.deps.promptContributors() : (this.deps.promptContributors ?? []);
+    for (const c of contributors) {
+      try {
+        const s = await c.contribute(ctx);
+        if (s?.trim()) sections.push(s.trim());
+      } catch (e) {
+        this.deps.logger.warn("prompt contributor failed", { id: c.id, agentId: agent.id, error: String(e) });
+      }
     }
     if (extra) sections.push(extra);
     return sections.filter(Boolean).join("\n\n");
@@ -94,22 +99,41 @@ export class AgentSpecBuilder {
   }
 
   private async collectHooks(ctx: ResolveContext): Promise<RunHooks> {
-    const all = await Promise.all((this.deps.hookProviders ?? []).map((h) => h.hooks(ctx)));
-    if (all.length === 0) return {};
+    const entries: { id: string; hooks: RunHooks }[] = [];
+    const providers = typeof this.deps.hookProviders === "function" ? this.deps.hookProviders() : (this.deps.hookProviders ?? []);
+    for (const h of providers) {
+      try {
+        entries.push({ id: h.id, hooks: await h.hooks(ctx) });
+      } catch (e) {
+        this.deps.logger.warn("hook provider init failed", { id: h.id, agentId: ctx.agent.id, error: String(e) });
+        // 初期化に失敗したフックは、beforeToolCall を安全側（ブロック）に倒す
+        entries.push({ id: h.id, hooks: { beforeToolCall: async () => ({ block: true, reason: `フック '${h.id}' の初期化に失敗しました` }) } });
+      }
+    }
+    if (entries.length === 0) return {};
     return {
-      // 1 つでも block したら止める
+      // 1 つでも block したら止める。例外も安全側で止める
       beforeToolCall: async (call) => {
-        for (const h of all) {
-          const r = await h.beforeToolCall?.(call);
-          if (r?.block) return r;
+        for (const { id, hooks } of entries) {
+          try {
+            const r = await hooks.beforeToolCall?.(call);
+            if (r?.block) return r;
+          } catch (e) {
+            this.deps.logger.warn("beforeToolCall hook failed", { id, tool: call.name, error: String(e) });
+            return { block: true, reason: `フック '${id}' の実行に失敗しました` };
+          }
         }
       },
-      // 順に上書き
+      // 順に上書き。例外はログに残して元の結果を保つ
       afterToolCall: async (call) => {
         let result = call.result;
-        for (const h of all) {
-          const r = await h.afterToolCall?.({ ...call, result });
-          if (r) result = { ...result, ...r };
+        for (const { id, hooks } of entries) {
+          try {
+            const r = await hooks.afterToolCall?.({ ...call, result });
+            if (r) result = { ...result, ...r };
+          } catch (e) {
+            this.deps.logger.warn("afterToolCall hook failed", { id, tool: call.name, error: String(e) });
+          }
         }
         return result;
       },

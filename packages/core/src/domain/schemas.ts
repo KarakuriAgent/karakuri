@@ -128,12 +128,19 @@ export const agentInputSchema = z.object({
 export type AgentInput = z.infer<typeof agentInputSchema>;
 
 const base64url = z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/).max(200);
+const webPushTargetSchema = z.object({
+  kind: z.literal("web"),
+  endpoint: z.url({ protocol: /^https$/ }).max(2000),
+  keys: z.object({ p256dh: base64url, auth: base64url }),
+});
+const customPushTargetSchema = z
+  .object({
+    kind: z.string().regex(/^[a-z0-9][a-z0-9-]{0,23}(:[a-z0-9][a-z0-9-]{0,23})?$/, "通知先の種類が不正です"),
+  })
+  .catchall(z.unknown())
+  .refine((t) => t.kind !== "web", "web の通知先は標準の形式で指定してください");
 export const pushDeviceInputSchema = z.object({
-  target: z.object({
-    kind: z.literal("web"),
-    endpoint: z.url({ protocol: /^https$/ }).max(2000),
-    keys: z.object({ p256dh: base64url, auth: base64url }),
-  }),
+  target: z.union([webPushTargetSchema, customPushTargetSchema]),
   label: z.string().trim().min(1).max(100),
 });
 export type PushDeviceInput = z.infer<typeof pushDeviceInputSchema>;

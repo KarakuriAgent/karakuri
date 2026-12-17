@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import type { LocalProviderCandidate } from "@karakuri/core";
 
 export const skillsDir = (dataDir: string) => join(dataDir, "skills");
+export const pluginsDir = (dataDir: string) => join(dataDir, "plugins");
+export const pluginsConfigPath = (dataDir: string) => join(dataDir, "plugins.json");
+export const pluginDataDir = (dataDir: string) => join(dataDir, "plugin-data");
 
 export interface ServerConfig {
   host: string;

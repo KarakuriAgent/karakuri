@@ -24,6 +24,43 @@ export type SkillDetail = SkillView & { content: string; revision: string; files
 
 export type ScheduleInput = Pick<Schedule, "name" | "when" | "instruction"> & { script?: Schedule["script"] | null; enabled?: boolean };
 
+export type PluginStatus = "active" | "disabled" | "degraded" | "failed";
+export type PluginOrigin = { kind: "zip" | "git"; url?: string; ref?: string; commit?: string; filename?: string; installedAt: string };
+export type PluginLogLine = { at: string; level: "debug" | "info" | "warn" | "error"; message: string; data?: Record<string, unknown> };
+export type PluginSettingField = ToolField & { defaultValue?: string | number | boolean };
+export type PluginSettingsView = { fields: PluginSettingField[]; values: Record<string, unknown>; secrets: string[] };
+export type PluginInfoView = {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  source: { kind: "dir" | "external"; path: string };
+  origin?: PluginOrigin;
+  status: PluginStatus;
+  error?: string;
+  capabilities: string[];
+  deniedCapabilities: string[];
+  allowedBots?: string[];
+  registered: {
+    toolDrivers: string[];
+    prompts: string[];
+    hooks: string[];
+    pushSenders: string[];
+    http: boolean;
+    httpPublic: boolean;
+  };
+  ui?: {
+    pages: { id: string; label: string; icon?: string; placement: "sidebar" }[];
+    settingsTab?: { label: string };
+  };
+  uiEntries?: {
+    pages: Record<string, string>;
+    settingsTab?: string;
+  };
+  settings?: PluginSettingsView;
+};
+export type PluginListResponse = { plugins: PluginInfoView[]; configError?: string; pluginsDir: string; configPath: string };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -122,6 +159,21 @@ export const api = {
   toolPrompt: (id: string, name: string, args: Record<string, string>) => json<ToolPromptResult>("POST", `/v1/tool-providers/${enc(id)}/prompts/get`, { name, args }),
   completeToolPrompt: (id: string, q: { name: string; arg: string; value: string; args: Record<string, string> }) => json<string[]>("POST", `/v1/tool-providers/${enc(id)}/prompts/complete`, q),
   toolLogs: (id: string) => json<ToolLogLine[]>("GET", `/v1/tool-providers/${enc(id)}/logs`),
+  plugins: () => json<PluginListResponse>("GET", "/v1/plugins"),
+  installPluginZip: (file: File, replace = false) => {
+    const form = new FormData();
+    form.set("file", file);
+    if (replace) form.set("replace", "true");
+    return json<PluginInfoView>("POST", "/v1/plugins", form);
+  },
+  installPluginGit: (b: { gitUrl: string; ref?: string; replace?: boolean }) => json<PluginInfoView>("POST", "/v1/plugins", b),
+  updatePluginConfig: (id: string, b: { enabled?: boolean; denyCapabilities?: string[]; allowedBots?: string[] }) =>
+    json<PluginInfoView>("PUT", `/v1/plugins/${enc(id)}`, b),
+  updatePluginSettings: (id: string, b: { values?: Record<string, unknown>; secrets?: Record<string, string | null> }) =>
+    json<{ plugin: PluginInfoView; refreshErrors: string[] }>("PUT", `/v1/plugins/${enc(id)}/settings`, b),
+  updatePluginGit: (id: string) => json<PluginInfoView>("POST", `/v1/plugins/${enc(id)}/update`),
+  deletePlugin: (id: string) => json<void>("DELETE", `/v1/plugins/${enc(id)}`),
+  pluginLogs: (id: string) => json<{ logs: PluginLogLine[] }>("GET", `/v1/plugins/${enc(id)}/logs`),
   appView: (id: string) => json<AppViewInfo>("GET", `/v1/apps/${enc(id)}`),
   allowApp: (id: string) => json<AppViewInfo>("POST", `/v1/apps/${enc(id)}/allow`),
   callAppTool: (id: string, body: { name: string; args: Record<string, unknown>; confirmed?: boolean }) => json<AppCallResult>("POST", `/v1/apps/${enc(id)}/tools`, body),

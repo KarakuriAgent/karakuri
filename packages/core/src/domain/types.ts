@@ -146,6 +146,7 @@ export interface ToolProviderConfig {
 export interface ToolLogin {
   state: "none" | "ok" | "required";
 }
+export type LoginFailure = "denied" | "expired" | "failed";
 
 /** 提供元が用意した定型文。人が選んで、自分の発言として送る */
 export interface ToolPrompt {
@@ -489,10 +490,12 @@ export type MessageAuthor =
   | { type: "user" }
   | { type: "agent"; agentId: string; name: string; /** 依頼への返信か */ reply: boolean; /** 返信を待っているか */ expectsReply?: boolean }
   /**
-   * 外のサーバーからの知らせと、予定。購読の分には subscriptionId、続いていた処理の分には taskId、予定の分には scheduleId がある。
-   * instruction は前もって書かれた指示で、instructionBy が bot でなければユーザーが書いたもの
+   * 外のサーバーからの知らせと、予定・プラグインのイベント。購読の分には subscriptionId、続いていた処理の分には taskId、予定の分には scheduleId、プラグインの分には pluginId がある。
+   * instruction は前もって書かれた指示で、instructionBy が bot・plugin でなければユーザーが書いたもの
    */
-  | { type: "event"; providerId?: string; name: string; subscriptionId?: string; instruction?: string; taskId?: string; scheduleId?: string; instructionBy?: "user" | "bot" };
+  | { type: "event"; providerId?: string; pluginId?: string; name: string; subscriptionId?: string; instruction?: string; taskId?: string; scheduleId?: string; instructionBy?: "user" | "bot" | "plugin" }
+  /** 外部チャット窓口（プラグイン）から届いたメッセージ */
+  | { type: "channel"; pluginId: string; channelId: string; senderId: string; senderName?: string; name: string };
 
 export interface ChatMessage {
   id: string;
@@ -670,15 +673,27 @@ export interface PushDevice {
   createdAt: string;
   lastError?: { at: string; message: string };
 }
-/** モバイルアプリの分は、後で kind を足す */
-export type PushTarget = {
+export interface WebPushTarget {
   kind: "web";
   endpoint: string;
   keys: { p256dh: string; auth: string };
   /** 登録した画面の URL。通知で開く先に使う */
   origin: string;
-};
+}
+/** プラグインなどが追加する通知先 */
+export interface CustomPushTarget {
+  kind: string;
+  [key: string]: unknown;
+}
+export type PushTarget = WebPushTarget | CustomPushTarget;
 export type PushDeviceView = Omit<PushDevice, "target" | "email">;
+
+/** プラグイン専用 KVS の 1 項目 */
+export interface PluginKvEntry {
+  key: string;
+  value: unknown;
+  updatedAt: string;
+}
 
 /** 一覧に出す Bot の状態 */
 export interface BotState {

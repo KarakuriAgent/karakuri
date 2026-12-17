@@ -190,6 +190,12 @@ importers:
       '@karakuri/engine-pi':
         specifier: workspace:*
         version: link:../../packages/engine-pi
+      '@karakuri/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@karakuri/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
       '@karakuri/push-web':
         specifier: workspace:*
         version: link:../../packages/push-web
@@ -303,6 +309,37 @@ importers:
       '@mariozechner/pi-ai':
         specifier: 0.73.1
         version: 0.73.1(@opentelemetry/api@1.9.1)(ws@8.23.2)(zod@4.6.7)
+
+  packages/plugin-sdk:
+    dependencies:
+      '@karakuri/core':
+        specifier: workspace:*
+        version: link:../core
+      hono:
+        specifier: ^4.13.27
+        version: 4.13.27
+
+  packages/plugins:
+    dependencies:
+      '@karakuri/core':
+        specifier: workspace:*
+        version: link:../core
+      '@karakuri/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+      hono:
+        specifier: ^4.13.27
+        version: 4.13.27
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@karakuri/store-memory':
+        specifier: workspace:*
+        version: link:../store-memory
+      '@karakuri/store-sqlite':
+        specifier: workspace:*
+        version: link:../store-sqlite
 
   packages/push-web:
     dependencies:

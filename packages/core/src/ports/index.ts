@@ -13,13 +13,15 @@ import type { AppView, AppViewData,
   ModelConfig,
   ModelReply,
   ModelRequest,
+  PluginKvEntry,
   ProviderConfig,
+  PushDevice,
+  PushTarget,
   QuestionAnswer,
   QuestionRequest,
   RunEvent,
   Session,
   Settings,
-  PushDevice,
   ThinkingConfig,
   ThinkingControl,
   ThinkingLevel,
@@ -543,6 +545,23 @@ export interface SecretStore {
   has(ref: string): Promise<boolean>;
 }
 
+/** プラグインごとの KVS。必ず pluginId で区切る */
+export interface PluginKvRepo {
+  get(pluginId: string, key: string): Promise<PluginKvEntry | undefined>;
+  set(pluginId: string, key: string, value: unknown, updatedAt: string): Promise<void>;
+  delete(pluginId: string, key: string): Promise<boolean>;
+  list(pluginId: string, prefix?: string): Promise<PluginKvEntry[]>;
+}
+
+/** プラグインの外部イベント重複排除。期限切れは定期的に掃除する */
+export interface PluginDedupeRepo {
+  /** 未登録または期限切れなら記録して true。有効なキーが既にあれば false */
+  claim(pluginId: string, botId: string, dedupeKey: string, expiresAt: string, now: string): Promise<boolean>;
+  /** 届けられなかったときに、記録を取り消す */
+  release(pluginId: string, botId: string, dedupeKey: string): Promise<void>;
+  purge(now: string): Promise<void>;
+}
+
 export interface Stores {
   providers: ProviderRepo;
   models: ModelRepo;
@@ -564,6 +583,8 @@ export interface Stores {
   approvals: ToolApprovalRepo;
   settings: SettingsRepo;
   secrets: SecretStore;
+  pluginKv?: PluginKvRepo;
+  pluginDedupe?: PluginDedupeRepo;
 }
 
 // ── 端末への通知 ────────────────────────────────────────────
@@ -587,9 +608,11 @@ export type PushResult =
 
 /** 端末の種類ごとに 1 つ。例外は投げない */
 export interface PushSender {
-  kind: PushDevice["target"]["kind"];
+  kind: string;
   /** 端末が登録するときに使う鍵。要らない種類では省く */
   publicKey?(): Promise<string>;
+  /** 登録入力の検証と一意なキー（ID の元）の取り出し。不正なら KarakuriError("invalid") を投げる */
+  parseTarget?(raw: Record<string, unknown>): { key: string; target: PushTarget };
   send(device: PushDevice, message: PushMessage): Promise<PushResult>;
 }
 

@@ -47,10 +47,11 @@ export function formatTimestamp(iso: string, timezone: string): string {
 export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string }, timezone: string): string {
   const a = m.author?.type === "agent" ? m.author : undefined;
   const e = m.author?.type === "event" ? m.author : undefined;
+  const ch = m.author?.type === "channel" ? m.author : undefined;
   const attrs: [string, string | undefined][] = [
-    ["from", a ? "bot" : e ? "event" : "user"],
-    ["id", a?.agentId],
-    ["name", a?.name ?? e?.name],
+    ["from", a ? "bot" : e ? "event" : ch ? "channel" : "user"],
+    ["id", a?.agentId ?? ch?.senderId],
+    ["name", a?.name ?? e?.name ?? ch?.senderName ?? ch?.name],
     ["kind", a && (a.reply ? "reply" : a.expectsReply === false ? "notice" : "request")],
     ["at", formatTimestamp(m.receivedAt, timezone)],
   ];

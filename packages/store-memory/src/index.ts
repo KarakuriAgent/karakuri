@@ -1,4 +1,4 @@
-import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, Schedule, ScheduleRepo, ScheduleRun, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolFile, ToolFileRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
+import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, PluginDedupeRepo, PluginKvEntry, PluginKvRepo, Repository, Schedule, ScheduleRepo, ScheduleRun, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolFile, ToolFileRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
 
 import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS, MAX_SCHEDULE_RUNS } from "@karakuri/core";
 
@@ -253,6 +253,50 @@ class MemorySecretStore implements SecretStore {
   }
 }
 
+class MemoryPluginKvRepo implements PluginKvRepo {
+  private readonly items = new Map<string, Map<string, PluginKvEntry>>();
+  async get(pluginId: string, key: string) {
+    const v = this.items.get(pluginId)?.get(key);
+    return v ? clone(v) : undefined;
+  }
+  async set(pluginId: string, key: string, value: unknown, updatedAt: string) {
+    let m = this.items.get(pluginId);
+    if (!m) {
+      m = new Map();
+      this.items.set(pluginId, m);
+    }
+    m.set(key, { key, value: clone(value), updatedAt });
+  }
+  async delete(pluginId: string, key: string) {
+    return this.items.get(pluginId)?.delete(key) ?? false;
+  }
+  async list(pluginId: string, prefix?: string) {
+    const m = this.items.get(pluginId);
+    if (!m) return [];
+    return [...m.values()]
+      .filter((e) => !prefix || e.key.startsWith(prefix))
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map(clone);
+  }
+}
+
+class MemoryPluginDedupeRepo implements PluginDedupeRepo {
+  private readonly items = new Map<string, string>();
+  async claim(pluginId: string, botId: string, dedupeKey: string, expiresAt: string, now: string) {
+    const k = `${pluginId}\0${botId}\0${dedupeKey}`;
+    const cur = this.items.get(k);
+    if (cur && cur > now) return false;
+    this.items.set(k, expiresAt);
+    return true;
+  }
+  async release(pluginId: string, botId: string, dedupeKey: string) {
+    this.items.delete(`${pluginId}\0${botId}\0${dedupeKey}`);
+  }
+  async purge(now: string) {
+    for (const [k, exp] of this.items) if (exp <= now) this.items.delete(k);
+  }
+}
+
 export function createMemoryStores(): Stores {
   const groups = new MemoryRepo<BotGroup>();
   void groups.upsert({ id: MAIN_GROUP_ID, name: "メイン", order: 0, createdAt: new Date().toISOString() });
@@ -281,5 +325,7 @@ export function createMemoryStores(): Stores {
     inbox: new MemoryInboxRepo(),
     settings: new MemorySettingsRepo(),
     secrets: new MemorySecretStore(),
+    pluginKv: new MemoryPluginKvRepo(),
+    pluginDedupe: new MemoryPluginDedupeRepo(),
   };
 }

@@ -11,6 +11,9 @@ import type {
   MemoryRevision,
   MessageRepo,
   ModelConfig,
+  PluginDedupeRepo,
+  PluginKvEntry,
+  PluginKvRepo,
   ProviderConfig,
   Repository,
   SecretStore,
@@ -121,6 +124,12 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE tool_files (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, name TEXT NOT NULL, mime_type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL);
   CREATE INDEX tool_files_session ON tool_files(session_id);
+  `,
+  // 外部プラグインの KVS と重複排除
+  `
+  CREATE TABLE plugin_kv (plugin_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (plugin_id, key));
+  CREATE TABLE plugin_dedupe (plugin_id TEXT NOT NULL, bot_id TEXT NOT NULL, dedupe_key TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (plugin_id, bot_id, dedupe_key));
+  CREATE INDEX plugin_dedupe_expires ON plugin_dedupe(expires_at);
   `,
 ];
 
@@ -473,6 +482,56 @@ export class SqliteSecretStore implements SecretStore {
   }
 }
 
+class SqlitePluginKvRepo implements PluginKvRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  async get(pluginId: string, key: string): Promise<PluginKvEntry | undefined> {
+    const r = this.db.prepare("SELECT key, value, updated_at FROM plugin_kv WHERE plugin_id = ? AND key = ?").get(pluginId, key) as
+      | { key: string; value: string; updated_at: string }
+      | undefined;
+    return r ? { key: r.key, value: JSON.parse(r.value), updatedAt: r.updated_at } : undefined;
+  }
+  async set(pluginId: string, key: string, value: unknown, updatedAt: string): Promise<void> {
+    this.db
+      .prepare("INSERT INTO plugin_kv(plugin_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .run(pluginId, key, JSON.stringify(value), updatedAt);
+  }
+  async delete(pluginId: string, key: string): Promise<boolean> {
+    return Number(this.db.prepare("DELETE FROM plugin_kv WHERE plugin_id = ? AND key = ?").run(pluginId, key).changes) > 0;
+  }
+  async list(pluginId: string, prefix?: string): Promise<PluginKvEntry[]> {
+    const rows = prefix
+      ? (this.db.prepare("SELECT key, value, updated_at FROM plugin_kv WHERE plugin_id = ? AND key >= ? AND key < ? ORDER BY key").all(pluginId, prefix, `${prefix}\uffff`) as {
+          key: string;
+          value: string;
+          updated_at: string;
+        }[])
+      : (this.db.prepare("SELECT key, value, updated_at FROM plugin_kv WHERE plugin_id = ? ORDER BY key").all(pluginId) as { key: string; value: string; updated_at: string }[]);
+    return rows.map((r) => ({ key: r.key, value: JSON.parse(r.value), updatedAt: r.updated_at }));
+  }
+}
+
+class SqlitePluginDedupeRepo implements PluginDedupeRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  async claim(pluginId: string, botId: string, dedupeKey: string, expiresAt: string, now: string): Promise<boolean> {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM plugin_dedupe WHERE plugin_id = ? AND bot_id = ? AND dedupe_key = ? AND expires_at <= ?").run(pluginId, botId, dedupeKey, now);
+      const r = this.db.prepare("INSERT OR IGNORE INTO plugin_dedupe(plugin_id, bot_id, dedupe_key, expires_at) VALUES (?, ?, ?, ?)").run(pluginId, botId, dedupeKey, expiresAt);
+      this.db.exec("COMMIT");
+      return Number(r.changes) > 0;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  async release(pluginId: string, botId: string, dedupeKey: string): Promise<void> {
+    this.db.prepare("DELETE FROM plugin_dedupe WHERE plugin_id = ? AND bot_id = ? AND dedupe_key = ?").run(pluginId, botId, dedupeKey);
+  }
+  async purge(now: string): Promise<void> {
+    this.db.prepare("DELETE FROM plugin_dedupe WHERE expires_at <= ?").run(now);
+  }
+}
+
 export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores {
   return {
     providers: new DocRepo<ProviderConfig>(db, "providers"),
@@ -494,5 +553,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     memory: new SqliteMemoryRepo(db),
     settings: new SqliteSettingsRepo(db),
     secrets: new SqliteSecretStore(db, secretKey),
+    pluginKv: new SqlitePluginKvRepo(db),
+    pluginDedupe: new SqlitePluginDedupeRepo(db),
   };
 }

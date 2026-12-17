@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, CircleAlert, Folder, Hand, Loader2, MoreHorizontal, OctagonX, Pencil, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, Folder, Hand, Loader2, MoreHorizontal, OctagonX, Pencil, Puzzle, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { api, type BotState, type BotView, type Session } from "../lib/api";
 import { navigate } from "../lib/router";
@@ -157,18 +157,25 @@ const hover = "hover:bg-zinc-200/60 dark:hover:bg-zinc-800";
 export function Sidebar({
   sessionId,
   botId,
+  pluginPage,
   groupId,
   onGroup,
   onClose,
 }: {
   sessionId?: string;
   botId?: string;
+  pluginPage?: { pluginId: string; pageId: string };
   /** 開いているグループ。なければ最初のメニュー */
   groupId?: string;
   onGroup(id: string | undefined): void;
   onClose(): void;
 }) {
-  const { sessions, groups, bots, settings, report, toast } = useApp();
+  const { sessions, groups, bots, plugins, settings, report, toast } = useApp();
+  const pluginPages = plugins.plugins.flatMap((p) =>
+    (p.ui?.pages ?? [])
+      .filter((pg) => pg.placement === "sidebar" && p.uiEntries?.pages?.[pg.id])
+      .map((pg) => ({ pluginId: p.id, pluginName: p.name, ...pg })),
+  );
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<"new-group" | "edit-group" | "new-bot" | null>(null);
   const group = groups.find((g) => g.id === groupId);
@@ -271,6 +278,36 @@ export function Sidebar({
           <div className={heading}>チャット</div>
           {sessionList(sessions)}
           {sessions.length === 0 && <p className="px-3 py-1 text-sm text-zinc-500">まだチャットはありません</p>}
+          {pluginPages.length > 0 && (
+            <>
+              <hr className={line} />
+              <div className={heading}>拡張</div>
+              <div className="space-y-0.5">
+                {pluginPages.map((pg) => {
+                  const path = `/p/${encodeURIComponent(pg.pluginId)}/${encodeURIComponent(pg.id)}`;
+                  const active = pluginPage?.pluginId === pg.pluginId && pluginPage?.pageId === pg.id;
+                  return (
+                    <a
+                      key={`${pg.pluginId}:${pg.id}`}
+                      href={path}
+                      aria-current={active ? "page" : undefined}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        go(path);
+                      }}
+                      className={cx(
+                        row,
+                        active ? "bg-zinc-300/70 font-medium dark:bg-[#262626]" : "text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/60",
+                      )}
+                    >
+                      <Puzzle className="mx-1 size-5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{pg.label}</span>
+                    </a>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </nav>
       )}
       {busy && (

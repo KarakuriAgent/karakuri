@@ -17,7 +17,7 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
-import { invalid, isLoopback, KarakuriError, KeyedLock, type ToolDriver, type ToolLogin, type ToolProviderRuntime } from "@karakuri/core";
+import { invalid, isLoopback, KarakuriError, KeyedLock, type LoginFailure, type ToolDriver, type ToolLogin, type ToolProviderRuntime } from "@karakuri/core";
 import { LoginRequired, RefreshFailed } from "./failures.js";
 
 export const OAUTH_SECRET = "oauth";
@@ -56,7 +56,7 @@ interface Pending {
   provider: LoginFlow;
 }
 
-export type LoginFailure = "denied" | "expired" | "failed";
+export type { LoginFailure };
 const loginError = (login: LoginFailure, message: string) => new KarakuriError("invalid", message, { login });
 
 const configOf = (p: ToolProviderRuntime) => p.config as unknown as OAuthConfig;

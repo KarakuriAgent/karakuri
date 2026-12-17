@@ -67,8 +67,15 @@ const textOf = (parts: Part[]) => parts.flatMap((p) => (p.type === "text" ? [p.t
 
 function UserMessage({ m }: { m: ChatMessage }) {
   const images = m.parts.filter((p): p is Extract<Part, { type: "image" }> => p.type === "image");
+  const ch = m.author?.type === "channel" ? m.author : undefined;
   return (
     <div className="group flex flex-col items-end gap-2">
+      {ch && (
+        <div className="pr-2 text-xs text-zinc-500">
+          {ch.name}
+          {ch.senderName ? ` · ${ch.senderName}` : ""} から
+        </div>
+      )}
       {images.length > 0 && (
         <div className="flex flex-wrap justify-end gap-2">
           {images.map((img, i) => (

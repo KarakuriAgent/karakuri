@@ -62,7 +62,7 @@ describe.each([
     const authSessions = new MemoryAuthSessionStore();
     c = createContainer(cfg, {
       stores, authSessions, logger: silent, toolDrivers: [driver], notifyDelayMs: DELAY,
-      pushSenders: [{ kind: "web", publicKey: async () => "pub", send: async (d, m) => (sent.push({ ...m, to: d.target.endpoint.split("/").at(-1)! }), result(d)) }],
+      pushSenders: [{ kind: "web", publicKey: async () => "pub", send: async (d, m) => (sent.push({ ...m, to: String(d.target.endpoint).split("/").at(-1)! }), result(d)) }],
     });
     (c.notifications as any).d.retryMs = [1, 1];
     await c.notifications.start();
@@ -220,7 +220,7 @@ describe.each([
     await sleep(5); // 登録した順に並ぶ
     await call("POST", "/v1/push/devices", { target: target("two"), label: "PC" });
     await call("POST", "/v1/push/devices", { target: target("three"), label: "古い" });
-    result = (d) => (d.target.endpoint.endsWith("two") ? { status: "retry", error: "HTTP 503" } : d.target.endpoint.endsWith("three") ? { status: "gone" } : { status: "ok" });
+    result = (d) => (String(d.target.endpoint).endsWith("two") ? { status: "retry", error: "HTTP 503" } : String(d.target.endpoint).endsWith("three") ? { status: "gone" } : { status: "ok" });
     await send();
     await arrives(5);
     await vi.waitFor(async () => {

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Bot, Pencil, SquarePen } from "lucide-react";
+import { Bot, Menu, Pencil, SquarePen } from "lucide-react";
 import { api, type UserInput } from "../lib/api";
 import { navigate, type Route } from "../lib/router";
 import { useClearNotifications } from "../lib/push";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingLabel } from "../lib/thinking";
+import { PluginFrame } from "../components/PluginFrame";
 import { Button, cx } from "../components/ui";
 import { BotChatView } from "../bots/BotChatView";
 import { MainBotSetup } from "../bots/MainBotSetup";
@@ -13,9 +14,10 @@ import { Sidebar } from "./Sidebar";
 import { pendingSends, useChat } from "./useChat";
 
 export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }> }) {
-  const { settings, bots } = useApp();
+  const { settings, bots, plugins } = useApp();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const botId = route.name === "bot" ? route.botId : undefined;
+  const pluginPage = route.name === "plugin" ? { pluginId: route.pluginId, pageId: route.pageId } : undefined;
   // 左に開いているグループ。最初だけ今の Bot に合わせ、その後はユーザーが選んだときだけ変える
   const [groupId, setGroupId] = useState(() => (botId && botId !== settings.mainBotId ? bots.find((b) => b.id === botId)?.groupId : undefined));
 
@@ -33,11 +35,16 @@ export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }
     <Sidebar
       sessionId={route.name === "chat" ? route.sessionId : undefined}
       botId={botId}
+      pluginPage={pluginPage}
       groupId={groupId}
       onGroup={setGroupId}
       onClose={() => setSidebarOpen(false)}
     />
   );
+
+  const activePlugin = pluginPage ? plugins.plugins.find((p) => p.id === pluginPage.pluginId) : undefined;
+  const activePage = pluginPage && activePlugin ? activePlugin.ui?.pages.find((pg) => pg.id === pluginPage.pageId) : undefined;
+  const activePageEntry = pluginPage && activePlugin ? activePlugin.uiEntries?.pages?.[pluginPage.pageId] : undefined;
 
   // スマホでは、会話の画面を右にずらして、後ろのメニューを見せる。
   // ずらしていないときは transform を付けない（中の fixed の基準が変わるため）
@@ -59,6 +66,33 @@ export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }
       >
         {route.name === "chat" && <ChatView key={route.sessionId ?? "new"} sessionId={route.sessionId} onOpenSidebar={open} />}
         {botId && !lost && <BotChatView key={botId} botId={botId} onOpenSidebar={open} />}
+        {route.name === "plugin" && (
+          <div className="flex h-full flex-col">
+            <header className="flex items-center gap-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+              <button className="rounded-lg p-1.5 text-zinc-600 hover:bg-zinc-100 md:hidden dark:text-zinc-300 dark:hover:bg-zinc-800" onClick={open} aria-label="メニューを開く">
+                <Menu className="size-5" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="truncate font-semibold">{activePage?.label ?? "プラグイン画面"}</h1>
+                {activePlugin && <p className="truncate text-xs text-zinc-500">{activePlugin.name}</p>}
+              </div>
+            </header>
+            <div className="min-h-0 flex-1">
+              {activePlugin && activePage && activePageEntry ? (
+                <PluginFrame
+                  key={`${activePlugin.id}:${activePage.id}`}
+                  pluginId={activePlugin.id}
+                  entryPath={activePageEntry}
+                  title={activePage.label}
+                  placement="sidebar"
+                  pageId={activePage.id}
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center p-8 text-sm text-zinc-500">このプラグインの画面は見つかりません。</div>
+              )}
+            </div>
+          </div>
+        )}
         {route.name === "home" && !main && <MainBotSetup onOpenSidebar={open} />}
         {sidebarOpen && <button className="absolute inset-0 z-30 bg-white/40 md:hidden dark:bg-black/40" onClick={() => setSidebarOpen(false)} aria-label="メニューを閉じる" />}
       </main>

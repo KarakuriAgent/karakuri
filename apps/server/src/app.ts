@@ -1,11 +1,13 @@
-import { CLIENT_METADATA_PATH, clientMetadata, type LoginFailure } from "@karakuri/tools-mcp";
+import { CLIENT_METADATA_PATH, clientMetadata } from "@karakuri/tools-mcp";
+import { PLUGIN_CAPABILITIES } from "@karakuri/plugin-sdk";
+import { MAX_ZIP_BYTES, type PluginManager } from "@karakuri/plugins";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { streamSSE } from "hono/streaming";
-import { ZodError, type ZodType } from "zod";
+import { z, ZodError, type ZodType } from "zod";
 import {
   agentInputSchema,
   agentSkillsSchema,
@@ -58,6 +60,7 @@ import {
   type ConfigService,
   type EventHub,
   type Logger,
+  type LoginFailure,
   type MemoryService,
   type RunChannel,
   type RunEvent,
@@ -82,6 +85,7 @@ export interface AppDeps {
   subscriptions: SubscriptionService;
   schedules: ScheduleService;
   notifications: NotificationService;
+  plugins?: PluginManager;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -94,6 +98,24 @@ const OAUTH_CALLBACK = "/oauth/callback";
 
 /** 1 つのスキルの上限（20 MB）に、multipart の区切りの分を足したもの */
 const MAX_SKILL_REQUEST_BYTES = 22 * 1024 * 1024;
+const MAX_PLUGIN_UPLOAD_BYTES = MAX_ZIP_BYTES + 2 * 1024 * 1024;
+
+const pluginGitInstallSchema = z.object({
+  gitUrl: z.string().trim().min(1).max(500),
+  ref: z.string().trim().max(200).optional(),
+  replace: z.boolean().optional(),
+});
+
+const pluginConfigUpdateSchema = z.object({
+  enabled: z.boolean().optional(),
+  denyCapabilities: z.array(z.enum(PLUGIN_CAPABILITIES)).optional(),
+  allowedBots: z.array(z.string().trim().min(1).max(200)).optional(),
+});
+
+const pluginSettingsUpdateSchema = z.object({
+  values: z.record(z.string(), z.unknown()).optional(),
+  secrets: z.record(z.string(), z.string().nullable()).optional(),
+});
 
 const STATUS: Record<KarakuriError["code"], 400 | 401 | 404 | 409 | 502> = {
   invalid: 400,
@@ -395,10 +417,13 @@ export function createApp(d: AppDeps) {
   app.get("/v1/push", async (c) => c.json(await d.notifications.info()));
   app.post("/v1/push/devices", async (c) => {
     const { target, label } = await body(c, pushDeviceInputSchema);
-    // 画面からの要求では、Origin が公開 URL と一致することを確かめてある
-    const origin = c.get("authVia") === "session" ? c.req.header("origin") : undefined;
-    if (!origin) throw new KarakuriError("invalid", "Web の通知は、karakuri の画面から登録してください");
-    return c.json(await d.notifications.register({ ...target, origin }, label, c.get("user").email), 201);
+    if (target.kind === "web") {
+      // 画面からの要求では、Origin が公開 URL と一致することを確かめてある
+      const origin = c.get("authVia") === "session" ? c.req.header("origin") : undefined;
+      if (!origin) throw new KarakuriError("invalid", "Web の通知は、karakuri の画面から登録してください");
+      return c.json(await d.notifications.register({ ...target, origin }, label, c.get("user").email), 201);
+    }
+    return c.json(await d.notifications.register(target, label, c.get("user").email), 201);
   });
   app.delete("/v1/push/devices/:id", async (c) => {
     await d.notifications.unregister(c.req.param("id"));
@@ -537,6 +562,92 @@ export function createApp(d: AppDeps) {
     return sse(c, (signal) => runEvents(ch, signal));
   });
 
+  // ── plugins ──────────────────────────────────────────
+  const requirePlugins = () => {
+    if (!d.plugins) throw new KarakuriError("invalid", "プラグイン機構が無効です");
+    return d.plugins;
+  };
+  app.get("/v1/plugins", async (c) => c.json((await d.plugins?.list()) ?? { plugins: [], pluginsDir: "", configPath: "" }));
+  app.post(
+    "/v1/plugins",
+    bodyLimit({
+      maxSize: MAX_PLUGIN_UPLOAD_BYTES,
+      onError: () => {
+        throw new KarakuriError("invalid", "ファイルが大きすぎます。ZIP は 20 MB までです");
+      },
+    }),
+    async (c) => {
+      const pm = requirePlugins();
+      if (c.req.header("content-type")?.startsWith("multipart/form-data")) {
+        const form = await c.req.formData().catch(() => {
+          throw new KarakuriError("invalid", "multipart/form-data として解釈できません");
+        });
+        const file = form.get("file");
+        if (!file || typeof file === "string") throw new KarakuriError("invalid", "file に ZIP ファイルを指定してください");
+        const replaceRaw = form.get("replace");
+        const replace = replaceRaw === "true" || replaceRaw === "1";
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        return c.json(await pm.installFromZip(bytes, { filename: file.name || undefined, replace }), 201);
+      }
+      const input = await body(c, pluginGitInstallSchema);
+      return c.json(await pm.installFromGit(input), 201);
+    },
+  );
+  app.put("/v1/plugins/:id", async (c) => c.json(await requirePlugins().updateConfig(c.req.param("id"), await body(c, pluginConfigUpdateSchema))));
+  app.put("/v1/plugins/:id/settings", async (c) => c.json(await requirePlugins().updateSettings(c.req.param("id"), await body(c, pluginSettingsUpdateSchema))));
+  app.post("/v1/plugins/:id/update", async (c) => c.json(await requirePlugins().updateFromGit(c.req.param("id"))));
+  app.delete("/v1/plugins/:id", async (c) => {
+    await requirePlugins().uninstall(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.get("/v1/plugins/:id/logs", (c) => {
+    const logs = d.plugins?.logs(c.req.param("id"));
+    if (!logs) throw new KarakuriError("not_found", `プラグイン '${c.req.param("id")}' は見つかりません`);
+    return c.json({ logs });
+  });
+
+  // プラグイン独自の認証付き API。管理用の /v1/plugins/:id/settings などとぶつからないよう、/api の下に置く。
+  // 動的にルーターを引くので、ライブ追加・削除が即反映される
+  const dispatchAuthedPlugin = async (c: Context<{ Variables: AuthVariables }>) => {
+    const id = c.req.param("id")!;
+    const router = d.plugins?.authedRouter(id);
+    if (!router) return c.json({ error: { code: "not_found", message: "API がありません" } }, 404);
+    // セッションの Cookie と JWT はプラグインに渡さない。ログインユーザーは c.get("user") で読める
+    const headers = new Headers(c.req.raw.headers);
+    headers.delete("cookie");
+    headers.delete("authorization");
+    const body = c.req.method !== "GET" && c.req.method !== "HEAD" ? await c.req.arrayBuffer() : undefined;
+    return router.fetch(pluginRequest(c.req.url, `/v1/plugins/${id}/api`, c.req.method, headers, body), { user: c.get("user"), authVia: c.get("authVia") });
+  };
+  app.all("/v1/plugins/:id/api", dispatchAuthedPlugin);
+  app.all("/v1/plugins/:id/api/:sub{.+}", dispatchAuthedPlugin);
+
+  // プラグイン独自の公開 API（Webhook 等。ログインなし、ボディ上限と Cache-Control: no-store を強制）
+  const dispatchPublicPlugin = async (c: Context) => {
+    const id = c.req.param("id");
+    const mount = id ? d.plugins?.publicRoute(id) : undefined;
+    if (!id || !mount) return c.json({ error: { code: "not_found", message: "API がありません" } }, 404);
+    const body = c.req.method !== "GET" && c.req.method !== "HEAD" ? await readLimited(c.req.raw, mount.maxBodyBytes) : undefined;
+    // 外のサービスが使う Authorization は残す。karakuri のセッション Cookie だけ外す
+    const headers = new Headers(c.req.raw.headers);
+    headers.delete("cookie");
+    const res = await mount.router.fetch(pluginRequest(c.req.url, `/webhooks/plugins/${id}`, c.req.method, headers, body));
+    const out = new Headers(res.headers);
+    out.set("Cache-Control", "no-store");
+    return new Response(res.body, { status: res.status, headers: out });
+  };
+  app.all("/webhooks/plugins/:id", dispatchPublicPlugin);
+  app.all("/webhooks/plugins/:id/:sub{.+}", dispatchPublicPlugin);
+
+  app.get("/plugin-ui/:id/:path{.+}", d.auth.pageMiddleware(), (c) => {
+    const asset = d.plugins?.uiAsset(c.req.param("id"), c.req.param("path"));
+    if (!asset) return c.text("Not Found", 404);
+    c.header("Content-Security-Policy", asset.csp);
+    c.header("X-Content-Type-Options", "nosniff");
+    if (asset.isHtml) c.header("Cache-Control", "no-store");
+    return c.body(new Uint8Array(asset.data), 200, { "content-type": asset.contentType });
+  });
+
   app.all("/v1/*", (c) => c.json({ error: { code: "not_found", message: "API がありません" } }, 404));
 
   if (d.webDir && existsSync(join(d.webDir, "index.html"))) mountWeb(app, d.webDir, d.auth);
@@ -565,6 +676,42 @@ function mountWeb(app: Hono<{ Variables: AuthVariables }>, webDir: string, auth:
     // 再ビルドでアセット名が変わっても再起動不要なよう、毎回読む
     return c.html(readFileSync(join(webDir, "index.html"), "utf8"));
   });
+}
+
+/** プラグインのルーターに渡す要求。prefix を外し、プラグインからは / 始まりに見せる */
+function pluginRequest(rawUrl: string, prefix: string, method: string, headers: Headers, body: ArrayBuffer | undefined): Request {
+  const url = new URL(rawUrl);
+  const rest = url.pathname.slice(prefix.length);
+  url.pathname = rest.startsWith("/") ? rest : `/${rest}`;
+  return new Request(url, { method, headers, ...(body !== undefined ? { body } : {}) });
+}
+
+/** 本文を上限まで読む。超えたら読むのをやめる（ログインなしの入口で、巨大な本文をメモリに溜めない） */
+async function readLimited(req: Request, max: number): Promise<ArrayBuffer> {
+  const tooLarge = () => new KarakuriError("invalid", "リクエストの大きさが上限を超えています");
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) throw tooLarge();
+  if (!req.body) return new ArrayBuffer(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const ch of chunks) {
+    out.set(ch, at);
+    at += ch.byteLength;
+  }
+  return out.buffer;
 }
 
 /** 送られた Content-Type ではなく、中身の先頭で判断する */

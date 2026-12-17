@@ -56,7 +56,7 @@ const STOP: ToolDefinition = {
 
 export interface CommandToolsOptions {
   /** どの設定でも触れない場所（karakuri のデータとソース） */
-  protectedPaths: string[];
+  protectedPaths: string[] | (() => string[]);
   /** スキルの置き場所。protectedPaths の中にあってよい */
   skillsDir?: string;
   workRoot?: string;
@@ -113,8 +113,9 @@ const toDetail = (j: Job): ToolJob => ({ ...toView(j), output: j.run?.output.las
 /** コマンドの実行。囲いの中でだけ動かし、囲えないときは実行しない */
 export function commandTools(o: CommandToolsOptions): ToolDriver {
   const sandbox = o.sandbox ?? new MxcSandbox();
-  const settingsOptions = { workRoot: o.workRoot, protectedPaths: o.protectedPaths, skillsDir: o.skillsDir };
-  const runnerOptions = { sandbox, protectedPaths: o.protectedPaths, skillsDir: o.skillsDir };
+  const protectedNow = () => (typeof o.protectedPaths === "function" ? o.protectedPaths() : o.protectedPaths);
+  const settingsOptions = () => ({ workRoot: o.workRoot, protectedPaths: protectedNow(), skillsDir: o.skillsDir });
+  const runnerOptions = () => ({ sandbox, protectedPaths: protectedNow(), skillsDir: o.skillsDir });
   /** 承認の判断では、スキルの中ならどこでもよい。その Bot が選んだものかは、実行するときに確かめる */
   const anySkill = o.skillsDir ? [o.skillsDir] : [];
   const running = new Map<Running, string>();
@@ -137,7 +138,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
       return [RUN, OUTPUT, STOP];
     },
     binding: {
-      parse: async (raw, agentId) => ({ ...(await parseSettings(raw, agentId, settingsOptions)) }),
+      parse: async (raw, agentId) => ({ ...(await parseSettings(raw, agentId, settingsOptions())) }),
       secretNames: (s) => asSettings(s).env.flatMap((e) => (e.secret ? [e.name] : [])),
       describe: (tool, s) => (tool === RUN.name ? describeSettings(asSettings(s)) : undefined),
     },
@@ -183,7 +184,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
       const args = parseRun(raw, settings, ctx.skills?.readPaths ?? []);
       if (args.background) {
         const job = await jobs.start(ctx.agentId, args, () =>
-          startCommand({ ...args, settings, agentSecret: ctx.agentSecret, skills: ctx.skills, timeoutMs: BACKGROUND_MAX_MS }, runnerOptions),
+          startCommand({ ...args, settings, agentSecret: ctx.agentSecret, skills: ctx.skills, timeoutMs: BACKGROUND_MAX_MS }, runnerOptions()),
         );
         return reply(`裏で動かし始めました。job_id: ${job.id}`);
       }
@@ -198,7 +199,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
           timeoutMs: args.timeoutS * 1000,
           onOutput: () => started && ctx.onUpdate?.({ content: [{ type: "text", text: started.output.last(PROGRESS_CHARS) }] }),
         },
-        runnerOptions,
+        runnerOptions(),
       );
       started = p;
       running.set(p, ctx.agentId);
@@ -221,7 +222,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
         const settings = asSettings(ctx.settings);
         const args = parseRun({ command, cwd, timeout_seconds: Math.ceil(timeoutMs / 1000) }, settings, ctx.skills?.readPaths ?? []);
         const out = { stdout: new OutputCapture(), stderr: new OutputCapture() };
-        const p = await startCommand({ ...args, settings, agentSecret: ctx.agentSecret, skills: ctx.skills, timeoutMs, onChunk: (text, stream) => out[stream].push(text) }, runnerOptions);
+        const p = await startCommand({ ...args, settings, agentSecret: ctx.agentSecret, skills: ctx.skills, timeoutMs, onChunk: (text, stream) => out[stream].push(text) }, runnerOptions());
         running.set(p, ctx.agentId);
         const stop = () => p.kill();
         ctx.signal.addEventListener("abort", stop, { once: true });

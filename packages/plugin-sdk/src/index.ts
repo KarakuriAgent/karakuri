@@ -1,0 +1,336 @@
+// ─────────────────────────────────────────────────────────────
+// karakuri 外部プラグイン向け SDK（公開する型とヘルパー）
+// ─────────────────────────────────────────────────────────────
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { Hono } from "hono";
+import type {
+  AgentToolContext,
+  CustomPushTarget,
+  HookProvider,
+  Logger,
+  LoginFailure,
+  PromptContributor,
+  PushDevice,
+  PushMessage,
+  PushResult,
+  PushSender,
+  PushTarget,
+  ResolveContext,
+  RunHooks,
+  ServerEvent,
+  ToolAssessment,
+  ToolContext,
+  ToolDefinition,
+  ToolDriver,
+  ToolField,
+  ToolLogin,
+  ToolProviderRuntime,
+  ToolResult,
+  WebPushTarget,
+} from "@karakuri/core";
+import { busy, conflict, externalText, invalid, KarakuriError, notFound, upstream } from "@karakuri/core";
+
+export type {
+  AgentToolContext,
+  CustomPushTarget,
+  HookProvider,
+  Logger,
+  LoginFailure,
+  PromptContributor,
+  PushDevice,
+  PushMessage,
+  PushResult,
+  PushSender,
+  PushTarget,
+  ResolveContext,
+  RunHooks,
+  ServerEvent,
+  ToolAssessment,
+  ToolContext,
+  ToolDefinition,
+  ToolDriver,
+  ToolField,
+  ToolLogin,
+  ToolProviderRuntime,
+  ToolResult,
+  WebPushTarget,
+};
+
+export { busy, conflict, externalText, externalText as wrapExternalText, invalid, KarakuriError, notFound, upstream };
+
+export const PLUGIN_API_VERSION = 1;
+
+export const PLUGIN_CAPABILITIES = [
+  "tools",
+  "prompts",
+  "hooks",
+  "push",
+  "storage",
+  "secrets",
+  "events:read",
+  "bots:event",
+  "bots:channel",
+  "http",
+  "http:public",
+  "ui",
+] as const;
+
+export type PluginCapability = (typeof PLUGIN_CAPABILITIES)[number];
+
+export interface PluginUiPage {
+  id: string;
+  label: string;
+  icon?: string;
+  entry: string;
+  placement: "sidebar";
+}
+
+export interface PluginUiSettingsTab {
+  label: string;
+  entry: string;
+}
+
+export interface PluginUiManifest {
+  pages?: PluginUiPage[];
+  settingsTab?: PluginUiSettingsTab;
+  connectDomains?: string[];
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  apiVersion: number;
+  description?: string;
+  entry: string;
+  capabilities: PluginCapability[];
+  ui?: PluginUiManifest;
+}
+
+export interface PluginKv {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  /** 1 値あたり 1 MB まで */
+  set(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<boolean>;
+  list(prefix?: string): Promise<{ key: string; value: unknown; updatedAt: string }[]>;
+}
+
+export interface PluginStorage {
+  readonly kv: PluginKv;
+  /** このプラグイン専用のデータフォルダ（絶対パス） */
+  readonly dir: string;
+  /** 専用データフォルダ内の相対パスを安全に解決する。フォルダ外に出るパスは例外を投げる */
+  resolvePath(rel: string): string;
+}
+
+export interface PluginSecrets {
+  get(name: string): Promise<string | undefined>;
+  set(name: string, value: string): Promise<void>;
+  delete(name: string): Promise<void>;
+  has(name: string): Promise<boolean>;
+}
+
+export interface PluginBotSummary {
+  id: string;
+  name: string;
+  groupId?: string;
+}
+
+export interface PluginEventInput {
+  botId: string;
+  /** 画面や履歴に出す送信元の名前（例: "Home Assistant"） */
+  sourceName: string;
+  /** ユーザーが設定した指示や用途（あれば） */
+  instruction?: string;
+  /** 外部から届いた本文。自動で外部文章の囲みに入れる */
+  payload: string;
+  /** 同じ出来事の二重処理を防ぐキー。24 時間保持 */
+  dedupeKey?: string;
+}
+
+export type PluginEventResult =
+  | { accepted: true; inboxId: string }
+  | { accepted: false; reason: "duplicate" | "rate_limited" };
+
+export interface ChannelMessageInput {
+  botId: string;
+  /** 画面に出す窓口名（例: "Telegram"） */
+  channelName: string;
+  channelId: string;
+  senderId: string;
+  senderName?: string;
+  text: string;
+  images?: { mimeType: string; data: string }[];
+  dedupeKey?: string;
+}
+
+export type ChannelMessageResult =
+  | { accepted: true; inboxId: string; status: "started" | "queued"; runId?: string }
+  | { accepted: false; reason: "duplicate" | "not_allowed" };
+
+export interface PluginBotsFacade {
+  list(): Promise<PluginBotSummary[]>;
+  deliverEvent(input: PluginEventInput): Promise<PluginEventResult>;
+  sendChannelMessage(input: ChannelMessageInput): Promise<ChannelMessageResult>;
+}
+
+export interface PluginEventsFacade {
+  /** EventHub のイベントを購読する。戻り値を呼ぶと解除 */
+  subscribe(handler: (event: ServerEvent) => void | Promise<void>): () => void;
+}
+
+export interface PluginRouteOptions {
+  /** 公開 API（http:public）のボディ上限（バイト）。既定は 1 MB */
+  maxBodyBytes?: number;
+}
+
+/** 認証付きルートでは user / authVia を参照できる */
+export interface PluginAuthVariables {
+  user: { sub: string; email?: string; name?: string };
+  authVia: "session" | "bearer";
+}
+
+export type PluginAuthedRouter = Hono<{ Variables: PluginAuthVariables }>;
+export type PluginPublicRouter = Hono;
+
+export interface PluginHelpers {
+  invalid(message: string, details?: unknown): KarakuriError;
+  notFound(what: string, id: string): KarakuriError;
+  conflict(message: string): KarakuriError;
+  upstream(message: string, details?: unknown): KarakuriError;
+  externalText(body: string): string;
+  verifyHmacSha256(secret: string | Uint8Array, payload: string | Uint8Array, signature: string | undefined): boolean;
+}
+
+export interface PluginSettingField extends ToolField {
+  /** 未保存のときに初期値として扱う値（secret には使わない） */
+  defaultValue?: string | number | boolean;
+}
+
+export interface PluginSettingsSpec {
+  fields: PluginSettingField[];
+  /** 正しくなければ helpers.invalid(...) を投げる */
+  parse?(raw: Record<string, unknown>): Record<string, unknown>;
+  /** 起動時および設定・秘密の更新時に呼ばれる */
+  onChange?(values: Record<string, unknown>): Promise<void> | void;
+}
+
+export interface PluginSettingsReader {
+  /** 保存済みの通常設定値（defaultValue を補完済み） */
+  get(): Promise<Record<string, unknown>>;
+  /** 保存済みの秘密の値（type: "secret" の項目） */
+  secret(name: string): Promise<string | undefined>;
+}
+
+export interface PluginSettingsView {
+  fields: PluginSettingField[];
+  values: Record<string, unknown>;
+  /** 保存済みの秘密の項目名一覧（値は返さない） */
+  secrets: string[];
+}
+
+export interface PluginContext {
+  readonly pluginId: string;
+  readonly manifest: Readonly<PluginManifest>;
+  readonly logger: Logger;
+  /** ランタイム依存なしで使える本体提供ヘルパー */
+  readonly helpers: PluginHelpers;
+  /** プラグイン自身の設定を読む（registerSettings で宣言した項目） */
+  readonly settings: PluginSettingsReader;
+  /** capabilities に "storage" が必要 */
+  readonly storage: PluginStorage;
+  /** capabilities に "secrets" が必要 */
+  readonly secrets: PluginSecrets;
+  registerSettings(spec: PluginSettingsSpec): void;
+  registerToolDriver(driver: ToolDriver): void;
+  registerPromptContributor(contributor: PromptContributor): void;
+  registerHookProvider(provider: HookProvider): void;
+  registerPushSender(sender: PushSender): void;
+  /** 認証付き API（/v1/plugins/:pluginId/api/*）。capabilities に "http" が必要。ルーターから見たパスは / 始まり */
+  registerRoutes(build: (app: PluginAuthedRouter) => void): void;
+  /** 公開 API（/webhooks/plugins/:pluginId/*）。capabilities に "http:public" が必要 */
+  registerPublicRoutes(build: (app: PluginPublicRouter) => void, options?: PluginRouteOptions): void;
+}
+
+export interface PluginRuntime {
+  readonly pluginId: string;
+  readonly manifest: Readonly<PluginManifest>;
+  readonly logger: Logger;
+  readonly settings: PluginSettingsReader;
+  readonly storage: PluginStorage;
+  readonly secrets: PluginSecrets;
+  readonly bots: PluginBotsFacade;
+  readonly events: PluginEventsFacade;
+}
+
+export interface KarakuriPlugin {
+  /** 拡張の登録（起動時、HTTP サーバー起動前・サービス開始前） */
+  setup(ctx: PluginContext): Promise<void> | void;
+  /** 全サービス準備完了後に呼ぶ（常駐接続やポーリングの開始など） */
+  start?(rt: PluginRuntime): Promise<void> | void;
+  /** サーバー終了時の後片付け */
+  stop?(): Promise<void> | void;
+}
+
+export interface PluginLogLine {
+  at: string;
+  level: "debug" | "info" | "warn" | "error";
+  message: string;
+  data?: Record<string, unknown>;
+}
+
+export type PluginStatus = "active" | "disabled" | "degraded" | "failed";
+
+export interface PluginOrigin {
+  kind: "zip" | "git";
+  url?: string;
+  ref?: string;
+  commit?: string;
+  filename?: string;
+  installedAt: string;
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  source: { kind: "dir" | "external"; path: string };
+  origin?: PluginOrigin;
+  status: PluginStatus;
+  error?: string;
+  capabilities: PluginCapability[];
+  deniedCapabilities: PluginCapability[];
+  allowedBots?: string[];
+  registered: {
+    toolDrivers: string[];
+    prompts: string[];
+    hooks: string[];
+    pushSenders: string[];
+    http: boolean;
+    httpPublic: boolean;
+  };
+  ui?: {
+    pages: { id: string; label: string; icon?: string; placement: "sidebar" }[];
+    settingsTab?: { label: string };
+  };
+  settings?: PluginSettingsView;
+}
+
+export function definePlugin(plugin: KarakuriPlugin): KarakuriPlugin {
+  return plugin;
+}
+
+/**
+ * HMAC-SHA256 署名をタイミング攻撃に強い方法で検証する。
+ * signature は hex 文字列、または "sha256=<hex>" 形式を受け付ける。
+ */
+export function verifyHmacSha256(secret: string | Uint8Array, payload: string | Uint8Array, signature: string | undefined): boolean {
+  if (!signature) return false;
+  const raw = signature.trim();
+  const hex = raw.toLowerCase().startsWith("sha256=") ? raw.slice(7).trim() : raw;
+  if (!/^[0-9a-f]{64}$/i.test(hex)) return false;
+  const expected = createHmac("sha256", secret).update(payload).digest();
+  const actual = Buffer.from(hex, "hex");
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PushMessage, PushResult, PushSender, PushTarget, SecretStore } from "@karakuri/core";
+import type { PushMessage, PushResult, PushSender, SecretStore, WebPushTarget } from "@karakuri/core";
 import { generateVAPIDKeys, sendNotification } from "web-push";
 
 const SECRET_REF = "push:vapid";
@@ -28,8 +28,10 @@ export function webPush(o: WebPushOptions): PushSender {
     kind: "web",
     publicKey: async () => (await vapid()).publicKey,
     async send({ target }, m): Promise<PushResult> {
+      if (target.kind !== "web") return { status: "failed", error: `未対応の通知先: ${target.kind}` };
+      const web = target as WebPushTarget;
       try {
-        await request({ endpoint: target.endpoint, keys: target.keys }, payload(target, m), {
+        await request({ endpoint: web.endpoint, keys: web.keys }, payload(web, m), {
           vapidDetails: { subject: SUBJECT, ...(await vapid()) },
           TTL: m.ttlSeconds,
           urgency: "high",
@@ -46,7 +48,7 @@ export function webPush(o: WebPushOptions): PushSender {
 }
 
 /** Declarative Web Push の形。対応する Safari は OS が表示し、ほかは sw.js が同じものを読む */
-export function payload(target: PushTarget, m: PushMessage): string {
+export function payload(target: WebPushTarget, m: PushMessage): string {
   return JSON.stringify({
     web_push: 8030,
     notification: { title: m.title, body: m.body, tag: m.tag, lang: "ja", navigate: new URL(m.path, target.origin).href },

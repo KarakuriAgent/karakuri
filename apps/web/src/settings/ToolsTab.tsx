@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, LogIn, LogOut, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, LogIn, LogOut, Pencil, Plus, Puzzle, RefreshCw, Trash2 } from "lucide-react";
 import { api, type ToolAction, type ToolKind, type ToolPolicy, type ToolProviderView } from "../lib/api";
 import { ACTION_LABEL, cleanPolicies, describeAction } from "../lib/policy";
 import { navigate } from "../lib/router";
@@ -19,7 +19,7 @@ const LOGIN_FAILED: Record<string, string> = {
 const goToLogin = async (id: string) => location.assign((await api.startToolLogin(id)).url);
 
 export function ToolsTab() {
-  const { toolProviders, settings, reloadConfig, toast, report } = useApp();
+  const { toolProviders, plugins, settings, reloadConfig, toast, report } = useApp();
   const [kinds, setKinds] = useState<ToolKind[]>([]);
   const [editing, setEditing] = useState<ToolProviderView | "new" | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -65,7 +65,9 @@ export function ToolsTab() {
         kinds.length > 0 && <p className="text-sm text-zinc-500">今のバージョンで追加できる道具は、ほかにありません。</p>
       )}
       {toolProviders.length === 0 && <EmptyState title="道具がありません">追加すると、Bot の編集画面で使う道具を選べるようになります。</EmptyState>}
-      {toolProviders.map((p) => (
+      {toolProviders.map((p) => {
+        const pluginOwner = plugins.plugins.find((pl) => pl.settings && pl.registered.toolDrivers.includes(p.kind));
+        return (
         <Card key={p.id} className="p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
@@ -100,6 +102,11 @@ export function ToolsTab() {
               <Button size="sm" icon={<RefreshCw className="size-3.5" />} loading={busy === p.id} onClick={() => void run(p.id, () => api.refreshTools(p.id))}>
                 更新
               </Button>
+              {pluginOwner && (
+                <Button size="sm" variant="ghost" icon={<Puzzle className="size-3.5" />} onClick={() => navigate("/settings/plugins")}>
+                  プラグイン設定
+                </Button>
+              )}
               <Button size="sm" variant="ghost" disabled={busy === p.id} onClick={() => void run(p.id, () => api.updateToolProvider(p.id, { enabled: !p.enabled }))}>
                 {p.enabled ? "無効にする" : "有効にする"}
               </Button>
@@ -135,7 +142,8 @@ export function ToolsTab() {
           )}
           <ServerExtras provider={p} />
         </Card>
-      ))}
+        );
+      })}
       <JudgeCard key={JSON.stringify(settings.approvalJudge ?? {})} />
       {editing && <ProviderForm kinds={editing === "new" ? addable : kinds} initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} />}
     </div>

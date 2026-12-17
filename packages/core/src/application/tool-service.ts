@@ -81,7 +81,50 @@ export class ToolService {
   }
 
   kinds() {
-    return this.d.drivers.map(({ kind, label, description, multiple, fields }) => ({ kind, label, description, multiple, fields }));
+    return [...this.drivers.values()].map(({ kind, label, description, multiple, fields }) => ({ kind, label, description, multiple, fields }));
+  }
+
+  /** 起動後にプラグインから道具の種類を追加する */
+  registerDriver(driver: ToolDriver): void {
+    if (this.drivers.has(driver.kind)) throw conflict(`道具の種類 '${driver.kind}' は既に登録されています`);
+    this.drivers.set(driver.kind, driver);
+    driver.onToolsChanged?.((id) => this.d.changed?.tools(id));
+  }
+
+  /** プラグインの無効化・削除時に道具の種類を外す。その種類の提供元のつなぎは閉じる */
+  async unregisterDriver(kind: string): Promise<void> {
+    if (!this.drivers.has(kind)) return;
+    for (const p of await this.d.stores.toolProviders.list()) if (p.kind === kind) await this.close(p);
+    this.drivers.delete(kind);
+  }
+
+  /** 道具側の設定欄を持たない単一提供元（プラグイン設定で完結するもの）を自動登録する */
+  async ensurePluginProvider(driver: ToolDriver): Promise<void> {
+    if (driver.multiple || driver.fields.length > 0) return;
+    await this.lock.run("create", async () => {
+      const existing = await this.d.stores.toolProviders.get(driver.kind);
+      if (existing) return;
+      await this.d.stores.toolProviders.upsert({
+        id: driver.kind,
+        kind: driver.kind,
+        name: driver.label,
+        enabled: true,
+        config: driver.parseConfig({}),
+        secrets: [],
+        tools: [],
+      });
+    });
+  }
+
+  /** 指定 kind の有効な提供元の道具一覧を再取得する */
+  async refreshByKind(kind: string): Promise<{ refreshed: number; errors: string[] }> {
+    const all = (await this.d.stores.toolProviders.list()).filter((p) => p.kind === kind && p.enabled);
+    const errors: string[] = [];
+    for (const p of all) {
+      const v = await this.refresh(p.id);
+      if (v.check?.error) errors.push(v.check.error);
+    }
+    return { refreshed: all.length, errors };
   }
 
   // ── 提供元 ─────────────────────────────────────────────

@@ -19,7 +19,7 @@ export interface NotificationServiceDeps {
   stores: Pick<Stores, "agents" | "sessions" | "messages" | "approvals" | "pushDevices">;
   hub: EventHub;
   questions: Pick<QuestionService, "list">;
-  senders: PushSender[];
+  senders: PushSender[] | (() => PushSender[]);
   clock: Clock;
   logger: Logger;
   delayMs?: number;
@@ -69,9 +69,22 @@ export class NotificationService {
   }
 
   async register(target: PushTarget, label: string, email?: string): Promise<PushDeviceView> {
-    const id = `psh_${createHash("sha256").update(target.endpoint).digest("hex").slice(0, 24)}`;
+    let key: string;
+    let resolved: PushTarget;
+    if (target.kind === "web" && typeof target.endpoint === "string") {
+      key = target.endpoint;
+      resolved = target;
+    } else {
+      const s = this.sender(target.kind);
+      if (!s) throw invalid(`'${target.kind}' の通知先には対応していません`);
+      if (!s.parseTarget) throw invalid(`'${target.kind}' の端末登録はサポートされていません`);
+      const parsed = s.parseTarget(target as Record<string, unknown>);
+      key = `${target.kind}:${parsed.key}`;
+      resolved = parsed.target;
+    }
+    const id = `psh_${createHash("sha256").update(key).digest("hex").slice(0, 24)}`;
     const prev = await this.d.stores.pushDevices.get(id);
-    return view(await this.d.stores.pushDevices.upsert({ id, target, label, ...(email ? { email } : {}), createdAt: prev?.createdAt ?? this.now() }));
+    return view(await this.d.stores.pushDevices.upsert({ id, target: resolved, label, ...(email ? { email } : {}), createdAt: prev?.createdAt ?? this.now() }));
   }
 
   async unregister(id: string): Promise<void> {
@@ -225,7 +238,8 @@ export class NotificationService {
   }
 
   private sender(kind: PushTarget["kind"]): PushSender | undefined {
-    return this.d.senders.find((s) => s.kind === kind);
+    const list = typeof this.d.senders === "function" ? this.d.senders() : this.d.senders;
+    return list.find((s) => s.kind === kind);
   }
 
   private now(): string {

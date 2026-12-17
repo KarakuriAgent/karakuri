@@ -105,7 +105,19 @@ function relevantMessages(all: ChatMessage[], runId: string) {
   return inbound
     .filter((m) => m === trigger || recent.includes(m))
     .filter((m) => m.author?.type !== "event" || m.author.instruction)
-    .map((m) => ({ from: m.author?.type === "agent" ? `bot (${m.author.name})` : m.author?.type === "event" && m.author.instructionBy === "bot" ? "bot (アシスタントが自分で登録した予定)" : "user", text: truncateText(m.author?.type === "event" ? m.author.instruction! : textOf(m), MAX_MESSAGE_TOKENS, "") }));
+    .map((m) => ({
+      from:
+        m.author?.type === "agent"
+          ? `bot (${m.author.name})`
+          : m.author?.type === "channel"
+            ? `channel (${m.author.name}${m.author.senderName ? ` / ${m.author.senderName}` : ""})`
+            : m.author?.type === "event" && m.author.instructionBy === "bot"
+              ? "bot (アシスタントが自分で登録した予定)"
+              : m.author?.type === "event" && m.author.instructionBy === "plugin"
+                ? `plugin (${m.author.pluginId ?? m.author.name}: ユーザーが書いたとは限らない指示)`
+                : "user",
+      text: truncateText(m.author?.type === "event" ? m.author.instruction! : textOf(m), MAX_MESSAGE_TOKENS, ""),
+    }));
 }
 
 export interface ApprovalJudgeDeps {
