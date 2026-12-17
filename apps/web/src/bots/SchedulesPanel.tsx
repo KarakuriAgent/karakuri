@@ -320,7 +320,8 @@ export function SavedSchedule({ result }: { result: string }) {
       off();
     };
   }, [load, onEvent]);
-  if (!s || s.instructionBy !== "bot" || s.endedAt) return null;
+  // 1 回だけの予定は、ほとんどが知らせるだけなので、ここでは聞かない（予定の画面で確認できる）
+  if (!s || s.instructionBy !== "bot" || s.when.type === "once") return null;
   const changed = () => {
     load();
     window.dispatchEvent(new Event(CHANGED));
