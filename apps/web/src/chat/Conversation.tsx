@@ -4,6 +4,7 @@ import { Avatar } from "../components/Avatar";
 import { cx } from "../components/ui";
 import { accentOf } from "../lib/avatar";
 import { api, type AgentProfile, type ChatMessage, type UserInput } from "../lib/api";
+import { useSeen } from "../lib/attention";
 import { useApp } from "../lib/store";
 import { Composer } from "./Composer";
 import { QuestionCard } from "./QuestionCard";
@@ -70,6 +71,7 @@ export function Conversation(p: ConversationProps) {
   const sessionId = p.messages[0]?.sessionId;
   const waiting = approvals.filter((a) => a.sessionId === sessionId);
   const asked = questions.filter((q) => q.sessionId === sessionId);
+  useSeen([...waiting, ...asked]);
   const next = waiting[0] ?? asked[0];
   const scroller = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);

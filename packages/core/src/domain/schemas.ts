@@ -107,6 +107,7 @@ export const agentInputSchema = z.object({
   /** null で外す。画像は縮小済みの data URL */
   avatar: avatarSchema.nullable().optional(),
   messaging: z.boolean().optional(),
+  notify: z.boolean().optional(),
   groupId: id.optional(),
   modelId: id,
   thinkingLevel: thinkingLevelSchema.default("off"),
@@ -125,6 +126,19 @@ export const agentInputSchema = z.object({
   skills: skillNames.optional(),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
+
+const base64url = z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/).max(200);
+export const pushDeviceInputSchema = z.object({
+  target: z.object({
+    kind: z.literal("web"),
+    endpoint: z.url({ protocol: /^https$/ }).max(2000),
+    keys: z.object({ p256dh: base64url, auth: base64url }),
+  }),
+  label: z.string().trim().min(1).max(100),
+});
+export type PushDeviceInput = z.infer<typeof pushDeviceInputSchema>;
+/** 画面で見た実行・承認・質問の ID */
+export const notificationsSeenSchema = z.object({ ids: z.array(z.string().min(1).max(100)).min(1).max(100) });
 
 export const toolProviderInputSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,23}$/, "ID は英小文字・数字・- の 24 文字までで指定してください"),

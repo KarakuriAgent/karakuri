@@ -1,8 +1,8 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -72,6 +72,11 @@ const skillFile = (name: string, path: string) => `/v1/skills/${enc(name)}/files
 
 export const api = {
   me: () => json<Me>("GET", "/v1/me"),
+  push: () => json<{ publicKey?: string; devices: PushDeviceView[] }>("GET", "/v1/push"),
+  registerPushDevice: (d: { target: { kind: "web"; endpoint: string; keys: { p256dh: string; auth: string } }; label: string }) => json<PushDeviceView>("POST", "/v1/push/devices", d),
+  deletePushDevice: (id: string) => json<void>("DELETE", `/v1/push/devices/${enc(id)}`),
+  testPushDevice: (id: string) => json<{ ok: boolean; error?: string }>("POST", `/v1/push/devices/${enc(id)}/test`),
+  notificationsSeen: (ids: string[]) => json<void>("POST", "/v1/notifications/seen", { ids }),
   logout: () => json<{ ok: boolean }>("POST", "/auth/logout"),
 
   settings: () => json<Settings>("GET", "/v1/settings"),

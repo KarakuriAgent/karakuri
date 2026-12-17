@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Bot, Pencil, SquarePen } from "lucide-react";
 import { api, type UserInput } from "../lib/api";
 import { navigate, type Route } from "../lib/router";
+import { useClearNotifications } from "../lib/push";
 import { useApp } from "../lib/store";
 import { closestLevel, thinkingLabel } from "../lib/thinking";
 import { Button, cx } from "../components/ui";
@@ -71,6 +72,7 @@ function ChatView({ sessionId, onOpenSidebar }: { sessionId?: string; onOpenSide
   const agent = agents.find((a) => a.id === settings.defaultAgentId);
   const model = models.find((m) => m.id === agent?.modelId);
   const chat = useChat(sessionId, () => void reloadSessions());
+  useClearNotifications(sessionId && `/c/${encodeURIComponent(sessionId)}`);
   const [unsent, setUnsent] = useState<UserInput | null>(null);
 
   const lost = !!sessionId && loaded && !sessions.some((s) => s.id === sessionId);

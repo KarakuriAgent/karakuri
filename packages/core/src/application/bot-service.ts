@@ -7,6 +7,7 @@ import { planContext } from "./context-window.js";
 import type { EventHub } from "./event-hub.js";
 import { forModel } from "./message-format.js";
 import type { MemoryService } from "./memory-service.js";
+import type { NotificationService } from "./notification-service.js";
 import type { PreparedRun, RunExecutor, StartedRun } from "./run-executor.js";
 import type { RunRegistry } from "./run-registry.js";
 import type { SpecExtras } from "./spec-builder.js";
@@ -26,6 +27,7 @@ export interface BotServiceDeps {
   runs: RunRegistry;
   hub: EventHub;
   tools?: Pick<ToolService, "agentChanged">;
+  notifications?: Pick<NotificationService, "finished" | "seen">;
   ids: IdGenerator;
   clock: Clock;
   logger: Logger;
@@ -216,7 +218,10 @@ export class BotService {
 
       const started = await this.startNext(botId);
       if (started?.itemId !== id) return { inboxId: id, status: "queued" };
-      if (started.error) throw started.error;
+      if (started.error) {
+        this.d.notifications?.seen([id]); // 送った画面に、そのまま伝わる
+        throw started.error;
+      }
       return { inboxId: id, status: "started", runId: started.runId };
     });
   }
@@ -394,6 +399,7 @@ export class BotService {
       await this.d.stores.sessions.patch(sessionId, {
         lastRun: { ...(runId ? { runId } : {}), status: r.error ? "failed" : "completed", endedAt: this.now(), ...(r.error ? { error: r.error } : {}) },
       });
+      this.d.notifications?.finished({ id: runId ?? active.item.id, sessionId, text: r.text, error: r.error });
     }
     await this.settle({ ...active.item, ...(runId ? { runId } : {}) }, r);
     this.publishState(active.item.agentId);

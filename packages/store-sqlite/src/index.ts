@@ -20,6 +20,7 @@ import type {
   SettingsRepo,
   Stores,
   ApprovalSummary,
+  PushDevice,
   RemoteTask,
   Schedule,
   ScheduleRepo,
@@ -110,6 +111,10 @@ const MIGRATIONS: string[] = [
   CREATE TABLE schedule_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, schedule_id TEXT NOT NULL, status TEXT NOT NULL, doc TEXT NOT NULL);
   CREATE INDEX schedule_runs_schedule ON schedule_runs(schedule_id, seq);
   `,
+  // 通知を受け取る端末
+  `
+  CREATE TABLE push_devices (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  `,
 ];
 
 export function openDatabase(path: string): DatabaseSync {
@@ -133,7 +138,7 @@ export function openDatabase(path: string): DatabaseSync {
 class DocRepo<T extends { id: string }> implements Repository<T> {
   constructor(
     protected readonly db: DatabaseSync,
-    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "remote_tasks" | "schedules",
+    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "remote_tasks" | "schedules" | "push_devices",
   ) {}
   async list(): Promise<T[]> {
     return (this.db.prepare(`SELECT doc FROM ${this.table} ORDER BY id`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
@@ -458,6 +463,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     toolProviders: new DocRepo<ToolProviderConfig>(db, "tool_providers"),
     subscriptions: new DocRepo<Subscription>(db, "subscriptions"),
     remoteTasks: new DocRepo<RemoteTask>(db, "remote_tasks"),
+    pushDevices: new DocRepo<PushDevice>(db, "push_devices"),
     schedules: new SqliteScheduleRepo(db),
     toolOutputs: new SqliteToolOutputRepo(db),
     appViews: new SqliteAppViewRepo(db),

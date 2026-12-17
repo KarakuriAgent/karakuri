@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { refreshPush } from "./push";
 import { withColors } from "./avatar";
 import { api, ApiError, type BotGroup, type BotView, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type SkillView, type ToolApproval, type ToolProviderView, type ToolQuestion } from "./api";
 
@@ -171,13 +172,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         setMe(await api.me());
         await Promise.all([reloadConfig(), reloadSessions()]);
+        void refreshPush().then((m) => m && toast(m, "error"), () => {});
       } catch (e) {
         report(e);
       } finally {
         setLoaded(true);
       }
     })();
-  }, [reloadConfig, reloadSessions, report]);
+  }, [reloadConfig, reloadSessions, report, toast]);
 
   const value = useMemo(
     () => ({ me, settings, providers, models, agents, groups, toolProviders, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),

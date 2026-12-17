@@ -29,6 +29,10 @@
 - 先にスクリプトを動かし、知らせることがあるときだけ Bot を起こせます
 - 止まっていた間の分は、1 回だけの予定なら必ず、繰り返しなら間に合う最後の 1 回だけ、起動したときに動かします
 
+### 通知
+
+- 画面を閉じていても、返信・失敗・承認待ちをスマホや PC に知らせます。押すとその会話が開きます（[使い方](docs/setup.md#スマホや-pc-に通知する)）
+
 ### 道具（ツール）
 
 - 使う道具を、Bot の編集画面で 1 つずつ選べます（「現在時刻」と「コマンド実行」は最初から入っています。追加や無効化は設定の「道具」から）
@@ -134,4 +138,5 @@ pnpm start
 - [docs/command-execution.md](docs/command-execution.md) — コマンド実行の設計
 - [docs/skills.md](docs/skills.md) — スキル（手順書）の設計
 - [docs/schedule.md](docs/schedule.md) — 定期実行とリマインドの設計
+- [docs/notifications.md](docs/notifications.md) — スマホへの通知の設計
 - [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（道具・リソース・定型文・OAuth・途中の質問・変更の見張り・長い処理・スキルの取り込み・画面）

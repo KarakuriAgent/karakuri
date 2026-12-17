@@ -259,6 +259,7 @@ export class ConfigService {
       ...(kind === "bot" ? { groupId } : {}),
       description: input.description ?? prev?.description,
       messaging: input.messaging ?? prev?.messaging ?? true,
+      notify: input.notify ?? prev?.notify,
     });
     await this.tools?.agentChanged(prev, next);
     return next;

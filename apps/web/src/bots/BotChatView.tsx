@@ -10,19 +10,9 @@ import { MemoryPanel } from "./MemoryPanel";
 import { canSchedule, SchedulesPanel } from "./SchedulesPanel";
 import { SubscriptionsPanel, WATCH_TOOL } from "./SubscriptionsPanel";
 import { useBotChat } from "./useBotChat";
+import { useSeen, useVisible } from "../lib/attention";
+import { useClearNotifications } from "../lib/push";
 import { useWaitingBots, WaitingBots } from "./WaitingBots";
-
-/** 画面が見えているか。裏にある間は既読にしない */
-function useVisible() {
-  const [visible, setVisible] = useState(document.visibilityState === "visible");
-  useEffect(() => {
-    const on = () => setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", on);
-    return () => document.removeEventListener("visibilitychange", on);
-  }, []);
-  return visible;
-}
-
 
 export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSidebar(): void }) {
   const { bots, models, groups, settings, toolProviders, report } = useApp();
@@ -56,6 +46,8 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
   };
 
   const others = useWaitingBots(botId, botId === settings.mainBotId);
+  useSeen(others);
+  useClearNotifications(`/b/${encodeURIComponent(botId)}`);
   const other = others[0] && bots.find((b) => b.id === others[0]!.agentId);
   const tail = (chat.pending.length > 0 || others.length > 0) && (
     <div className="space-y-4">

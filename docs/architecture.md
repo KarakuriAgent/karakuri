@@ -13,6 +13,7 @@ packages/
   tools-mcp/     MCP サーバーへの接続
   tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行。macOS のみ）
   skills-fs/     スキル（手順書）をフォルダから読み書きする
+  push-web/      端末への通知（Web Push）
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
   store-memory/  テスト用のインメモリ実装
 apps/
@@ -22,7 +23,7 @@ apps/
 
 ## 依存の向き
 
-依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs) → core` の一方向だけです。
+依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs | push-web) → core` の一方向だけです。
 
 - `packages/core` は `pi-agent-core` や `pi-ai` を import しません
 - 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
@@ -39,6 +40,7 @@ apps/
 | `ToolDriver`（道具の種類） | `basicTools`・`scheduleTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`commandTools`（`packages/tools-command`）、`mcpHttpTools`・`mcpCommandTools`（`packages/tools-mcp`） | Home Assistant など |
 | `CommandSandbox`（コマンドの囲い） | `MxcSandbox`（macOS の Seatbelt。専用の子プロセスで動かす） | VM、Linux など |
 | `SkillStore`（スキルの置き場所） | `FsSkillStore`（`packages/skills-fs`。`~/.karakuri/skills` のフォルダ） | |
+| `PushSender`（通知の届け方） | `webPush`（`packages/push-web`） | APNs、FCM（モバイルアプリ） |
 | `PromptContributor` | なし | 長期記憶など |
 | `HookProvider` | なし | ツール実行の記録など（承認と禁止は、フックではなく `ToolGate` が道具の包みの中で行う） |
 | 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |
@@ -55,3 +57,4 @@ apps/
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
 - [docs/mcp.md](mcp.md) — MCP 接続の設計
 - [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計
+- [docs/notifications.md](notifications.md) — スマホへの通知の設計

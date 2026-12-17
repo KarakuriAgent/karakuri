@@ -33,6 +33,7 @@ export * from "./application/run-executor.js";
 export * from "./application/chat-service.js";
 export * from "./application/bot-service.js";
 export * from "./application/event-hub.js";
+export * from "./application/notification-service.js";
 export * from "./application/local-seeder.js";
 
 import type { Clock, IdGenerator, Logger } from "./ports/index.js";

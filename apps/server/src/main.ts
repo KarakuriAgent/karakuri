@@ -16,6 +16,7 @@ await c.seeder.run(cfg.localProviders);
 await c.tools.registerSystem();
 void c.tools.refreshAll();
 await c.approvals.recover(); // 順番待ちを再開する前に
+await c.notifications.start((email) => !!email && cfg.oidc.allowedEmails.includes(email.toLowerCase()));
 await c.bots.start();
 void c.subscriptions.start().catch((e) => logger.error("subscriptions not started", { error: String(e) }));
 
@@ -34,6 +35,7 @@ const app = createApp({
   apps: c.apps,
   subscriptions: c.subscriptions,
   schedules: c.schedules,
+  notifications: c.notifications,
   hub: c.hub,
   logger,
   auth: c.auth,
@@ -55,6 +57,7 @@ const shutdown = () => {
   c.subscriptions.stop();
   c.schedules.stop();
   c.remoteTasks.stop();
+  c.notifications.stop();
   const closed = c.tools.closeAll().catch((e) => logger.warn("tools close failed", { error: String(e) }));
   server.close(() => void closed.then(() => process.exit(0)));
   setTimeout(() => process.exit(0), 5000).unref();

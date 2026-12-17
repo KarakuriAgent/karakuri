@@ -1,0 +1,17 @@
+{
+  "name": "@karakuri/push-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@karakuri/core": "workspace:*",
+    "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@karakuri/store-memory": "workspace:*",
+    "@types/web-push": "^3.6.4"
+  }
+}

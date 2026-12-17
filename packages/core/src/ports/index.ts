@@ -19,6 +19,7 @@ import type { AppView, AppViewData,
   RunEvent,
   Session,
   Settings,
+  PushDevice,
   ThinkingConfig,
   ThinkingControl,
   ThinkingLevel,
@@ -540,6 +541,7 @@ export interface Stores {
   toolProviders: ToolProviderRepo;
   subscriptions: Repository<Subscription>;
   remoteTasks: Repository<RemoteTask>;
+  pushDevices: Repository<PushDevice>;
   /** 消すと、記録も消える */
   schedules: ScheduleRepo;
   toolOutputs: ToolOutputRepo;
@@ -547,6 +549,33 @@ export interface Stores {
   approvals: ToolApprovalRepo;
   settings: SettingsRepo;
   secrets: SecretStore;
+}
+
+// ── 端末への通知 ────────────────────────────────────────────
+
+export interface PushMessage {
+  title: string;
+  body: string;
+  /** 開く会話（/b/<id> か /c/<id>） */
+  path: string;
+  /** 同じものは、端末の上で置き換える */
+  tag: string;
+  ttlSeconds: number;
+}
+
+export type PushResult =
+  | { status: "ok" }
+  /** 登録がもう無効。消してよい */
+  | { status: "gone" }
+  | { status: "retry"; afterMs?: number; error: string }
+  | { status: "failed"; error: string };
+
+/** 端末の種類ごとに 1 つ。例外は投げない */
+export interface PushSender {
+  kind: PushDevice["target"]["kind"];
+  /** 端末が登録するときに使う鍵。要らない種類では省く */
+  publicKey?(): Promise<string>;
+  send(device: PushDevice, message: PushMessage): Promise<PushResult>;
 }
 
 // ── その他 ──────────────────────────────────────────────────

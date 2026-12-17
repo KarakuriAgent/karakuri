@@ -252,6 +252,7 @@ export function createMemoryStores(): Stores {
     toolProviders: new MemoryRepo(),
     subscriptions: new MemoryRepo(),
     remoteTasks: new MemoryRepo(),
+    pushDevices: new MemoryRepo(),
     schedules: new MemoryScheduleRepo(),
     toolOutputs,
     appViews,

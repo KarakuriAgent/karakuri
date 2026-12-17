@@ -48,6 +48,7 @@ export function AgentForm({
   const [description, setDescription] = useState(initial?.description ?? "");
   const [groupId, setGroupId] = useState(initial?.groupId ?? initialGroup);
   const [messaging, setMessaging] = useState(initial?.messaging ?? true);
+  const [notify, setNotify] = useState(initial?.notify ?? true);
   const [main, setMain] = useState(asMain || isMain);
   const [name, setName] = useState(initial?.name ?? "");
   const [modelId, setModelId] = useState(initial?.modelId ?? models[0]?.id ?? "");
@@ -97,6 +98,7 @@ export function AgentForm({
         })),
         approvalJudge: judge.modelId !== undefined || judge.guide?.trim() ? judge : null,
         skills,
+        notify,
         ...(isBot ? { description: description.trim(), groupId, messaging } : {}),
       };
       const { updateAgent, createAgent } = isBot ? { updateAgent: api.updateBot, createAgent: api.createBot } : api;
@@ -199,6 +201,10 @@ export function AgentForm({
           {messaging && <p className="text-xs text-zinc-500">やりとりできる相手: {peers.map((b) => b.name).join("、") || "まだいません"}</p>}
         </>
       )}
+      <div>
+        <Checkbox label="端末に通知する" checked={notify} onChange={setNotify} />
+        <p className="mt-1 text-xs text-zinc-500">{isBot ? "" : "すべてのチャットに効きます。"}承認待ちは、オフでも通知します。受け取る端末は、設定の「一般」で選びます</p>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="モデル">
           <Select value={modelId} onChange={(e) => setModelId(e.target.value)}>

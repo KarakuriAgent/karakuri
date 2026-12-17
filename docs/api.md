@@ -117,6 +117,11 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET / POST | `/v1/bots/:id/subscriptions` | リソースの見張りの一覧・追加。`{"providerId","uri","instruction","enabled"?}`。一覧の `status` は、`state`（`watching`・`connecting`・`off`）、`at`、`lostAt`、`error`。その Bot がリソースを読む道具を選んでいなければ、追加は 400 |
 | PUT / DELETE | `/v1/bots/:id/subscriptions/:sub` | 変更（省略した項目は維持）・削除 |
 | GET | `/v1/tool-providers/:id/resources` | 見張る候補（`uri` と `name`） |
+| GET | `/v1/push` | 端末への通知。`{publicKey, devices: [{id, label, createdAt, lastError?}]}`。宛先は返さない |
+| POST | `/v1/push/devices` | 受け取る端末の登録・更新。`{"target":{"kind":"web","endpoint","keys":{"p256dh","auth"}},"label"}`。画面（セッション）からだけ |
+| DELETE | `/v1/push/devices/:id` | 登録を消す |
+| POST | `/v1/push/devices/:id/test` | 試しに送る。`{ok, error?}` |
+| POST | `/v1/notifications/seen` | `{"ids":[...]}`。画面で見た実行・承認・質問の ID。5 秒以内に届いたものは通知しない |
 | GET | `/v1/questions` | 道具の途中で、答えを待っている質問（古い順）。`request.type` は `form`（`fields` に入力）・`url`（そのページで操作）・`model`（Bot のモデルを使わせるか） |
 | POST | `/v1/questions/:id` | `{"action":"accept"\|"decline","values"?}`。`values` は `form` の答えで、項目の `name` ごとの値。形が合わなければ 400 で、答え直せる。もう終わっていれば 409。質問も答えも保存しない |
 | GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容、`summary` は AI の要約（できるまでは省略。失敗は `{"error"}`）、`remember` は登録できる候補 |
@@ -142,7 +147,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 
 | メソッド | パス | 説明 |
 |---|---|---|
-| GET / POST | `/v1/bots` | Bot の一覧・作成。`description`（ほかの Bot に見せる役割）、`messaging`（Bot 間の送受信。既定 `true`）、`groupId`（省略時はメイングループ）。一覧は `state: {unread, running, waiting, error?}` を含む |
+| GET / POST | `/v1/bots` | Bot の一覧・作成。`description`（ほかの Bot に見せる役割）、`messaging`（Bot 間の送受信。既定 `true`）、`notify`（端末への通知。省略時は有効。承認待ちは `false` でも通知する。チャット用エージェントにもある）、`groupId`（省略時はメイングループ）。一覧は `state: {unread, running, waiting, error?}` を含む |
 | POST | `/v1/bots/abort-all` | すべての Bot の実行を止め、順番待ちも取り消す |
 | GET / PUT / DELETE | `/v1/bots/:id` | 取得・更新・削除。削除すると会話・受信箱・中期記憶も消える |
 | GET | `/v1/bots/:id/chat` | Bot の会話（なければ作る）。`activeRunId` と順番待ちの `pending` を含む |

@@ -1,7 +1,9 @@
 import { LogOut } from "lucide-react";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
+import { disablePush } from "../lib/push";
 import { Button, Card, Field, Select } from "../components/ui";
+import { NotificationsCard } from "./NotificationsCard";
 
 export function GeneralTab() {
   const { settings, me, reloadConfig, toast, report } = useApp();
@@ -31,6 +33,8 @@ export function GeneralTab() {
         </Field>
       </Card>
 
+      <NotificationsCard />
+
       <Card className="p-5">
         <h2 className="mb-4 font-medium">アカウント</h2>
         <dl className="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
@@ -46,6 +50,7 @@ export function GeneralTab() {
           icon={<LogOut className="size-4" />}
           onClick={async () => {
             try {
+              await disablePush().catch(() => {}); // 消せなくても、ログアウトは続ける
               await api.logout();
               location.href = "/auth/logged-out";
             } catch (e) {

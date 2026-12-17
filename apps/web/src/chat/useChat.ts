@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type UserInput } from "../lib/api";
+import { reportSeen } from "../lib/attention";
 import { useRunView } from "./useRunView";
 
 /** 新しいチャットで作ったセッションへ、遷移後に送る入力 */
@@ -60,6 +61,7 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
         if (ac.signal.aborted) return;
         setMessages(msgs);
         setLoading(false);
+        if (!detail.activeRunId) reportSeen([msgs.at(-1)?.meta.runId]);
         const pending = pendingSends.get(sessionId);
         if (pending) {
           pendingSends.delete(sessionId);

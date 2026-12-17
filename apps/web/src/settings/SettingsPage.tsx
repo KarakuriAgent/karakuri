@@ -12,7 +12,7 @@ import { ScheduleList } from "../bots/SchedulesPanel";
 import { AgentsTab } from "./AgentsTab";
 
 const TABS: { id: SettingsTab; label: string; icon: typeof Bot; desc: string }[] = [
-  { id: "general", label: "一般", icon: SlidersHorizontal, desc: "タイムゾーンとアカウント" },
+  { id: "general", label: "一般", icon: SlidersHorizontal, desc: "タイムゾーン・通知・アカウント" },
   { id: "providers", label: "プロバイダー", icon: Plug, desc: "LLM の接続先と API キー" },
   { id: "models", label: "モデル", icon: Boxes, desc: "利用するモデルの登録" },
   { id: "tools", label: "道具", icon: Wrench, desc: "Bot に使わせる道具の登録" },

@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import type { ChatMessage, RunEvent } from "../lib/api";
+import { reportSeen } from "../lib/attention";
 
 export interface Draft {
   id: string;
@@ -33,6 +34,7 @@ export function useRunView() {
     try {
       for await (const e of events) {
         onEvent?.(e);
+        if (e.type === "run.completed" || e.type === "run.failed") reportSeen([e.runId]);
         switch (e.type) {
           case "run.started":
             started = true;

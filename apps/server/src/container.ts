@@ -8,6 +8,8 @@ import {
   AppViewService,
   ApprovalService,
   Interactions,
+  NotificationService,
+  type PushSender,
   QuestionService,
   RemoteTaskService,
   ScheduleService,
@@ -36,6 +38,7 @@ import {
   type ToolDriver,
 } from "@karakuri/core";
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
+import { webPush } from "@karakuri/push-web";
 import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools, scheduleTools } from "@karakuri/tools-basic";
@@ -63,6 +66,7 @@ export interface Container {
   subscriptions: SubscriptionService;
   schedules: ScheduleService;
   remoteTasks: RemoteTaskService;
+  notifications: NotificationService;
   hub: EventHub;
   seeder: LocalProviderSeeder;
   auth: OidcAuth;
@@ -78,6 +82,10 @@ export interface ContainerOverrides {
   authSessions?: AuthSessionStore;
   /** 道具の種類。省略時は組み込みのもの */
   toolDrivers?: ToolDriver[];
+  /** 通知の届け方。省略時は Web Push */
+  pushSenders?: PushSender[];
+  /** 通知を送るまでに待つ時間 */
+  notifyDelayMs?: number;
   // 将来の拡張はここに差し込む
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
@@ -131,6 +139,15 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? (await bots.send(a.agentId, { text })).inboxId : chat.ask(a.sessionId, { text })),
   });
   const questions = new QuestionService({ runs, stores, hub, ids: randomIds, clock: systemClock });
+  const notifications = new NotificationService({
+    stores,
+    hub,
+    questions,
+    senders: o.pushSenders ?? [webPush({ secrets: stores.secrets })],
+    clock: systemClock,
+    logger,
+    delayMs: o.notifyDelayMs,
+  });
   const interactions = new Interactions({ stores, engine, ids: randomIds, questions });
   const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), tools, logger });
   const apps = new AppViewService({ stores, tools, gate, logger });
@@ -149,7 +166,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const executor = new RunExecutor({ ...common, engine, specBuilder });
   const memory = new MemoryService({ ...common, engine, hub });
   const chat = new ChatService({ ...common, executor });
-  const bots = new BotService({ ...common, engine, executor, memory, hub, tools });
+  const bots = new BotService({ ...common, engine, executor, memory, hub, tools, notifications });
   const subscriptions = new SubscriptionService({ stores, tools, deliver: (id, author, uri) => bots.deliver(id, author, uri), ids: randomIds, clock: systemClock, logger });
   const remoteTasks = new RemoteTaskService({ stores, tools, interactions, deliver: (id, author, text) => bots.deliverResult(id, author, text), ids: randomIds, clock: systemClock, logger });
   const schedules = new ScheduleService({
@@ -185,5 +202,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, hub, seeder, auth };
 }

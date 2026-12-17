@@ -214,6 +214,8 @@ export interface AgentProfile {
   messaging?: boolean;
   /** 所属するグループ。kind が bot なら必ずある */
   groupId?: string;
+  /** 返信・失敗・途中の質問を端末に通知する（既定は有効）。承認待ちは、false でも通知する */
+  notify?: boolean;
   modelId: string;
   thinkingLevel: ThinkingLevel;
   systemPrompt: string;
@@ -645,6 +647,27 @@ export type RunEvent =
   | { type: "run.failed"; runId: string; error: string; aborted?: boolean };
 
 export type RunEventType = RunEvent["type"];
+
+/** 通知を受け取る端末 */
+export interface PushDevice {
+  id: string;
+  /** 宛先。API では返さない */
+  target: PushTarget;
+  /** 登録した人 */
+  email?: string;
+  label: string;
+  createdAt: string;
+  lastError?: { at: string; message: string };
+}
+/** モバイルアプリの分は、後で kind を足す */
+export type PushTarget = {
+  kind: "web";
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  /** 登録した画面の URL。通知で開く先に使う */
+  origin: string;
+};
+export type PushDeviceView = Omit<PushDevice, "target" | "email">;
 
 /** 一覧に出す Bot の状態 */
 export interface BotState {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type InboxItem, type UserInput } from "../lib/api";
+import { reportSeen } from "../lib/attention";
 import { useApp } from "../lib/store";
 import { useRunView } from "../chat/useRunView";
 
@@ -61,6 +62,7 @@ export function useBotChat(botId: string) {
       });
       for (const i of chat.pending) seen.current.add(i.id);
       setPending(chat.pending);
+      reportSeen([chat.lastRun?.runId]);
       setDraft(null);
       setTools([]);
       setRunId(null);

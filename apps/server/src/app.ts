@@ -46,6 +46,9 @@ import {
   toolPromptSchema,
   toolSecretSchema,
   userInputSchema,
+  notificationsSeenSchema,
+  pushDeviceInputSchema,
+  type NotificationService,
   type ApprovalService,
   type QuestionService,
   type ScheduleService,
@@ -76,6 +79,7 @@ export interface AppDeps {
   questions: QuestionService;
   subscriptions: SubscriptionService;
   schedules: ScheduleService;
+  notifications: NotificationService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -371,6 +375,25 @@ export function createApp(d: AppDeps) {
   });
 
   // ── groups（Bot がやりとりできる範囲） ────────────────
+  // ── 端末への通知 ──
+  app.get("/v1/push", async (c) => c.json(await d.notifications.info()));
+  app.post("/v1/push/devices", async (c) => {
+    const { target, label } = await body(c, pushDeviceInputSchema);
+    // 画面からの要求では、Origin が公開 URL と一致することを確かめてある
+    const origin = c.get("authVia") === "session" ? c.req.header("origin") : undefined;
+    if (!origin) throw new KarakuriError("invalid", "Web の通知は、karakuri の画面から登録してください");
+    return c.json(await d.notifications.register({ ...target, origin }, label, c.get("user").email), 201);
+  });
+  app.delete("/v1/push/devices/:id", async (c) => {
+    await d.notifications.unregister(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.post("/v1/push/devices/:id/test", async (c) => c.json(await d.notifications.test(c.req.param("id"))));
+  app.post("/v1/notifications/seen", async (c) => {
+    d.notifications.seen((await body(c, notificationsSeenSchema)).ids);
+    return c.body(null, 204);
+  });
+
   app.get("/v1/groups", async (c) => c.json(await d.config.listGroups()));
   app.post("/v1/groups", async (c) => c.json(await d.config.createGroup((await body(c, groupCreateSchema)).name), 201));
   app.patch("/v1/groups/:id", async (c) => c.json(await d.config.updateGroup(c.req.param("id"), await body(c, groupUpdateSchema))));
@@ -517,7 +540,8 @@ function mountWeb(app: Hono<{ Variables: AuthVariables }>, webDir: string, auth:
       },
     }),
   );
-  app.get("/favicon.svg", serveStatic({ root }));
+  for (const f of ["favicon.svg", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "badge.png"]) app.get(`/${f}`, serveStatic({ root }));
+  app.get("/sw.js", serveStatic({ root, onFound: (_p, c) => void c.header("Cache-Control", "no-cache") }));
   app.get("*", auth.pageMiddleware(), (c) => {
     c.header("Cache-Control", "no-store");
     // サーバーが用意した画面（iframe）が、自分で外のページへ移ることを防ぐ
