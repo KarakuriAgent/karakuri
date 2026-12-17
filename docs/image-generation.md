@@ -2,7 +2,7 @@
 
 状態：実装済み。2026-12-17。対象は [#24](https://github.com/KarakuriAgent/karakuri/issues/24)。土台は [docs/tools.md](tools.md)
 
-確認できた範囲は次のとおり。agy（ACP）は、本物の CLI で画像ができるところまで確認した（1 枚 26〜30 秒）。codex は、登録時の確認で Free プランを断るところまで確認した（手元が Free プランのため、画像を作るところは未確認）。codex の出力の形（`ImageGenerationItem` の `saved_path`）は、CLI 本体の中身と同梱の `imagegen` スキルの説明から決めた。Gemini と OpenAI は公式ドキュメントの形に合わせ、模擬サーバーで確認した（本物の API は未確認）。
+確認できた範囲は次のとおり。agy（ACP）は、本物の CLI で画像ができるところまで確認した（1 枚 26〜30 秒）。動いている karakuri でも、Bot が作った画像が会話に出るところまで確認した。codex は、登録時の確認で Free プランを断るところまで確認した（手元が Free プランのため、画像を作るところは未確認）。codex の出力の形（`ImageGenerationItem` の `saved_path`）は、CLI 本体の中身と同梱の `imagegen` スキルの説明から決めた。Gemini と OpenAI は公式ドキュメントの形に合わせ、模擬サーバーで確認した（本物の API は未確認）。
 
 ## 決めたこと
 
