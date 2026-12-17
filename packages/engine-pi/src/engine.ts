@@ -128,16 +128,19 @@ export class PiAgentEngine implements AgentEngine {
       }
     });
 
+    let abortRequested = false;
     const done: Promise<RunResult> = (async () => {
       try {
         const images = req.input.images?.map((i) => ({ type: "image" as const, mimeType: i.mimeType, data: i.data }));
         await agent.prompt(req.input.text, images);
         const last = [...produced].reverse().find((m) => m.role === "assistant");
         const stop = last?.meta.stopReason;
+        // 応答が 1 つもないのは、モデルを呼ぶ前に失敗したとき（API キーが読めないなど）。成功として扱わない
+        if (!last && !abortRequested) return { messages: produced, usage, error: agent.state.errorMessage ?? "モデルから応答がありませんでした" };
         return {
           messages: produced,
           usage,
-          aborted: stop === "aborted" || undefined,
+          aborted: stop === "aborted" || (!last && abortRequested) || undefined,
           error: stop === "error" ? (last?.meta.error ?? agent.state.errorMessage ?? "unknown error") : undefined,
         };
       } catch (e) {
@@ -149,7 +152,10 @@ export class PiAgentEngine implements AgentEngine {
 
     return {
       events: queue,
-      abort: () => agent.abort(),
+      abort: () => {
+        abortRequested = true;
+        agent.abort();
+      },
       steer: (inputId, input) => {
         const message: AgentMessage = {
           role: "user",

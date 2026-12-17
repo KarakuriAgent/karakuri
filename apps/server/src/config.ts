@@ -65,15 +65,19 @@ export const KNOWN_LOCAL_PROVIDERS: Record<string, LocalProviderCandidate> = {
   },
 };
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): ServerConfig {
+/** データの置き場所と、秘密を暗号化する鍵。サーバーの外の道具（memory-eval など）もこれだけを使う */
+export function loadStorage(env: Record<string, string | undefined> = process.env): Pick<ServerConfig, "dataDir" | "dbPath" | "secretKey"> {
   const dataDir = env.KARAKURI_DATA_DIR ?? join(homedir(), ".karakuri");
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-
-  mkdirSync(skillsDir(dataDir), { recursive: true, mode: 0o700 }); // 最初は空。ユーザーが後から足す
-
   const secretKeyB64 = env.KARAKURI_SECRET_KEY ?? readOrCreate(join(dataDir, "master.key"), () => randomBytes(32).toString("base64"));
   const secretKey = Buffer.from(secretKeyB64, "base64");
   if (secretKey.length !== 32) throw new Error("KARAKURI_SECRET_KEY は base64 の 32 バイトにしてください");
+  return { dataDir, dbPath: env.KARAKURI_DB ?? join(dataDir, "karakuri.db"), secretKey };
+}
+
+export function loadConfig(env: Record<string, string | undefined> = process.env): ServerConfig {
+  const { dataDir, dbPath, secretKey } = loadStorage(env);
+  mkdirSync(skillsDir(dataDir), { recursive: true, mode: 0o700 }); // 最初は空。ユーザーが後から足す
 
   const required = (name: string) => {
     const v = env[name];
@@ -90,7 +94,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     host: env.KARAKURI_HOST ?? "127.0.0.1",
     port: Number(env.KARAKURI_PORT ?? 8670),
     dataDir,
-    dbPath: env.KARAKURI_DB ?? join(dataDir, "karakuri.db"),
+    dbPath,
     logLevel: (env.KARAKURI_LOG_LEVEL as ServerConfig["logLevel"]) ?? "info",
     secretKey,
     publicUrls,

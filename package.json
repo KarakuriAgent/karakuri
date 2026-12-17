@@ -13,7 +13,8 @@
     "test": "vitest run",
     "dev:web": "pnpm --filter @karakuri/web dev",
     "build:web": "pnpm --filter @karakuri/web build",
-    "mock-idp": "pnpm --filter @karakuri/server mock-idp"
+    "mock-idp": "pnpm --filter @karakuri/server mock-idp",
+    "memory-eval": "pnpm --filter @karakuri/server memory-eval"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

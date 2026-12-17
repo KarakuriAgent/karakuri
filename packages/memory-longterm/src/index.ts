@@ -23,10 +23,13 @@ import { embed, rerank, type ClientConfig } from "./client.js";
 import { chunk, heading, runText, type RunText } from "./document.js";
 import { check, ingestMessages, ingestPrompt, INGEST_SYSTEM, normalize, parseJson, TOTAL_CHARS, type KnownFact, type FactKind } from "./ingest.js";
 import { MemoryIndex, type Fact, type IndexedChunk, type Ingestion } from "./store.js";
+import { asksAboutPast, parseTimeRange } from "./time.js";
 
 export { MemoryIndex } from "./store.js";
 export { chunk, runText } from "./document.js";
 export { check, ingestMessages, ingestPrompt, parseJson } from "./ingest.js";
+export * from "./eval.js";
+export { asksAboutPast, parseTimeRange } from "./time.js";
 
 /** 埋め込みを 1 回で送る数 */
 const EMBED_BATCH = 16;
@@ -53,14 +56,15 @@ const INGEST_TIMEOUT_MS = 180_000;
 
 /**
  * 自動で添える記録（4 章 ①）。しきい値は ruri-v3-310m と ruri-v3-reranker-310m で測った値（実データで、
- * 関係のある質問は埋め込みの近さ 0.848 以上、あいさつや相づちは 0.836 以下だった）。ほかのモデルでは自動では添えない
+ * 関係のある質問は埋め込みの近さ 0.848 以上、あいさつや相づちは 0.836 以下だった。95 問の評価で 0.82 にすると、
+ * 当たりが 59% から 65% に上がり、添えるべきでない問いはすべて空のままだった）。ほかのモデルでは自動では添えない
  */
 const AUTO = {
   /** 送信の後に探すときの予算。超えたら並べ直しを省く */
   budgetMs: 150,
   /** 下書きで探すときの予算。急がないので並べ直しまで待つ */
   draftBudgetMs: 3_000,
-  cosine: 0.84,
+  cosine: 0.82,
   rerank: 0.1,
   /** 並べ直しにかける数。並べ直しの時間は件数にほぼ比例する（実測で 1 件 20〜30 ms）ので、送信の後は少なくする */
   candidates: 8,
@@ -105,6 +109,8 @@ export interface LongTermMemoryDeps {
   subscribe(signal: AbortSignal): AsyncIterable<ServerEvent>;
   /** モデルを ID で選んで 1 回使う。取り込み（要約と事実づくり）に使う。なければ取り込まない */
   callModel?: CallModel;
+  /** 自動で添えるときのしきい値を変える。問題集で測り比べるため（memory-eval） */
+  tuning?: { cosine?: number; rerank?: number };
 }
 
 export interface LongTermMemory {
@@ -647,6 +653,8 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
   /** 速い検索。埋め込みの近さで絞り、時間があれば並べ直す */
   const autoRecall = async (agentId: string, sessionId: string, text: string, quick: boolean, signal: AbortSignal): Promise<Found | undefined> => {
     const budgetMs = quick ? AUTO.budgetMs : AUTO.draftBudgetMs;
+    const minCos = d.tuning?.cosine ?? AUTO.cosine;
+    const minRerank = d.tuning?.rerank ?? AUTO.rerank;
     const started = performance.now();
     const a = active;
     if (!a || stopped || !/ruri/i.test(a.s.embedModel)) return undefined;
@@ -662,19 +670,52 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     const external = new Set<string>();
     for (const c of index.chunks()) if (c.external) external.add(c.runId);
     const hidden = (runId: string, sid: string) => shown.has(runId) || external.has(runId) || (sid === sessionId && (visible.all || visible.runs.has(runId)));
+    // 過去の日付や期間を聞いていれば、その間のやりとりも候補にする。言い回しが要約と似ていなくても当たるよう、
+    // 近さのしきい値は使わず、ふつうの検索で残ったものの後ろに足す
+    const range = asksAboutPast(query) ? parseTimeRange(query, d.clock.now(), tz) : undefined;
+    const ranged: { id: string; sessionId: string; cos: number; line: () => Promise<string> }[] = [];
+    if (range) {
+      const inRange = (at: string) => {
+        const day = localDay(at, tz);
+        return day >= range.from && day <= range.to;
+      };
+      const withEp = new Set<string>();
+      for (const e of index.episodes()) {
+        withEp.add(e.runId);
+        if (inRange(e.at) && !hidden(e.runId, e.sessionId)) ranged.push({ id: e.runId, sessionId: e.sessionId, cos: dot(e.vector, qv!), line: async () => `- [${e.runId}] ${localDay(e.at, tz)} ${await place(e.sessionId, e.agentId)}：${e.summary}` });
+      }
+      const best = new Map<string, { c: IndexedChunk; cos: number }>();
+      for (const c of index.chunks()) {
+        if (withEp.has(c.runId) || !inRange(c.at) || hidden(c.runId, c.sessionId)) continue;
+        const cos = dot(c.vector, qv!);
+        const cur = best.get(c.runId);
+        if (!cur || cos > cur.cos) best.set(c.runId, { c, cos });
+      }
+      for (const { c, cos } of best.values()) {
+        const snippet = c.text.length > 200 ? `${c.text.slice(0, 200)}…` : c.text;
+        ranged.push({ id: c.runId, sessionId: c.sessionId, cos, line: async () => `- [${c.runId}] ${localDay(c.at, tz)} ${await place(c.sessionId, c.agentId)}：${snippet.replace(/\n+/g, " ")}` });
+      }
+      ranged.sort((x, y) => y.cos - x.cos);
+    }
+    const finish = async (top: { id: string; sessionId?: string; line: () => Promise<string> }[]): Promise<Found | undefined> => {
+      const ids = new Set(top.map((x) => x.id));
+      const all = [...top, ...ranged.filter((x) => !ids.has(x.id))].slice(0, AUTO.results);
+      if (!all.length) return undefined;
+      return { items: await Promise.all(all.map(async (c) => ({ id: c.id, ...(c.sessionId ? { sessionId: c.sessionId } : {}), line: await c.line() }))), read: allowed.read };
+    };
 
     type Cand = { id: string; sessionId?: string; doc: string; cos: number; line: () => Promise<string> };
     const cands: Cand[] = [];
     // 自動で添えるのは、ユーザーについての事実と、この Bot の事実だけ。ほかの Bot の仕事の事実は道具で探す
     for (const f of visibleFacts(agentId, false)) {
       const cos = dot(f.vector, qv!);
-      if (cos >= AUTO.cosine && !shown.has(f.id)) cands.push({ id: f.id, doc: f.text, cos, line: async () => `- [${f.id}] ${f.text}（${localDay(f.validFrom, tz)} から）` });
+      if (cos >= minCos && !shown.has(f.id)) cands.push({ id: f.id, doc: f.text, cos, line: async () => `- [${f.id}] ${f.text}（${localDay(f.validFrom, tz)} から）` });
     }
     const withEpisode = new Set<string>();
     for (const e of index.episodes()) {
       withEpisode.add(e.runId);
       const cos = dot(e.vector, qv!);
-      if (cos >= AUTO.cosine && !hidden(e.runId, e.sessionId)) cands.push({ id: e.runId, sessionId: e.sessionId, doc: e.summary, cos, line: async () => `- [${e.runId}] ${localDay(e.at, tz)} ${await place(e.sessionId, e.agentId)}：${e.summary}` });
+      if (cos >= minCos && !hidden(e.runId, e.sessionId)) cands.push({ id: e.runId, sessionId: e.sessionId, doc: e.summary, cos, line: async () => `- [${e.runId}] ${localDay(e.at, tz)} ${await place(e.sessionId, e.agentId)}：${e.summary}` });
     }
     // 取り込んでいない実行は、会話の塊で代わりにする
     const best = new Map<string, { c: IndexedChunk; cos: number }>();
@@ -682,13 +723,13 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
       if (withEpisode.has(c.runId) || hidden(c.runId, c.sessionId)) continue;
       const cos = dot(c.vector, qv!);
       const cur = best.get(c.runId);
-      if (cos >= AUTO.cosine && (!cur || cos > cur.cos)) best.set(c.runId, { c, cos });
+      if (cos >= minCos && (!cur || cos > cur.cos)) best.set(c.runId, { c, cos });
     }
     for (const { c, cos } of best.values()) {
       const snippet = c.text.length > 200 ? `${c.text.slice(0, 200)}…` : c.text;
       cands.push({ id: c.runId, sessionId: c.sessionId, doc: c.text.slice(0, 300), cos, line: async () => `- [${c.runId}] ${localDay(c.at, tz)} ${await place(c.sessionId, c.agentId)}：${snippet.replace(/\n+/g, " ")}` });
     }
-    if (!cands.length) return undefined;
+    if (!cands.length) return finish([]);
     let top = cands.sort((x, y) => y.cos - x.cos).slice(0, quick ? AUTO.quickCandidates : AUTO.candidates);
 
     const left = Math.floor(budgetMs - (performance.now() - started));
@@ -697,7 +738,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
         const scores = await rerank(a.s, query, top.map((c) => c.doc.slice(0, AUTO.docChars)), AbortSignal.any([signal, AbortSignal.timeout(left)]));
         const scored = top.map((c, i) => ({ c, s: scores[i]! })).sort((x, y) => y.s - x.s);
         const best0 = scored[0]?.s ?? 0;
-        top = scored.filter((x) => x.s >= AUTO.rerank && (best0 <= 0 || x.s >= best0 * FACT_RELATIVE_CUT)).map((x) => x.c);
+        top = scored.filter((x) => x.s >= minRerank && (best0 <= 0 || x.s >= best0 * FACT_RELATIVE_CUT)).map((x) => x.c);
       } catch (e) {
         if (signal.aborted) throw e;
         d.logger.debug("auto recall skipped reranking", { error: String(e) });
@@ -705,9 +746,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
         top = top.slice(0, 3);
       }
     }
-    top = top.slice(0, AUTO.results);
-    if (!top.length) return undefined;
-    return { items: await Promise.all(top.map(async (c) => ({ id: c.id, ...(c.sessionId ? { sessionId: c.sessionId } : {}), line: await c.line() }))), read: allowed.read };
+    return finish(top);
   };
 
   /** Bot ごとに、最後の下書きの結果だけを持つ。DB には残さない */
@@ -748,7 +787,14 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
         }
         draft.ac.abort();
       }
-      return present(await autoRecall(agentId, sessionId, t, true, signal), sessionId);
+      try {
+        return await present(await autoRecall(agentId, sessionId, t, true, signal), sessionId);
+      } catch (e) {
+        // 埋め込みが予算の内に返らなかったときなど。添えずに返信を始める
+        if (signal.aborted) throw e;
+        d.logger.debug("auto recall gave up", { error: String(e) });
+        return undefined;
+      }
     },
   };
 

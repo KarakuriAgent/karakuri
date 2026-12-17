@@ -562,6 +562,17 @@ describe("自動で添える記録", () => {
     expect(embedded).toHaveLength(1);
   });
 
+  it("adds the conversations of a past day it is asked about, but not for requests that only mention a date", async () => {
+    const { m } = await ready();
+    expect(await ask(m, "2026年11月3日に何の話をしたっけ？")).toContain("[r1] 2026-11-03");
+    expect(await ask(m, "2026年11月4日に何の話をしたっけ？")).toBeUndefined();
+    expect(await ask(m, "2026年11月3日にリマインドして")).toBeUndefined();
+    // ふつうの検索で見つかる事実は、日付があっても出す
+    const out = await ask(m, "2026年11月3日に決めた、ユーザーは家計簿アプリのデータベースにSQLiteを使いたい");
+    expect(out).toContain("SQLiteを使いたい（2026-11-03 から）");
+    expect(out).toContain("[r1]");
+  });
+
   it("measures text difference", () => {
     expect(textDiff("abc", "abc")).toBe(0);
     expect(textDiff("abcd", "abce")).toBe(0.25);

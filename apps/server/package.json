@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
     "start": "tsx --env-file-if-exists=../../.env src/main.ts",
-    "mock-idp": "tsx --env-file-if-exists=../../.env scripts/mock-idp.ts"
+    "mock-idp": "tsx --env-file-if-exists=../../.env scripts/mock-idp.ts",
+    "memory-eval": "tsx --env-file-if-exists=../../.env scripts/memory-eval.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
