@@ -735,3 +735,44 @@ describe("忘れさせた引用", () => {
     ix.close();
   });
 });
+
+describe("記憶係", () => {
+  it("searches again and reads, then answers with sources it actually saw", async () => {
+    const seen: string[] = [];
+    const replies = [
+      JSON.stringify({ search: "家計簿アプリのデータベース" }),
+      // 崩れた JSON は答えにせず、言い直させる
+      '{"answer": "途中',
+      JSON.stringify({ read: "[r1]" }),
+      JSON.stringify({ answer: "11月3日に、秘書との会話で SQLite を使うと話していました。", sources: ["r1", "run_unknown"] }),
+    ];
+    const call: CallModel = async (c) => {
+      seen.push(JSON.parse(c.text).notes);
+      return { text: replies.shift()!, truncated: false };
+    };
+    const t = await setup({ callModel: call });
+    await t.stores.messages.append([msg("s-alice", "r1", "user", "家計簿アプリのデータベースはSQLiteにしよう", 0), msg("s-alice", "r1", "assistant", "SQLite で作ります", 1)]);
+    const p = t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", recallModel: "cloud" });
+    await t.m.driver.discover(p, AbortSignal.timeout(5000));
+    await t.m.idle();
+    const out = await t.call("recall", { query: "DB は何にしたっけ" }, t.ctx("bob", "s-bob"), p);
+    expect(out).toContain("記憶係のまとめ：\n11月3日に、秘書との会話で SQLite を使うと話していました。");
+    expect(out).toContain("根拠：\n- [r1] ");
+    expect(out).not.toContain("run_unknown");
+    expect(seen).toHaveLength(4);
+    expect(seen[1]).toContain("検索「家計簿アプリのデータベース」の結果");
+    expect(seen[2]).toContain("答えを読めませんでした");
+    expect(seen[3]).toContain("[r1] の全文");
+  });
+
+  it("falls back to the search results when the model fails", async () => {
+    const t = await setup({ callModel: async () => Promise.reject(new Error("down")) });
+    await t.stores.messages.append([msg("s-alice", "r1", "user", "家計簿アプリのデータベースはSQLiteにしよう", 0)]);
+    const p = t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", recallModel: "cloud" });
+    await t.m.driver.discover(p, AbortSignal.timeout(5000));
+    await t.m.idle();
+    const out = await t.call("recall", { query: "家計簿アプリのデータベース" }, t.ctx("bob", "s-bob"), p);
+    expect(out).toContain("過去の会話：");
+    expect(out).toContain("[r1]");
+  });
+});
