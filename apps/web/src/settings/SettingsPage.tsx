@@ -18,7 +18,7 @@ const TABS: { id: SettingsTab; label: string; icon: typeof Bot; desc: string }[]
   { id: "tools", label: "道具", icon: Wrench, desc: "Bot に使わせる道具の登録" },
   { id: "skills", label: "スキル", icon: BookOpen, desc: "Bot に持たせる手順書" },
   { id: "agents", label: "エージェント", icon: Bot, desc: "システムプロンプトやモデルの組み合わせ" },
-  { id: "schedules", label: "予定", icon: CalendarClock, desc: "すべての Bot の、決めた時刻に動くもの。追加は Bot の会話のメニューから" },
+  { id: "schedules", label: "予定", icon: CalendarClock, desc: "すべての Bot の、決めた時刻に動くもの。追加は、「予定」の道具をオンにした Bot の会話のメニューから" },
 ];
 
 export function SettingsPage({ tab }: { tab: SettingsTab }) {

@@ -7,7 +7,7 @@ import { Conversation } from "../chat/Conversation";
 import { AgentForm } from "../settings/AgentForm";
 import { JobsPanel, useJobs } from "./JobsPanel";
 import { MemoryPanel } from "./MemoryPanel";
-import { SchedulesPanel } from "./SchedulesPanel";
+import { canSchedule, SchedulesPanel } from "./SchedulesPanel";
 import { SubscriptionsPanel, WATCH_TOOL } from "./SubscriptionsPanel";
 import { useBotChat } from "./useBotChat";
 import { useWaitingBots, WaitingBots } from "./WaitingBots";
@@ -33,6 +33,13 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
   const visible = useVisible();
   const jobs = useJobs(bot, visible);
   const runningJobs = jobs.list.filter((j) => j.status === "running").length;
+
+  // オフにしても、登録済みの予定があれば、止めたり消したりできるように残す
+  const scheduling = canSchedule(bot);
+  const [leftover, setLeftover] = useState(false);
+  useEffect(() => {
+    if (!scheduling && panel === null) api.schedules(botId).then((s) => setLeftover(s.length > 0), () => {});
+  }, [scheduling, botId, panel]);
 
   const unread = bot.state.unread && visible && !chat.loading;
   useEffect(() => {
@@ -79,7 +86,7 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
         status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onClick: () => setPanel("jobs") } : undefined}
         menu={[
           { label: "今やっていること", icon: Brain, onClick: () => setPanel("memory") },
-          { label: "予定", icon: CalendarClock, onClick: () => setPanel("schedules") },
+          ...(scheduling || leftover ? [{ label: "予定", icon: CalendarClock, onClick: () => setPanel("schedules") }] : []),
           ...(jobs.list.length ? [{ label: "裏の処理", icon: SquareTerminal, onClick: () => setPanel("jobs") }] : []),
           ...(toolProviders.some((p) => p.tools.some((t) => t.name === WATCH_TOOL)) ? [{ label: "変更の見張り", icon: Eye, onClick: () => setPanel("watch") }] : []),
           { label: "Bot を編集", icon: Pencil, onClick: () => setPanel("edit") },

@@ -15,6 +15,8 @@ const when = (iso: string) => {
   return d.toLocaleString("ja-JP", { ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }), month: "numeric", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit" });
 };
 
+/** 「予定」の道具を選んでいる Bot だけが、予定を使える */
+export const canSchedule = (bot: BotView) => bot.tools.some((b) => b.include.includes("save_schedule"));
 const canScript = (bot?: BotView) => !!bot?.tools.some((b) => b.include.includes("run_command"));
 
 function ScheduleForm({ bot, initial, onDone }: { bot: BotView; initial?: ScheduleView; onDone(saved: boolean): void }) {
@@ -223,7 +225,9 @@ export function ScheduleList({ bot }: { bot?: BotView }) {
 
   return (
     <>
+      {bot && !canSchedule(bot) && <p className="text-sm text-zinc-500">この Bot は「予定」の道具がオフです。登録済みの予定は動き続けます。追加するには、Bot の編集画面でオンにしてください。</p>}
       {bot &&
+        canSchedule(bot) &&
         (editing === "new" ? (
           <ScheduleForm bot={bot} onDone={done} />
         ) : (
