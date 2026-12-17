@@ -274,10 +274,6 @@ export function Sidebar({
               <SquarePlus className="mx-1 size-5 shrink-0" /> グループを作成
             </button>
           </div>
-          <hr className={line} />
-          <div className={heading}>チャット</div>
-          {sessionList(sessions)}
-          {sessions.length === 0 && <p className="px-3 py-1 text-sm text-zinc-500">まだチャットはありません</p>}
           {pluginPages.length > 0 && (
             <>
               <hr className={line} />
@@ -308,6 +304,10 @@ export function Sidebar({
               </div>
             </>
           )}
+          <hr className={line} />
+          <div className={heading}>チャット</div>
+          {sessionList(sessions)}
+          {sessions.length === 0 && <p className="px-3 py-1 text-sm text-zinc-500">まだチャットはありません</p>}
         </nav>
       )}
       {busy && (

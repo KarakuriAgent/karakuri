@@ -303,7 +303,7 @@ interface PluginKv {
 
 | 場所 | URL（karakuri 画面側） | 出る場所 | 用途の例 |
 |---|---|---|---|
-| `ui.pages[]`（`placement: "sidebar"`） | `/p/:pluginId/:pageId` | サイドバーの「拡張」セクション（1 件以上あるときだけ表示） | カンバン、Home Assistant ダッシュボード |
+| `ui.pages[]`（`placement: "sidebar"`） | `/p/:pluginId/:pageId` | サイドバーの「拡張」セクション（グループとチャットの間。1 件以上あるときだけ表示） | カンバン、Home Assistant ダッシュボード |
 | `ui.settingsTab` | `/settings/plugin/:pluginId` | 設定画面の左メニュー（下部に区切って表示） | プラグイン固有の詳細設定・Webhook URL 表示 |
 | 会話内のカード枠（既存） | `/v1/apps/:id/frame` | 会話の道具カードの中 | 道具の実行結果に添える小さな画面（既存の `ToolResult.app` を利用） |
 
