@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EventHub, consoleLogger, emptyUsage, systemClock, type AgentProfile, type ChatMessage, type MessageAuthor, type Session, type Stores, type ToolProviderRuntime } from "@karakuri/core";
+import { EventHub, consoleLogger, emptyUsage, systemClock, type AgentProfile, type CallModel, type ChatMessage, type MessageAuthor, type ModelConfig, type Session, type Stores, type ToolProviderRuntime } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
 import { chunk, longTermMemory, outsider, runText, type LongTermMemory } from "../src/index.js";
 
@@ -72,7 +72,7 @@ function msg(sessionId: string, runId: string, role: ChatMessage["role"], text: 
   return { id: `m${++n}`, sessionId, role, parts: [{ type: "text", text }], meta: { runId }, createdAt: at(min), receivedAt: at(min), ...extra };
 }
 
-async function setup(o: { origins?: Record<string, MessageAuthor> } = {}) {
+async function setup(o: { origins?: Record<string, MessageAuthor>; callModel?: CallModel } = {}) {
   const stores: Stores = createMemoryStores();
   await stores.settings.update({ timezone: "Asia/Tokyo" });
   for (const [id, name, kind] of [["alice", "秘書", "bot"], ["bob", "開発", "bot"], ["chat", "チャット", "chat"]] as const) {
@@ -83,6 +83,7 @@ async function setup(o: { origins?: Record<string, MessageAuthor> } = {}) {
   await session("s-alice", "alice", "bot");
   await session("s-bob", "bob", "bot");
   await session("s-chat", "chat", "chat", { title: "調べもの" });
+  await stores.models.upsert({ id: "cloud" } as unknown as ModelConfig);
   const hub = new EventHub();
   const m = longTermMemory({
     stores,
@@ -91,6 +92,7 @@ async function setup(o: { origins?: Record<string, MessageAuthor> } = {}) {
     clock: systemClock,
     origin: async (id) => o.origins?.[id],
     subscribe: (signal) => hub.subscribe(signal),
+    ...(o.callModel ? { callModel: o.callModel } : {}),
   });
   mem = m;
   m.start();
@@ -326,3 +328,148 @@ describe("長期記憶", () => {
 async function setupCtx() {
   return { runId: "now", sessionId: "s-none", callId: "c", agentId: "chat", settings: {}, agentSecret: async () => undefined };
 }
+
+describe("取り込み", () => {
+  /** メッセージの中身に応じて決まった答えを返すモデル */
+  function fakeModel(answer: (input: { messages: { n: number; from: string; text: string }[]; known_facts: { id: string; text: string }[] }) => object) {
+    const calls: { modelId: string; text: string }[] = [];
+    const call: CallModel = async (c) => {
+      calls.push({ modelId: c.modelId, text: c.text });
+      return { text: "```json\n" + JSON.stringify(answer(JSON.parse(c.text))) + "\n```", truncated: false };
+    };
+    return { call, calls };
+  }
+  const ep = (summary: string) => ({ summary, decisions: [], open_items: [], entities: [{ name: "大阪", kind: "place", aliases: ["おおさか"] }] });
+  const answer = (input: { messages: { n: number; from: string; text: string }[]; known_facts: { id: string; text: string }[] }) => {
+    const user = input.messages.find((m) => m.from === "ユーザー")!;
+    if (user.text.includes("東京")) return { episode: ep("住まいの話"), facts: [{ op: "add", scope: "user", kind: "profile", text: "ユーザーは東京に住んでいる", message: user.n, quote: "東京に住んでいる", confidence: 0.9 }] };
+    if (user.text.includes("大阪")) {
+      const old = input.known_facts.find((f) => f.text.includes("東京"));
+      return { episode: ep("引っ越しの話"), facts: [{ op: old ? "supersede" : "add", target: old?.id, scope: "user", kind: "profile", text: "ユーザーは大阪に住んでいる", message: user.n, quote: "大阪に引っ越した", confidence: 0.9, entities: ["大阪"] }] };
+    }
+    return { episode: ep("雑談"), facts: [] };
+  };
+  const other = { runId: "now", sessionId: "s-none", callId: "c", agentId: "chat", settings: {}, agentSecret: async () => undefined };
+
+  it("makes episodes and facts after each run, and replaces old facts", async () => {
+    const model = fakeModel(answer);
+    const { stores, hub, m, runtime, call } = await setup({ callModel: model.call });
+    const p = runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" });
+    await stores.messages.append([msg("s-alice", "r1", "user", "私は東京に住んでいるよ", 0), msg("s-alice", "r1", "assistant", "覚えておきます", 1)]);
+    await m.driver.discover(p, AbortSignal.timeout(5000));
+    await m.idle();
+    expect(model.calls).toHaveLength(1);
+    expect(model.calls[0]!.modelId).toBe("cloud");
+    expect(await call("recall", { query: "どこに住んでいる" }, other, p)).toContain("ユーザーは東京に住んでいる（2026-11-03 から）");
+
+    await stores.messages.append([msg("s-bob", "r2", "user", "先週大阪に引っ越したんだ", 60 * 24)]);
+    hub.publish({ sessionId: "s-bob", agentId: "bob", event: { type: "run.completed", runId: "r2", usage: emptyUsage() } });
+    await new Promise((r) => setTimeout(r, 20));
+    await m.idle();
+    expect(model.calls).toHaveLength(2);
+    // 前の事実が、似た事実として渡っている
+    expect(model.calls[1]!.text).toContain("ユーザーは東京に住んでいる");
+    const out = await call("recall", { query: "どこに住んでいる" }, other, p);
+    expect(out).toContain("ユーザーは大阪に住んでいる");
+    expect(out).not.toContain("ユーザーは東京に住んでいる");
+    expect(out).toContain("要約：引っ越しの話");
+
+    // 置き換えた会話を消すと、前の事実に戻る
+    await stores.messages.deleteBySession("s-bob");
+    await stores.sessions.delete("s-bob");
+    hub.publish({ agentId: "bob", event: { type: "session.deleted", sessionId: "s-bob" } });
+    await new Promise((r) => setTimeout(r, 20));
+    await m.idle();
+    const back = await call("recall", { query: "どこに住んでいる" }, other, p);
+    expect(back).toContain("ユーザーは東京に住んでいる");
+    expect(back).not.toContain("大阪");
+  });
+
+  it("does not ingest topic chats, and keeps facts when the embedding model changes", async () => {
+    const model = fakeModel(answer);
+    const { stores, m, runtime, call } = await setup({ callModel: model.call });
+    await stores.messages.append([msg("s-chat", "c1", "user", "大阪のおすすめを調べて", 0), msg("s-alice", "r1", "user", "私は東京に住んでいるよ", 1)]);
+    await m.driver.discover(runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" }), AbortSignal.timeout(5000));
+    await m.idle();
+    expect(model.calls).toHaveLength(1);
+    expect(model.calls[0]!.text).not.toContain("おすすめ");
+    const p2 = runtime({ baseUrl: base, embedModel: "other-model", ingestModel: "cloud" });
+    await m.driver.discover(p2, AbortSignal.timeout(5000));
+    await m.idle();
+    // 取り込み直さない
+    expect(model.calls).toHaveLength(1);
+    expect(await call("recall", { query: "東京に住んでいる" }, other, p2)).toContain("ユーザーは東京に住んでいる");
+  });
+
+  it("skips a run when the model's answer cannot be used, and retries after a failure", async () => {
+    let mode: "bad" | "down" | "ok" = "bad";
+    const call: CallModel = async (c) => {
+      if (mode === "down") throw new Error("接続できません");
+      if (mode === "bad") return { text: "すみません", truncated: false };
+      return { text: JSON.stringify(answer(JSON.parse(c.text))), truncated: false };
+    };
+    const { stores, hub, m, runtime, call: tool } = await setup({ callModel: call });
+    const p = runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" });
+    await stores.messages.append([msg("s-alice", "r1", "user", "私は東京に住んでいるよ", 0)]);
+    await m.driver.discover(p, AbortSignal.timeout(5000));
+    await m.idle();
+    mode = "down";
+    await stores.messages.append([msg("s-alice", "r2", "user", "先週大阪に引っ越したんだ", 10)]);
+    hub.publish({ sessionId: "s-alice", agentId: "alice", event: { type: "run.completed", runId: "r2", usage: emptyUsage() } });
+    await new Promise((r) => setTimeout(r, 20));
+    await m.idle();
+    mode = "ok";
+    await stores.messages.append([msg("s-alice", "r3", "user", "今日はいい天気", 20)]);
+    hub.publish({ sessionId: "s-alice", agentId: "alice", event: { type: "run.completed", runId: "r3", usage: emptyUsage() } });
+    await new Promise((r) => setTimeout(r, 20));
+    await m.idle();
+    // r1 は答えが使えず飛ばし、r2 は止まっていた分を後から取り込んだ
+    const out = await tool("recall", { query: "どこに住んでいる" }, other, p);
+    expect(out).toContain("ユーザーは大阪に住んでいる");
+    expect(out).not.toContain("東京に住んでいる（");
+  });
+
+  it("shrinks what it sends when the model is too small, and keeps no facts from outsiders' runs", async () => {
+    const seen: number[] = [];
+    const call: CallModel = async (c) => {
+      seen.push(c.text.length);
+      if (c.text.length > 6_000) throw Object.assign(new Error("内容が長く、モデルに入りません"), { details: { reason: "too_long" } });
+      return { text: JSON.stringify(answer(JSON.parse(c.text))), truncated: false };
+    };
+    const { stores, m, runtime, call: tool } = await setup({ callModel: call });
+    const p = runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" });
+    const long = Array.from({ length: 12 }, (_, i) => msg("s-alice", "r1", i % 2 ? "assistant" : "user", (i === 0 ? "私は東京に住んでいるよ。" : "") + "あ".repeat(2_000), i));
+    const line: MessageAuthor = { type: "channel", pluginId: "line", channelId: "c", senderId: "x", name: "LINE" };
+    await stores.messages.append([...long, msg("s-bob", "r2", "user", "先週大阪に引っ越したんだ", 30, { author: line }), msg("s-bob", "r2", "assistant", "大阪に引っ越したんですね", 31)]);
+    await m.driver.discover(p, AbortSignal.timeout(5000));
+    await m.idle();
+    expect(seen.slice(0, 3).map((n) => n > 6_000)).toEqual([true, true, false]);
+    const out = await tool("recall", { query: "どこに住んでいる" }, other, p);
+    expect(out).toContain("ユーザーは東京に住んでいる");
+    expect(out).not.toContain("ユーザーは大阪に住んでいる");
+  });
+
+  it("re-embeds memories later when the API is down right after a model change", async () => {
+    const model = fakeModel(answer);
+    const { stores, hub, m, runtime } = await setup({ callModel: model.call });
+    await stores.messages.append([msg("s-alice", "r1", "user", "私は東京に住んでいるよ", 0)]);
+    await m.driver.discover(runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" }), AbortSignal.timeout(5000));
+    await m.idle();
+    down = true;
+    await expect(m.driver.discover(runtime({ baseUrl: base, embedModel: "other-model", ingestModel: "cloud" }), AbortSignal.timeout(5000))).rejects.toThrow();
+    await m.idle();
+    down = false;
+    embedded = [];
+    await stores.messages.append([msg("s-alice", "r2", "user", "今日はいい天気なので散歩に行ってきます", 10)]);
+    hub.publish({ sessionId: "s-alice", agentId: "alice", event: { type: "run.completed", runId: "r2", usage: emptyUsage() } });
+    await new Promise((r) => setTimeout(r, 20));
+    await m.idle();
+    expect(embedded).toContain("ユーザーは東京に住んでいる");
+    expect(model.calls).toHaveLength(2);
+  });
+
+  it("refuses an unknown model", async () => {
+    const { m, runtime } = await setup({ callModel: fakeModel(answer).call });
+    await expect(m.driver.discover(runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "nope" }), AbortSignal.timeout(5000))).rejects.toThrow("見つかりません");
+  });
+});

@@ -19,6 +19,7 @@ export * from "./application/approval-service.js";
 export * from "./application/approval-judge.js";
 export * from "./application/question-service.js";
 export * from "./application/interactions.js";
+export * from "./application/one-shot.js";
 export * from "./application/subscription-service.js";
 export * from "./application/remote-task-service.js";
 export * from "./application/schedule-times.js";

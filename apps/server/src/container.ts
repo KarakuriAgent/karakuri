@@ -16,6 +16,7 @@ import {
   SubscriptionService,
   BotService,
   ChatService,
+  modelCaller,
   ConfigService,
   consoleLogger,
   EventHub,
@@ -140,6 +141,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     clock: systemClock,
     origin: (id) => bots.origin(id),
     subscribe: (signal) => hub.subscribe(signal),
+    callModel: modelCaller({ stores, engine, ids: randomIds }),
   });
   const baseDrivers = o.toolDrivers ?? [
     basicTools({ timezone: async () => (await stores.settings.get()).timezone }),
