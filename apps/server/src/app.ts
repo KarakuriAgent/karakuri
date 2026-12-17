@@ -10,6 +10,7 @@ import { streamSSE } from "hono/streaming";
 import { z, ZodError, type ZodType } from "zod";
 import {
   agentInputSchema,
+  notFound,
   agentSkillsSchema,
   appToolCallSchema,
   type AppViewService,
@@ -69,6 +70,7 @@ import {
   type SkillService,
   type ToolService,
 } from "@karakuri/core";
+import type { MemoryAdmin } from "@karakuri/memory-longterm";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
 
 const INLINE_IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -78,6 +80,8 @@ export interface AppDeps {
   chat: ChatService;
   bots: BotService;
   memory: MemoryService;
+  /** 長期記憶の確認と修正（設定の「長期記憶」） */
+  longTerm?: { admin: MemoryAdmin };
   tools: ToolService;
   skills: SkillService;
   apps: AppViewService;
@@ -100,6 +104,9 @@ const OAUTH_CALLBACK = "/oauth/callback";
 /** 1 つのスキルの上限（20 MB）に、multipart の区切りの分を足したもの */
 const MAX_SKILL_REQUEST_BYTES = 22 * 1024 * 1024;
 const MAX_PLUGIN_UPLOAD_BYTES = MAX_ZIP_BYTES + 2 * 1024 * 1024;
+
+const longTermFactsQuerySchema = z.object({ state: z.enum(["current", "past"]).optional() });
+const longTermFactUpdateSchema = z.object({ text: z.string().trim().min(1).max(150) });
 
 const pluginGitInstallSchema = z.object({
   gitUrl: z.string().trim().min(1).max(500),
@@ -510,7 +517,19 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
 
+  // ── 長期記憶（設定の「長期記憶」） ──────────────
+  const longTerm = () => {
+    if (!d.longTerm) throw notFound("長期記憶", "long-term-memory");
+    return d.longTerm.admin;
+  };
+  app.get("/v1/long-term-memory", async (c) => c.json(await longTerm().status()));
+  app.get("/v1/long-term-memory/facts", async (c) => c.json(await longTerm().facts(longTermFactsQuerySchema.parse(c.req.query()).state ?? "current")));
+  app.patch("/v1/long-term-memory/facts/:id", async (c) => c.json(await longTerm().edit(c.req.param("id"), (await body(c, longTermFactUpdateSchema)).text)));
+  app.post("/v1/long-term-memory/facts/:id/forget", async (c) => c.json(await longTerm().forget(c.req.param("id"))));
+  app.post("/v1/long-term-memory/facts/:id/restore", async (c) => c.json(await longTerm().restore(c.req.param("id"))));
+
   // ── bots の中期記憶（今やっていること） ──────────────
+
   app.get("/v1/bots/:id/memory", async (c) => c.json(await d.memory.list(await botId(c), memoryQuerySchema.parse(c.req.query()).status ?? "active")));
   app.post("/v1/bots/:id/memory", async (c) => c.json(await d.memory.add(await botId(c), await body(c, memoryCreateSchema)), 201));
   app.post("/v1/bots/:id/memory/refresh", async (c) => {

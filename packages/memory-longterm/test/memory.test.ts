@@ -3,7 +3,8 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventHub, consoleLogger, emptyUsage, systemClock, type AgentProfile, type CallModel, type ChatMessage, type MessageAuthor, type ModelConfig, type Session, type Stores, type ToolProviderRuntime } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
-import { chunk, longTermMemory, outsider, runText, textDiff, type LongTermMemory, type LongTermMemoryDeps } from "../src/index.js";
+import { chunk, longTermMemory, MemoryIndex, outsider, runText, textDiff, type LongTermMemory, type LongTermMemoryDeps } from "../src/index.js";
+import { normalize } from "../src/ingest.js";
 
 // 文字の 2-gram を数えるだけの、決まった結果を返す埋め込みと並べ直し
 const DIM = 512;
@@ -139,7 +140,7 @@ describe("長期記憶", () => {
       msg("s-alice", "r2", "user", "明日の10時に歯医者の予約がある", 60),
       msg("s-alice", "r2", "assistant", "覚えておきます", 61),
     ]);
-    expect((await m.driver.discover(p, AbortSignal.timeout(5000))).map((t) => t.name)).toEqual(["recall", "read_memory"]);
+    expect((await m.driver.discover(p, AbortSignal.timeout(5000))).map((t) => t.name)).toEqual(["recall", "read_memory", "remember", "forget"]);
     await m.idle();
     // 文書には前置き、質問にも前置きが付く
     expect(embedded.some((t) => t.startsWith("検索文書: 2026-11-03T21:00+09:00（火） Bot「秘書」の会話\nユーザー: 家計簿"))).toBe(true);
@@ -657,5 +658,80 @@ describe("夜の整理", () => {
     await t.m.idle();
     expect(await t.call("read_memory", { id: "profile" }, t.ctx("alice", "s-alice"))).toContain("まだユーザー像はありません");
     expect(await t.call("recall", { query: "ユーザーは浅煎りのコーヒーが好き" }, t.ctx("alice", "s-alice"))).toMatch(/ユーザーは浅煎りのコーヒーが好き（/);
+  });
+});
+
+describe("覚える・忘れる・画面から直す", () => {
+  const call: CallModel = async (c) => {
+    const input = JSON.parse(c.text);
+    const user = input.messages.find((m: { from: string }) => m.from === "ユーザー");
+    return { text: JSON.stringify({ episode: { summary: user.text }, facts: [{ op: "add", scope: "user", kind: "preference", text: user.text.replace("私は", "ユーザーは"), message: user.n, quote: user.text, confidence: 0.9 }] }), truncated: false };
+  };
+  async function ready() {
+    const t = await setup({ callModel: call });
+    await t.stores.messages.append([msg("s-alice", "r1", "user", "私は浅煎りのコーヒーが好き", 0)]);
+    await t.m.driver.discover(t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" }), AbortSignal.timeout(5000));
+    await t.m.idle();
+    return t;
+  }
+
+  it("remembers what the user asked to, but not in topic chats, and forgets by id", async () => {
+    const t = await ready();
+    await t.stores.messages.append([msg("s-bob", "r5", "user", "朝はコーヒーを飲まないって覚えておいて", 5)]);
+    const ctx = { ...t.ctx("bob", "s-bob"), runId: "r5" };
+    const said = await t.call("remember", { text: "ユーザーは朝はコーヒーを飲まない" }, ctx);
+    const id = /\[(fact_[0-9a-f]+)\]/.exec(said)![1]!;
+    const found = await t.call("recall", { query: "ユーザーは朝はコーヒーを飲まない" });
+    expect(found).toContain(`- [${id}] ユーザーは朝はコーヒーを飲まない`);
+    const [view] = (await t.m.admin.facts("current")).filter((f) => f.id === id);
+    expect(view).toMatchObject({ quote: "朝はコーヒーを飲まないって覚えておいて", confidence: 1, source: { link: { kind: "bot", botId: "bob" } } });
+    expect(view!.editedByUser).toBeTruthy();
+    await expect(t.call("remember", { text: "ユーザーは紅茶が好き" }, { ...t.ctx("chat", "s-chat"), runId: "r6" })).rejects.toThrow("チャット");
+    // 予定などで、その実行にユーザーの発言がなければ断る
+    await expect(t.call("remember", { text: "ユーザーは紅茶が好き" }, { ...t.ctx("bob", "s-bob"), runId: "r-schedule" })).rejects.toThrow("ユーザーの発言がありません");
+
+    expect(await t.call("forget", { id }, ctx)).toContain("忘れました");
+    expect(await t.call("recall", { query: "ユーザーは朝はコーヒーを飲まない" })).not.toContain(id);
+    await expect(t.call("forget", { id }, ctx)).rejects.toThrow("ありません");
+  });
+
+  it("lets the user edit, forget and restore facts, and stops making facts from a forgotten quote", async () => {
+    const t = await ready();
+    const [f] = await t.m.admin.facts("current");
+    expect(f).toMatchObject({ text: "ユーザーは浅煎りのコーヒーが好き", status: "current", quote: "私は浅煎りのコーヒーが好き", source: { place: "Bot「秘書」の会話", link: { kind: "bot", botId: "alice" } } });
+    expect(await t.m.admin.status()).toMatchObject({ active: true, ingest: true, runs: 1, facts: 1, pending: 0 });
+
+    const edited = await t.m.admin.edit(f!.id, "ユーザーは浅煎りのコーヒーが大好き");
+    expect(edited.editedByUser).toBeTruthy();
+    expect(await t.call("recall", { query: "ユーザーは浅煎りのコーヒーが大好き" })).toContain("大好き");
+
+    expect((await t.m.admin.forget(f!.id)).status).toBe("forgotten");
+    expect(await t.m.admin.facts("current")).toEqual([]);
+    expect((await t.m.admin.facts("past"))[0]).toMatchObject({ id: f!.id, status: "forgotten" });
+    await expect(t.m.admin.edit(f!.id, "x")).rejects.toThrow("今も成り立つ");
+
+    // 同じ発言を取り込み直しても、事実は作らない
+    await t.stores.messages.append([msg("s-alice", "r2", "user", "私は浅煎りのコーヒーが好き", 10)]);
+    t.hub.publish({ sessionId: "s-alice", agentId: "alice", event: { type: "run.completed", runId: "r2", usage: emptyUsage() } });
+    await new Promise((r) => setTimeout(r, 30));
+    await t.m.idle();
+    expect(await t.m.admin.facts("current")).toEqual([]);
+
+    expect((await t.m.admin.restore(f!.id)).status).toBe("current");
+    expect((await t.m.admin.facts("current")).map((x) => x.id)).toEqual([f!.id]);
+    await expect(t.m.admin.restore(f!.id)).rejects.toThrow("忘れさせた");
+  });
+});
+
+describe("忘れさせた引用", () => {
+  it("stops facts quoting part of a forgotten message, but not very short quotes", () => {
+    const ix = new MemoryIndex(":memory:");
+    const base = { scope: "user" as const, agentId: "bob", kind: "preference", sourceMessageId: "m", sourceRunId: "r", sourceSessionId: "s", validFrom: "2026-12-01T00:00:00.000Z", dependsOn: [], confidence: 1, recallCount: 0, createdAt: "2026-12-01T00:00:00.000Z", vector: new Float32Array(2) };
+    const quote = "朝はコーヒーを飲まないって覚えておいて";
+    ix.addFacts([{ ...base, id: "f1", text: "a", quote }, { ...base, id: "f2", text: "b", quote }]);
+    ix.forgetFact("f1", normalize(quote), "2026-12-02T00:00:00.000Z");
+    expect(ix.isForgotten(normalize("朝はコーヒーを飲まない"))).toBe(true);
+    expect(ix.isForgotten(normalize("朝は"))).toBe(false);
+    ix.close();
   });
 });

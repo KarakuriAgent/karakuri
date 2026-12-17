@@ -50,6 +50,7 @@ const MIGRATIONS = [
   CREATE TABLE forgotten (quote_key TEXT PRIMARY KEY, at TEXT NOT NULL);
   CREATE TABLE ingested (run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, at TEXT NOT NULL);
   `,
+  `ALTER TABLE facts ADD COLUMN forgotten_at TEXT;`,
 ];
 
 export interface Episode {
@@ -83,6 +84,8 @@ export interface Fact {
   lastRecalledAt?: string;
   confirmedAt?: string;
   editedByUser?: string;
+  /** ユーザーが忘れさせた日時。validUntil も同じ日時になる */
+  forgottenAt?: string;
   createdAt: string;
   vector: Float32Array;
 }
@@ -90,7 +93,7 @@ export interface Fact {
 type FactRow = {
   id: string; scope: string; agent_id: string; text: string; kind: string; quote: string; source_message_id: string; source_run_id: string; source_session_id: string;
   valid_from: string; valid_until: string | null; superseded_by: string | null; depends_on: string; confidence: number; recall_count: number;
-  last_recalled_at: string | null; confirmed_at: string | null; edited_by_user: string | null; created_at: string; vector: Uint8Array;
+  last_recalled_at: string | null; confirmed_at: string | null; edited_by_user: string | null; forgotten_at: string | null; created_at: string; vector: Uint8Array;
 };
 const toFact = (r: FactRow): Fact => ({
   id: r.id, scope: r.scope === "agent" ? "agent" : "user", agentId: r.agent_id, text: r.text, kind: r.kind, quote: r.quote,
@@ -98,7 +101,7 @@ const toFact = (r: FactRow): Fact => ({
   ...(r.valid_until ? { validUntil: r.valid_until } : {}), ...(r.superseded_by ? { supersededBy: r.superseded_by } : {}),
   dependsOn: JSON.parse(r.depends_on) as string[], confidence: r.confidence, recallCount: r.recall_count,
   ...(r.last_recalled_at ? { lastRecalledAt: r.last_recalled_at } : {}), ...(r.confirmed_at ? { confirmedAt: r.confirmed_at } : {}),
-  ...(r.edited_by_user ? { editedByUser: r.edited_by_user } : {}), createdAt: r.created_at, vector: fromBlob(r.vector),
+  ...(r.edited_by_user ? { editedByUser: r.edited_by_user } : {}), ...(r.forgotten_at ? { forgottenAt: r.forgotten_at } : {}), createdAt: r.created_at, vector: fromBlob(r.vector),
 });
 
 type EpisodeRow = { run_id: string; session_id: string; agent_id: string; at: string; summary: string; decisions: string; open_items: string; vector: Uint8Array };
@@ -221,7 +224,8 @@ export class MemoryIndex {
 
   /** その実行から取り込んだものだけを消し、取り込み直せるようにする（索引は残す） */
   resetIngestion(runId: string): void {
-    this.drop("run_id", "source_run_id", runId, (x) => x.runId === runId, (f) => f.sourceRunId === runId, false);
+    // ユーザーが書いた・直した事実（覚えておいて、と言われたものを含む）は、取り込み直しでは消さない
+    this.drop("run_id", "source_run_id", runId, (x) => x.runId === runId, (f) => f.sourceRunId === runId && !f.editedByUser, false);
   }
 
   private drop(col: "run_id" | "session_id", factCol: "source_run_id" | "source_session_id", value: string, match: (x: { runId: string; sessionId: string }) => boolean, factMatch: (f: Fact) => boolean, chunks: boolean): void {
@@ -237,7 +241,8 @@ export class MemoryIndex {
       }
       this.db.prepare(`DELETE FROM episodes WHERE ${col} = ?`).run(value);
       this.db.prepare(`DELETE FROM ingested WHERE ${col} = ?`).run(value);
-      this.db.prepare(`DELETE FROM facts WHERE ${factCol} = ?`).run(value);
+      const del = this.db.prepare("DELETE FROM facts WHERE id = ?");
+      for (const id of gone) del.run(id);
       const unlink = this.db.prepare("DELETE FROM entity_links WHERE target_kind = ? AND target_id = ?");
       for (const id of gone) unlink.run("fact", id);
       for (const id of episodes) unlink.run("episode", id);
@@ -316,6 +321,59 @@ export class MemoryIndex {
     }
   }
 
+  /** ユーザーが書いた事実（覚えておいて、と言われたもの） */
+  addFacts(facts: Fact[]): void {
+    const ins = this.db.prepare(
+      "INSERT INTO facts (id, scope, agent_id, text, kind, quote, source_message_id, source_run_id, source_session_id, valid_from, depends_on, confidence, edited_by_user, created_at, vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    this.tx(() => {
+      for (const f of facts) ins.run(f.id, f.scope, f.agentId, f.text, f.kind, f.quote, f.sourceMessageId, f.sourceRunId, f.sourceSessionId, f.validFrom, JSON.stringify(f.dependsOn), f.confidence, f.editedByUser ?? null, f.createdAt, toBlob(f.vector));
+    });
+    for (const f of facts) this.factMap.set(f.id, f);
+  }
+
+  /** ユーザーが事実を直す。直した事実は、編集より前の発言では取り込みに置き換えさせない */
+  editFact(id: string, text: string, vector: Float32Array, now: string): Fact | undefined {
+    const f = this.factMap.get(id);
+    if (!f) return undefined;
+    // ユーザーが書いたものなので、推測ではない
+    this.db.prepare("UPDATE facts SET text = ?, vector = ?, edited_by_user = ?, confidence = 1 WHERE id = ?").run(text, toBlob(vector), now, id);
+    Object.assign(f, { text, vector, editedByUser: now, confidence: 1 });
+    return f;
+  }
+
+  /** 忘れさせる。同じ引用からは、もう事実を作らない */
+  forgetFact(id: string, quoteKey: string, now: string): Fact | undefined {
+    const f = this.factMap.get(id);
+    if (!f || f.validUntil) return undefined;
+    this.tx(() => {
+      this.db.prepare("UPDATE facts SET valid_until = ?, superseded_by = NULL, forgotten_at = ? WHERE id = ?").run(now, now, id);
+      if (quoteKey) this.db.prepare("INSERT OR REPLACE INTO forgotten (quote_key, at) VALUES (?, ?)").run(quoteKey, now);
+    });
+    delete f.supersededBy;
+    Object.assign(f, { validUntil: now, forgottenAt: now });
+    return f;
+  }
+
+  /** 忘れさせたものを戻す */
+  restoreFact(id: string, quoteKey: string): Fact | undefined {
+    const f = this.factMap.get(id);
+    if (!f?.forgottenAt) return undefined;
+    this.tx(() => {
+      this.db.prepare("UPDATE facts SET valid_until = NULL, forgotten_at = NULL WHERE id = ?").run(id);
+      if (quoteKey) this.db.prepare("DELETE FROM forgotten WHERE quote_key = ?").run(quoteKey);
+    });
+    delete f.validUntil;
+    delete f.forgottenAt;
+    return f;
+  }
+
+  /** 件数（画面の表示用） */
+  counts(): { runs: number; episodes: number; facts: number; pending: number } {
+    const n = (sql: string) => (this.db.prepare(sql).get() as { n: number }).n;
+    return { runs: n("SELECT COUNT(*) AS n FROM runs"), episodes: this.episodeMap.size, facts: this.currentFacts().length, pending: n("SELECT COUNT(*) AS n FROM runs r LEFT JOIN ingested i ON i.run_id = r.run_id WHERE i.run_id IS NULL") };
+  }
+
   /** 夜の整理で、事実に期限を付ける。もう期限のある事実は変えない */
   retire(list: { id: string; validUntil: string; supersededBy?: string }[]): void {
     const up = this.db.prepare("UPDATE facts SET valid_until = ?, superseded_by = ? WHERE id = ? AND valid_until IS NULL");
@@ -378,7 +436,8 @@ export class MemoryIndex {
   }
 
   isForgotten(quoteKey: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM forgotten WHERE quote_key = ?").get(quoteKey);
+    // 「覚えておいて」の事実は、発言の全体を引用にしているので、その一部を引用にした事実も止める
+    return !!this.db.prepare("SELECT 1 FROM forgotten WHERE quote_key = ? OR (length(?) >= 6 AND instr(quote_key, ?) > 0) LIMIT 1").get(quoteKey, quoteKey, quoteKey);
   }
 
   /** 埋め込みのモデルを変えたとき。エピソードと事実の埋め込みを入れ替える */

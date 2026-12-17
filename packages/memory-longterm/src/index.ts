@@ -4,6 +4,7 @@ import {
   defaultTimezone,
   formatTimestamp,
   invalid,
+  notFound,
   isOutsider,
   sliceText,
   type AgentKind,
@@ -21,7 +22,7 @@ import {
 } from "@karakuri/core";
 import { embed, rerank, type ClientConfig } from "./client.js";
 import { chunk, heading, runText, type RunText } from "./document.js";
-import { check, ingestMessages, ingestPrompt, INGEST_SYSTEM, normalize, parseJson, TOTAL_CHARS, type KnownFact, type FactKind } from "./ingest.js";
+import { check, FACT_KINDS, ingestMessages, ingestPrompt, INGEST_SYSTEM, normalize, parseJson, TOTAL_CHARS, type KnownFact, type FactKind } from "./ingest.js";
 import { checkConsolidation, CONSOLIDATE_SYSTEM, consolidatePrompt, decay, freshness, groupFacts, PROFILE_CHARS, PROFILE_SYSTEM, profileKey, profilePrompt } from "./consolidate.js";
 import { MemoryIndex, type Fact, type IndexedChunk, type Ingestion } from "./store.js";
 import { asksAboutPast, parseTimeRange } from "./time.js";
@@ -153,8 +154,54 @@ export interface LongTermMemoryDeps {
   tuning?: { cosine?: number; rerank?: number; shelfBonus?: number };
 }
 
+/** 画面に出す事実 */
+export interface FactView {
+  id: string;
+  text: string;
+  kind: string;
+  scope: "user" | "agent";
+  agentId: string;
+  /** agent の事実の Bot の名前 */
+  botName?: string;
+  validFrom: string;
+  validUntil?: string;
+  status: "current" | "superseded" | "expired" | "forgotten";
+  replacedBy?: { id: string; text: string };
+  confidence: number;
+  recallCount: number;
+  lastRecalledAt?: string;
+  editedByUser?: string;
+  /** 根拠 */
+  quote: string;
+  source: { sessionId: string; runId: string; messageId: string; place: string; link?: { kind: "bot"; botId: string } | { kind: "chat"; sessionId: string } };
+}
+
+export interface MemoryStatus {
+  /** 長期記憶の提供元が登録されて動いているか */
+  active: boolean;
+  /** 記憶の整理に使うモデルがあるか（なければ事実を作らない） */
+  ingest: boolean;
+  runs: number;
+  episodes: number;
+  facts: number;
+  /** まだ取り込んでいないやりとり */
+  pending: number;
+  consolidatedOn?: string;
+  profile?: { text: string; at: string };
+}
+
+/** 画面から見る・直す口（7 段目） */
+export interface MemoryAdmin {
+  status(): Promise<MemoryStatus>;
+  facts(state: "current" | "past"): Promise<FactView[]>;
+  edit(id: string, text: string): Promise<FactView>;
+  forget(id: string): Promise<FactView>;
+  restore(id: string): Promise<FactView>;
+}
+
 export interface LongTermMemory {
   driver: ToolDriver;
+  admin: MemoryAdmin;
   /** 新着のユーザーの発言に、過去の記録を自動で添える（4 章 ①） */
   turn: TurnRecall;
   /** イベントの購読を始める */
@@ -191,6 +238,35 @@ const RECALL: ToolDefinition = {
       limit: { type: "integer", minimum: 1, maximum: 10, description: "最大の件数。省略時は 5" },
     },
     required: ["query"],
+  },
+};
+
+const REMEMBER: ToolDefinition = {
+  name: "remember",
+  label: "覚えておく",
+  defaultAction: "allow",
+  description:
+    "ユーザーに「覚えておいて」と頼まれたことを、長く覚えておく事実として残す。頼まれたときだけ使い、自分の判断では使わない（会話から覚えることは、裏で自動で行われる）。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      text: { type: "string", description: "1 文の事実。主語を書く（例：ユーザーは朝はコーヒーを飲まない）" },
+      kind: { type: "string", enum: [...FACT_KINDS], description: "preference（好み）・profile（ユーザーのこと）・decision（決めたこと）・relation（人間関係）・event（生活の出来事）・procedure（手順）。省略時は preference" },
+      scope: { type: "string", enum: ["user", "agent"], description: "user はユーザーについての事実（すべての Bot が使う）、agent はこの Bot の仕事のこと。省略時は user" },
+    },
+    required: ["text"],
+  },
+};
+
+const FORGET: ToolDefinition = {
+  name: "forget",
+  label: "忘れる",
+  defaultAction: "allow",
+  description: "ユーザーに「忘れて」と頼まれた事実を、思い出さないようにする。id は、添えられた過去の記録や recall の結果にある [fact_…] の ID。頼まれたときだけ使う。",
+  inputSchema: {
+    type: "object",
+    properties: { id: { type: "string", description: "忘れる事実の ID（fact_ で始まる）" } },
+    required: ["id"],
   },
 };
 
@@ -425,20 +501,14 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
   /** その Bot から見える、今も成り立つ事実 */
   const visibleFacts = (agentId: string, all: boolean) => index.currentFacts().filter((f) => f.scope === "user" || all || f.agentId === agentId);
 
-  /** このやりとりで Bot に見せた事実。自動で添えたもの（ID）と、道具の結果に出たもの（本文）から集める */
+  /** このやりとりで Bot に見せた事実。自動で添えたものと、道具の結果に出たものの ID から集める */
   const usedFacts = (msgs: ChatMessage[], visible: Fact[]): Set<string> => {
-    const byId = new Map(visible.map((f) => [f.id, f]));
-    const byLine = new Map(visible.map((f) => [`- ${f.text}（`, f.id]));
+    const byId = new Set(visible.map((f) => f.id));
     // 後に見せたものほど、今の会話に近い
     const out = new Set<string>();
     for (const m of [...msgs].reverse()) {
-      const found: string[] = [];
-      for (const x of m.recall?.matchAll(SHOWN_RE) ?? []) if (byId.has(x[1]!)) found.push(x[1]!);
-      for (const p of m.parts) {
-        if (p.type !== "toolResult") continue;
-        for (const c of p.content) if (c.type === "text") for (const line of c.text.split("\n")) for (const [head, id] of byLine) if (line.startsWith(head)) found.push(id);
-      }
-      for (const id of found) if (out.size < USED_FACTS) out.add(id);
+      const texts = [m.recall ?? "", ...m.parts.flatMap((p) => (p.type === "toolResult" ? p.content.flatMap((c) => (c.type === "text" ? [c.text] : [])) : []))];
+      for (const t of texts) for (const x of t.matchAll(SHOWN_RE)) if (byId.has(x[1]!) && out.size < USED_FACTS) out.add(x[1]!);
     }
     return out;
   };
@@ -988,7 +1058,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     const sections: string[] = [];
     if (facts.length) {
       index.markRecalled(facts.map((f) => f.id), d.clock.now().toISOString());
-      sections.push(`覚えていること：\n${facts.map((f) => `- ${f.text}（${localDay(f.validFrom, tz)} から${f.scope === "agent" ? `。Bot「${names.get(f.agentId) ?? f.agentId}」の仕事について` : ""}${f.confidence < 0.5 ? "。推測" : ""}）`).join("\n")}`);
+      sections.push(`覚えていること：\n${facts.map((f) => `- [${f.id}] ${f.text}（${localDay(f.validFrom, tz)} から${f.scope === "agent" ? `。Bot「${names.get(f.agentId) ?? f.agentId}」の仕事について` : ""}${f.confidence < 0.5 ? "。推測" : ""}）`).join("\n")}`);
     }
     if (top.length) {
       const body = top
@@ -1000,7 +1070,61 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
         .join("\n\n");
       sections.push(`過去の会話：\n${body}`);
     }
-    return `${fence(sections.join("\n\n"))}${top.length ? "\n全文は read_memory に [ ] の中の ID を渡して読めます。" : ""}`;
+    return `${fence(sections.join("\n\n"))}${top.length ? "\nやりとりの全文は read_memory にその ID（[run_…] など）を渡して読めます。事実の [fact_…] は、forget で忘れさせるときに使います。" : ""}`;
+  };
+
+  const remember = async (p: ToolProviderRuntime, args: Record<string, unknown>, ctx: { agentId: string; sessionId: string; runId: string }) => {
+    const body = text(args.text)?.trim();
+    if (!body) throw invalid("text に覚えておくことを 1 文で書いてください");
+    if (body.length > 150) throw invalid("text は 150 文字までにしてください");
+    const kind = args.kind === undefined ? "preference" : String(args.kind);
+    if (!(FACT_KINDS as readonly string[]).includes(kind)) throw invalid(`kind は ${FACT_KINDS.join("・")} のどれかにしてください`);
+    const scope = args.scope === undefined ? "user" : args.scope;
+    if (scope !== "user" && scope !== "agent") throw invalid("scope は user か agent にしてください");
+    await guard(ctx.agentId);
+    const s = await settings(p);
+    const session = await d.stores.sessions.get(ctx.sessionId);
+    if (session?.kind === "chat" && !s.indexChats) throw invalid("話題ごとのチャットの会話は、記憶に残さない設定です。Bot との会話で頼むか、長期記憶の設定で「チャットの会話も記憶に残す」をオンにしてもらってください");
+    if (stopped || !active) throw invalid("長期記憶は止まっています");
+    // 根拠は、頼んだユーザーの発言
+    // 予定や Bot どうしの実行では、その実行にユーザーの発言がないので断る
+    const page = await d.stores.messages.page(ctx.sessionId, { limit: 20 });
+    const said = [...(page?.messages ?? [])].reverse().find((m) => m.role === "user" && m.meta.runId === ctx.runId && (!m.author || m.author.type === "user"));
+    if (!said) throw invalid("このやりとりに、ユーザーの発言がありません。ユーザーに「覚えておいて」と頼まれたときだけ使ってください");
+    const quote = said.parts.flatMap((x) => (x.type === "text" ? [x.text] : [])).join("\n").trim().slice(0, 200);
+    const [vector] = await embed(s, [`${s.documentPrefix}${body}`]);
+    const now = d.clock.now().toISOString();
+    const f: Fact = {
+      id: `fact_${randomBytes(8).toString("hex")}`,
+      scope,
+      agentId: ctx.agentId,
+      text: body,
+      kind,
+      quote,
+      sourceMessageId: said.id,
+      sourceRunId: ctx.runId,
+      sourceSessionId: ctx.sessionId,
+      validFrom: now,
+      dependsOn: [],
+      confidence: 1,
+      recallCount: 0,
+      editedByUser: now,
+      createdAt: now,
+      vector: vector!,
+    };
+    index.addFacts([f]);
+    return `覚えました：[${f.id}] ${body}`;
+  };
+
+  const forget = async (args: Record<string, unknown>, ctx: { agentId: string }) => {
+    const id = text(args.id)?.trim();
+    if (!id) throw invalid("id に忘れる事実の ID を指定してください");
+    await guard(ctx.agentId);
+    // recall（既定ですべての会話）に出たものは、ほかの Bot の仕事の事実でも忘れさせられる
+    const f = visibleFacts(ctx.agentId, true).find((x) => x.id === id);
+    if (!f) throw invalid(`'${id}' という今も覚えている事実はありません。添えられた記録か recall の結果にある [fact_…] の ID を指定してください`);
+    index.forgetFact(f.id, normalize(f.quote), d.clock.now().toISOString());
+    return `忘れました：${f.text}（画面の「設定 → 長期記憶」から戻せます）`;
   };
 
   const read = async (args: Record<string, unknown>, ctx: { agentId: string; maxResultTokens?: number }) => {
@@ -1181,11 +1305,12 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
       // 接続の確認
       await embed(s, [`${s.documentPrefix}確認`], signal);
       if (s.rerankModel) await rerank(s, "確認", ["確認"], signal);
-      return [RECALL, READ];
+      return [RECALL, READ, REMEMBER, FORGET];
     },
     execute: async (p, tool, raw, ctx) => {
       const args = (raw ?? {}) as Record<string, unknown>;
-      const out = tool === RECALL.name ? await recall(p, args, ctx) : tool === READ.name ? await read(args, ctx) : undefined;
+      const out =
+        tool === RECALL.name ? await recall(p, args, ctx) : tool === READ.name ? await read(args, ctx) : tool === REMEMBER.name ? await remember(p, args, ctx) : tool === FORGET.name ? await forget(args, ctx) : undefined;
       if (out === undefined) throw invalid(`'${tool}' という道具はありません`);
       return { content: [{ type: "text", text: out }] };
     },
@@ -1196,9 +1321,84 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     },
   };
 
+  const view = async (f: Fact, cache = new Map<string, Promise<{ place: string; link?: FactView["source"]["link"] }>>()): Promise<FactView> => {
+    let src = cache.get(f.sourceSessionId);
+    if (!src) {
+      src = (async () => {
+        const session = await d.stores.sessions.get(f.sourceSessionId);
+        const link: FactView["source"]["link"] = session?.kind === "bot" ? { kind: "bot", botId: session.agentId } : session?.kind === "chat" ? { kind: "chat", sessionId: session.id } : undefined;
+        return { place: await place(f.sourceSessionId, session?.agentId ?? f.agentId), ...(link ? { link } : {}) };
+      })();
+      cache.set(f.sourceSessionId, src);
+    }
+    const replaced = f.supersededBy ? index.fact(f.supersededBy) : undefined;
+    return {
+      id: f.id,
+      text: f.text,
+      kind: f.kind,
+      scope: f.scope,
+      agentId: f.agentId,
+      ...(f.scope === "agent" ? { botName: await botName(f.agentId) } : {}),
+      validFrom: f.validFrom,
+      ...(f.validUntil ? { validUntil: f.validUntil } : {}),
+      status: !f.validUntil ? "current" : f.forgottenAt ? "forgotten" : f.supersededBy ? "superseded" : "expired",
+      ...(replaced ? { replacedBy: { id: replaced.id, text: replaced.text } } : {}),
+      confidence: f.confidence,
+      recallCount: f.recallCount,
+      ...(f.lastRecalledAt ? { lastRecalledAt: f.lastRecalledAt } : {}),
+      ...(f.editedByUser ? { editedByUser: f.editedByUser } : {}),
+      quote: f.quote,
+      source: { sessionId: f.sourceSessionId, runId: f.sourceRunId, messageId: f.sourceMessageId, ...(await src) },
+    };
+  };
+  const mustFact = (id: string) => {
+    const f = index.fact(id);
+    if (!f) throw notFound("事実", id);
+    return f;
+  };
+
+  const admin: MemoryAdmin = {
+    status: async () => {
+      const p = readProfile();
+      const on = index.getMeta("consolidatedOn");
+      return { active: !!active && !stopped, ingest: !!active?.s.ingestModel && !!d.callModel, ...index.counts(), ...(on ? { consolidatedOn: on } : {}), ...(p ? { profile: { text: p.text, at: p.at } } : {}) };
+    },
+    facts: async (state) => {
+      const cache = new Map();
+      const list = [...index.facts()].filter((f) => (state === "current" ? !f.validUntil : !!f.validUntil));
+      // 今の事実は新しく始まった順、過去の事実は終わった順
+      list.sort((a, b) => (state === "current" ? b.validFrom.localeCompare(a.validFrom) : b.validUntil!.localeCompare(a.validUntil!)) || a.id.localeCompare(b.id));
+      return Promise.all(list.map((f) => view(f, cache)));
+    },
+    edit: async (id, raw) => {
+      const body = raw.trim();
+      if (!body || body.length > 150) throw invalid("事実は 1〜150 文字にしてください");
+      const f = mustFact(id);
+      if (f.validUntil) throw invalid("今も成り立つ事実だけを直せます");
+      const a = active;
+      if (!a || stopped) throw invalid("長期記憶が動いていません。設定の「道具」で長期記憶を確かめてください");
+      const [vector] = await embed(a.s, [`${a.s.documentPrefix}${body}`]);
+      return view(index.editFact(id, body, vector!, d.clock.now().toISOString()) ?? f);
+    },
+    forget: async (id) => {
+      const f = mustFact(id);
+      if (f.validUntil) throw invalid("今も成り立つ事実だけを忘れさせられます");
+      return view(index.forgetFact(id, normalize(f.quote), d.clock.now().toISOString()) ?? f);
+    },
+    restore: async (id) => {
+      const f = mustFact(id);
+      if (!f.forgottenAt) throw invalid("忘れさせた事実だけを戻せます");
+      // 同じ引用で、まだ忘れさせたままの事実があれば、引用の印は残す
+      const key = normalize(f.quote);
+      const shared = [...index.facts()].some((x) => x.id !== id && x.forgottenAt && normalize(x.quote) === key);
+      return view(index.restoreFact(id, shared ? "" : key) ?? f);
+    },
+  };
+
   let timer: ReturnType<typeof setInterval> | undefined;
   return {
     driver,
+    admin,
     turn,
     consolidate,
     start: () => {

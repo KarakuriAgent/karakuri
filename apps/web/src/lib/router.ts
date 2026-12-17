@@ -8,8 +8,8 @@ export type Route =
   | { name: "plugin"; pluginId: string; pageId: string }
   | { name: "settings"; tab: SettingsTab; pluginId?: string };
 
-export type SettingsTab = "general" | "providers" | "models" | "tools" | "skills" | "agents" | "schedules" | "plugins" | "plugin";
-const TABS: SettingsTab[] = ["general", "providers", "models", "tools", "skills", "agents", "schedules", "plugins"];
+export type SettingsTab = "general" | "providers" | "models" | "tools" | "skills" | "agents" | "schedules" | "memory" | "plugins" | "plugin";
+const TABS: SettingsTab[] = ["general", "providers", "models", "tools", "skills", "agents", "schedules", "memory", "plugins"];
 
 export function parseRoute(path: string): Route {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);

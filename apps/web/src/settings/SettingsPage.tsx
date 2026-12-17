@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ArrowLeft, BookOpen, Bot, CalendarClock, Boxes, Plug, Puzzle, SlidersHorizontal, Wrench } from "lucide-react";
+import { ArrowLeft, BookOpen, Bot, Brain, CalendarClock, Boxes, Plug, Puzzle, SlidersHorizontal, Wrench } from "lucide-react";
 import { backToChat, navigate, type SettingsTab } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
@@ -12,6 +12,7 @@ import { SkillsTab } from "./SkillsTab";
 import { ScheduleList } from "../bots/SchedulesPanel";
 import { AgentsTab } from "./AgentsTab";
 import { PluginsTab } from "./PluginsTab";
+import { LongTermTab } from "./LongTermTab";
 
 const TABS: { id: Exclude<SettingsTab, "plugin">; label: string; icon: typeof Bot; desc: string }[] = [
   { id: "general", label: "一般", icon: SlidersHorizontal, desc: "タイムゾーン・通知・アカウント" },
@@ -21,6 +22,7 @@ const TABS: { id: Exclude<SettingsTab, "plugin">; label: string; icon: typeof Bo
   { id: "skills", label: "スキル", icon: BookOpen, desc: "Bot に持たせる手順書" },
   { id: "agents", label: "エージェント", icon: Bot, desc: "システムプロンプトやモデルの組み合わせ" },
   { id: "schedules", label: "予定", icon: CalendarClock, desc: "すべての Bot の、決めた時刻に動くもの。追加は、「予定」の道具をオンにした Bot の会話のメニューから" },
+  { id: "memory", label: "長期記憶", icon: Brain, desc: "会話から覚えた事実の確認・修正・忘れさせること" },
   { id: "plugins", label: "プラグイン", icon: Puzzle, desc: "外部プラグインの状態・権限・ログの確認" },
 ];
 
@@ -115,6 +117,7 @@ export function SettingsPage({ tab, pluginId }: { tab: SettingsTab; pluginId?: s
               {tab === "skills" && <SkillsTab />}
               {tab === "agents" && <AgentsTab />}
               {tab === "schedules" && <ScheduleList />}
+              {tab === "memory" && <LongTermTab />}
               {tab === "plugins" && <PluginsTab />}
             </div>
           )

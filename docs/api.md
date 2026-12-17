@@ -166,6 +166,16 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET | `/v1/bots/:id/jobs`、`/v1/bots/:id/jobs/:jobId` | 裏で動かしたコマンドと、MCP サーバーで続いている処理（`remote: true`）の一覧と、出力も含む詳細。コマンドはメモリーの中だけにあり、再起動で消える |
 | POST | `/v1/bots/:id/jobs/:jobId/stop` | 裏の処理を止める。MCP サーバーの処理は、止めるよう頼むだけ |
 
+### 長期記憶
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/v1/long-term-memory` | 状態（動いているか、記憶の整理のモデルがあるか、索引のやりとり・覚えている事実・取り込み待ちの数、最後の夜の整理の日、ユーザー像） |
+| GET | `/v1/long-term-memory/facts` | 覚えている事実。`?state=past` で、置き換わった・期限切れ・忘れさせたもの。根拠の引用と、元の会話（`source.link`）を含む |
+| PATCH | `/v1/long-term-memory/facts/:id` | 事実を直す `{"text"}`（150 字まで）。直した事実は、それより前の発言を根拠に取り込みで書き換えられない |
+| POST | `/v1/long-term-memory/facts/:id/forget` | 忘れさせる。期限を付け、同じ引用からは事実を作らない |
+| POST | `/v1/long-term-memory/facts/:id/restore` | 忘れさせた事実を戻す |
+
 ### 予定
 
 | メソッド | パス | 説明 |

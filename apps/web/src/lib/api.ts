@@ -20,6 +20,26 @@ export type RemoteSkillView = { uri: string; name: string; description: string; 
 export type AppViewInfo = { id: string; title: string; from: string; args: unknown; result: unknown; definition: unknown; blocked: string[] };
 export type AppCallResult = { result: unknown } | { confirm: { label: string; reasons?: string[] } };
 export type SkillPreview = { uri: string; name: string; description: string; digest: string; scripts: boolean; files: { path: string; size: number; text?: string }[]; edited?: string[] };
+/** 長期記憶の事実（packages/memory-longterm の FactView と同じ形） */
+export type LongTermFact = {
+  id: string;
+  text: string;
+  kind: string;
+  scope: "user" | "agent";
+  agentId: string;
+  botName?: string;
+  validFrom: string;
+  validUntil?: string;
+  status: "current" | "superseded" | "expired" | "forgotten";
+  replacedBy?: { id: string; text: string };
+  confidence: number;
+  recallCount: number;
+  lastRecalledAt?: string;
+  editedByUser?: string;
+  quote: string;
+  source: { sessionId: string; runId: string; messageId: string; place: string; link?: { kind: "bot"; botId: string } | { kind: "chat"; sessionId: string } };
+};
+export type LongTermStatus = { active: boolean; ingest: boolean; runs: number; episodes: number; facts: number; pending: number; consolidatedOn?: string; profile?: { text: string; at: string } };
 export type SkillDetail = SkillView & { content: string; revision: string; files: { path: string; size: number }[] };
 
 export type ScheduleInput = Pick<Schedule, "name" | "when" | "instruction"> & { script?: Schedule["script"] | null; enabled?: boolean };
@@ -256,6 +276,12 @@ export const api = {
   refreshMemory: (bot: string) => json<unknown>("POST", `/v1/bots/${enc(bot)}/memory/refresh`),
   memoryRevisions: (bot: string) => json<MemoryRevision[]>("GET", `/v1/bots/${enc(bot)}/memory/revisions`),
   restoreMemory: (bot: string, rev: string) => json<MemoryItem[]>("POST", `/v1/bots/${enc(bot)}/memory/revisions/${enc(rev)}/restore`),
+
+  longTermStatus: () => json<LongTermStatus>("GET", "/v1/long-term-memory"),
+  longTermFacts: (state: "current" | "past") => json<LongTermFact[]>("GET", `/v1/long-term-memory/facts?state=${state}`),
+  editLongTermFact: (id: string, text: string) => json<LongTermFact>("PATCH", `/v1/long-term-memory/facts/${enc(id)}`, { text }),
+  forgetLongTermFact: (id: string) => json<LongTermFact>("POST", `/v1/long-term-memory/facts/${enc(id)}/forget`),
+  restoreLongTermFact: (id: string) => json<LongTermFact>("POST", `/v1/long-term-memory/facts/${enc(id)}/restore`),
 
   sessions: () => json<Session[]>("GET", "/v1/sessions"),
   session: (id: string) => json<SessionDetail>("GET", `/v1/sessions/${enc(id)}`),

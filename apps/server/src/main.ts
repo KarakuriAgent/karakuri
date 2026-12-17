@@ -48,6 +48,7 @@ const app = createApp({
   chat: c.chat,
   bots: c.bots,
   memory: c.memory,
+  longTerm: c.longTerm,
   tools: c.tools,
   skills: c.skills,
   approvals: c.approvals,

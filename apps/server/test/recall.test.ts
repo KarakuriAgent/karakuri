@@ -53,7 +53,7 @@ describe("recall on new turns", () => {
       draft: (q) => void drafts.push(q),
     };
     const c = createContainer(cfg, { stores: createMemoryStores(), authSessions, logger: silent, turnRecall });
-    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, apps: c.apps, subscriptions: c.subscriptions, schedules: c.schedules, notifications: c.notifications, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
+    const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, longTerm: c.longTerm, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, apps: c.apps, subscriptions: c.subscriptions, schedules: c.schedules, notifications: c.notifications, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
     const login = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
     const call = async (method: string, path: string, body?: unknown) => {
       const res = await app.request(path, { method, headers: { cookie: `${SESSION_COOKIE}=${login.token}`, origin: ORIGIN, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -76,6 +76,14 @@ describe("recall on new turns", () => {
   afterEach(() => faux.unregister());
 
   const idle = (bot: string) => vi.waitFor(async () => expect((await t.call("GET", `/v1/bots/${bot}/chat`)).json.activeRunId).toBeNull());
+
+  it("shows long-term memory for the settings page, even before it is registered", async () => {
+    expect((await t.call("GET", "/v1/long-term-memory")).json).toMatchObject({ active: false, ingest: false, runs: 0, facts: 0 });
+    expect((await t.call("GET", "/v1/long-term-memory/facts?state=past")).json).toEqual([]);
+    expect((await t.call("GET", "/v1/long-term-memory/facts?state=old")).status).toBe(400);
+    expect((await t.call("POST", "/v1/long-term-memory/facts/fact_x/forget")).status).toBe(404);
+    expect((await t.call("PATCH", "/v1/long-term-memory/facts/fact_x", { text: "" })).status).toBe(400);
+  });
 
   it("stores the recall with the user's message and shows it to the model, now and later", async () => {
     answer = async (text) => (text.includes("家計簿") ? "会話から自動で探した過去の記録です。\n- [fact_1] ユーザーは SQLite を好む" : undefined);
