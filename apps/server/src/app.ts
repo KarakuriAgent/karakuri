@@ -48,6 +48,7 @@ import {
   toolPromptSchema,
   toolSecretSchema,
   userInputSchema,
+  draftSchema,
   notificationsSeenSchema,
   pushDeviceInputSchema,
   type NotificationService,
@@ -465,6 +466,11 @@ export function createApp(d: AppDeps) {
   app.get("/v1/bots/:id/chat/messages", async (c) => c.json(await d.bots.listMessages(c.req.param("id"), messagePageSchema.parse(c.req.query()))));
   /** 受け付けたらすぐ返す。進み具合は /v1/events か /v1/runs/:runId/events で受け取る */
   app.post("/v1/bots/:id/chat/messages", async (c) => c.json(await d.bots.send(c.req.param("id"), await body(c, userInputSchema)), 202));
+  // 入力中の下書き。長期記憶を先に探しておく。結果は返さない
+  app.post("/v1/bots/:id/chat/draft", async (c) => {
+    await d.bots.draft(c.req.param("id"), (await body(c, draftSchema)).text);
+    return c.body(null, 204);
+  });
   app.post("/v1/bots/:id/chat/abort", async (c) => c.json(await d.bots.abort(c.req.param("id"))));
   app.post("/v1/bots/:id/chat/read", async (c) => {
     await d.bots.markRead(c.req.param("id"));
@@ -537,6 +543,10 @@ export function createApp(d: AppDeps) {
   app.get("/v1/sessions/:id/messages", async (c) => c.json(await d.chat.listMessages(c.req.param("id"))));
 
   /** 送信。Accept: text/event-stream（または ?stream=1）なら SSE、そうでなければ完了まで待って JSON */
+  app.post("/v1/sessions/:id/draft", async (c) => {
+    await d.chat.draft(c.req.param("id"), (await body(c, draftSchema)).text);
+    return c.body(null, 204);
+  });
   app.post("/v1/sessions/:id/messages", async (c) => {
     const input = await body(c, userInputSchema);
     const run = await d.chat.send(c.req.param("id"), input);

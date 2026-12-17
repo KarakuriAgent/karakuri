@@ -54,7 +54,7 @@ function partTokens(p: Part): number {
   }
 }
 /** user のメッセージはタグの分だけ増える */
-const messageTokens = (m: ChatMessage) => m.parts.reduce((n, p) => n + partTokens(p), m.role === "user" ? 40 : 5);
+const messageTokens = (m: ChatMessage) => m.parts.reduce((n, p) => n + partTokens(p), m.role === "user" ? 40 + (m.recall ? estimateTokens(m.recall) + 10 : 0) : 5);
 const sum = (ms: ChatMessage[]) => ms.reduce((n, m) => n + messageTokens(m), 0);
 
 /** 切り詰めた後の会話。先頭のメッセージが見つからなければ全部を返す */

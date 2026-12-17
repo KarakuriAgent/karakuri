@@ -1,5 +1,6 @@
 export * from "./domain/types.js";
 export * from "./domain/errors.js";
+export * from "./domain/outsider.js";
 export * from "./domain/schemas.js";
 export * from "./ports/index.js";
 export * from "./util/async-queue.js";

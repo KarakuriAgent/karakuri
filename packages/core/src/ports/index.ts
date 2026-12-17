@@ -616,6 +616,16 @@ export interface PushSender {
   send(device: PushDevice, message: PushMessage): Promise<PushResult>;
 }
 
+// ── 長期記憶 ────────────────────────────────────────────────
+
+/** 新着のユーザーの発言に、過去の記録を添える口（docs/long-term-memory.md 4 章 ①） */
+export interface TurnRecall {
+  /** 添える記録の本文。なければ undefined。返信を待たせないよう、速く返すこと */
+  recall(q: { agentId: string; sessionId: string; text: string; signal: AbortSignal }): Promise<string | undefined>;
+  /** 入力中の下書き。送信より前に探しておく。結果は待たない */
+  draft(q: { agentId: string; sessionId: string; text: string }): void;
+}
+
 // ── その他 ──────────────────────────────────────────────────
 
 export interface Logger {

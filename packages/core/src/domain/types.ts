@@ -516,6 +516,8 @@ export interface ChatMessage {
   createdAt: string;
   /** karakuri が受け取った日時。順番待ちなどで createdAt とずれる。省略時は createdAt */
   receivedAt?: string;
+  /** 長期記憶から自動で探して、このメッセージに添えた記録（role: "user" だけ）。一度添えたら変えない（キャッシュのため） */
+  recall?: string;
 }
 
 export interface UserInput {

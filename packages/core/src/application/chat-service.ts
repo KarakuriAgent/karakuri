@@ -75,6 +75,12 @@ export class ChatService {
     });
   }
 
+  /** 入力中の下書き。送信より前に、長期記憶を探しておく */
+  async draft(sessionId: string, text: string): Promise<void> {
+    await this.getSession(sessionId);
+    this.d.executor.draft((await this.chatAgent()).id, sessionId, text);
+  }
+
   /** 承認のカードからの質問を、実行中の会話に足す。ふつうの発言は、実行が終わるまで送れない */
   async ask(sessionId: string, input: UserInput): Promise<string> {
     await this.getSession(sessionId);

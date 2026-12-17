@@ -1,4 +1,5 @@
 import { busy, conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
+import { isOutsider } from "../domain/outsider.js";
 import type { AgentProfile, BotState, ChatMessage, InboxItem, MessageAuthor, RunEvent, Session, UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
@@ -186,6 +187,14 @@ export class BotService {
     const chat = await this.lock.run(botId, () => this.ensureChat(botId));
     const pending = (await this.d.stores.inbox.listOpen(botId)).filter((i) => i.status === "queued");
     return { ...chat, activeRunId: this.d.runs.activeRunOf(chat.id)?.runId ?? null, pending };
+  }
+
+  /** 入力中の下書き。送信より前に、長期記憶を探しておく */
+  async draft(botId: string, text: string): Promise<void> {
+    const bot = await this.getBot(botId);
+    // 送信の間は lock が取られているので、待たない（送信の後に届いた下書きは古い）。会話がまだなければ探さない
+    const chat = await this.findChat(botId);
+    if (chat) this.d.executor.draft(bot.id, chat.id, text);
   }
 
   async listMessages(botId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
@@ -388,11 +397,14 @@ export class BotService {
     this.active.set(botId, active);
     try {
       await this.save([item]);
+      // 連鎖のはじめまでたどって、本人以外が発端かを決める
+      const root = ((await this.d.stores.inbox.get(item.chainId)) ?? item).author;
       const run = await this.d.executor.start({
         session: chat,
         agent: bot,
         input: { text: item.text, images: item.images },
         author: item.author,
+        fromOutsider: isOutsider(root),
         receivedAt: item.createdAt,
         extras: () => this.extras(bot, item),
         fit: {

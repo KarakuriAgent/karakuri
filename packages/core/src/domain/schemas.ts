@@ -245,6 +245,8 @@ export const messagePageSchema = z.object({
   before: z.string().min(1).optional(),
 });
 
+export const draftSchema = z.object({ text: z.string().max(4000) });
+
 export const userInputSchema = z.object({
   text: z.string().min(1),
   images: z.array(z.object({ mimeType: z.string().regex(/^image\//), data: z.string().min(1) })).optional(),

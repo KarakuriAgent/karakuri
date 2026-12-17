@@ -237,6 +237,9 @@ export const api = {
   abortAllBots: () => json<{ aborted: number; cancelled: number }>("POST", "/v1/bots/abort-all"),
   botChat: (id: string) => json<BotChat>("GET", `/v1/bots/${enc(id)}/chat`),
   botMessages: (id: string, before?: string) => json<{ messages: ChatMessage[]; hasMore: boolean }>("GET", `/v1/bots/${enc(id)}/chat/messages${before ? `?before=${enc(before)}` : ""}`),
+  /** 入力中の下書き。長期記憶を先に探しておく。失敗しても気にしない */
+  draftBot: (id: string, text: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/draft`, { text }),
+  draftSession: (id: string, text: string) => json<void>("POST", `/v1/sessions/${enc(id)}/draft`, { text }),
   sendBot: (id: string, input: UserInput) => json<{ inboxId: string; status: string; runId?: string }>("POST", `/v1/bots/${enc(id)}/chat/messages`, input),
   abortBot: (id: string) => json<{ aborted: boolean }>("POST", `/v1/bots/${enc(id)}/chat/abort`),
   readBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/read`),

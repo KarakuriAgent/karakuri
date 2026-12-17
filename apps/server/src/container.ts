@@ -37,6 +37,7 @@ import {
   ToolGate,
   ToolService,
   type ToolDriver,
+  type TurnRecall,
 } from "@karakuri/core";
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { longTermMemory, type LongTermMemory } from "@karakuri/memory-longterm";
@@ -95,6 +96,8 @@ export interface ContainerOverrides {
   notifyDelayMs?: number;
   /** 外部プラグイン管理 */
   plugins?: PluginManager;
+  /** 発言に過去の記録を添える口。省略時は長期記憶 */
+  turnRecall?: TurnRecall;
   // 将来の拡張はここに差し込む
   promptContributors?: PromptContributor[];
   hookProviders?: HookProvider[];
@@ -211,7 +214,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     promptContributors: () => [...basePrompts, ...(o.plugins?.promptContributors() ?? [])],
     hookProviders: () => [...baseHooks, ...(o.plugins?.hookProviders() ?? [])],
   });
-  const executor = new RunExecutor({ ...common, engine, specBuilder });
+  const executor = new RunExecutor({ ...common, engine, specBuilder, recall: o.turnRecall ?? longTerm.turn });
   const memory = new MemoryService({ ...common, engine, hub });
   const chat = new ChatService({ ...common, executor, hub });
   const bots = new BotService({ ...common, engine, executor, memory, hub, tools, notifications });

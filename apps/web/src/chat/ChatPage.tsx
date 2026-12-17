@@ -162,6 +162,7 @@ function ChatView({ sessionId, onOpenSidebar }: { sessionId?: string; onOpenSide
         disabled: !agent,
         allowImages: !!model?.input.includes("image"),
         placeholder: agent ? `${agent.name} にメッセージを送信` : undefined,
+        ...(sessionId ? { onDraft: (text: string) => void api.draftSession(sessionId, text).catch(() => undefined) } : {}),
       }}
     />
   );

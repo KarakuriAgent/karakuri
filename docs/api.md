@@ -154,6 +154,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET | `/v1/bots/:id/chat` | Bot の会話（なければ作る）。`activeRunId` と順番待ちの `pending` を含む |
 | GET | `/v1/bots/:id/chat/messages?limit=&before=` | 履歴 `{messages, hasMore}`。`before` はメッセージ ID（`limit` は 1〜200、既定 50） |
 | POST | `/v1/bots/:id/chat/messages` | `{"text","images"?}`。すぐ `202` で `{inboxId, status, runId?}` を返す |
+| POST | `/v1/bots/:id/chat/draft` | 入力中の下書き `{"text"}`。長期記憶を先に探しておく。応答は 204 で、結果は返さない |
 | POST | `/v1/bots/:id/chat/abort` | 今の実行だけを止める。順番待ちは続けて実行される |
 | POST | `/v1/bots/:id/chat/read` | 既読にする |
 | POST | `/v1/bots/:id/chat/reset` | 会話を最初からにする。中期記憶も外れる（設定と順番待ちは残る） |
@@ -190,6 +191,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET / PATCH / DELETE | `/v1/sessions/:id` | 取得・更新・削除。GET は `activeRunId` を含む |
 | GET | `/v1/sessions/:id/messages` | 履歴 |
 | POST | `/v1/sessions/:id/messages` | `{"text","images"?}`。`Accept: text/event-stream`（または `?stream=1`）で SSE、それ以外は完了後に JSON |
+| POST | `/v1/sessions/:id/draft` | 入力中の下書き `{"text"}`（Bot の方と同じ） |
 | POST | `/v1/sessions/:id/abort` | 中断 |
 | GET | `/v1/runs/:runId/events` | 実行イベントの SSE 再購読（終了後 5 分間はリプレイ可能） |
 | GET | `/v1/events` | 全チャット共通の SSE |

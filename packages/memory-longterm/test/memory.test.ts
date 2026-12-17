@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventHub, consoleLogger, emptyUsage, systemClock, type AgentProfile, type CallModel, type ChatMessage, type MessageAuthor, type ModelConfig, type Session, type Stores, type ToolProviderRuntime } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
-import { chunk, longTermMemory, outsider, runText, type LongTermMemory } from "../src/index.js";
+import { chunk, longTermMemory, outsider, runText, textDiff, type LongTermMemory } from "../src/index.js";
 
 // 文字の 2-gram を数えるだけの、決まった結果を返す埋め込みと並べ直し
 const DIM = 512;
@@ -11,9 +11,11 @@ const grams = (t: string) => {
   const s = t.replace(/\s+/g, "");
   return Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2));
 };
+/** 前置きと、日時で始まる見出しの行は見ない（中身の近さだけを測る） */
+const content = (t: string) => t.replace(/^検索(?:クエリ|文書): /, "").replace(/^\d{4}-\d{2}-\d{2}T[^\n]*\n/, "");
 const vec = (t: string) => {
   const v = new Array<number>(DIM).fill(0);
-  for (const g of grams(t)) {
+  for (const g of grams(content(t))) {
     let h = 0;
     for (const ch of g) h = (h * 31 + ch.codePointAt(0)!) % DIM;
     v[h]! += 1;
@@ -471,5 +473,98 @@ describe("取り込み", () => {
   it("refuses an unknown model", async () => {
     const { m, runtime } = await setup({ callModel: fakeModel(answer).call });
     await expect(m.driver.discover(runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "nope" }), AbortSignal.timeout(5000))).rejects.toThrow("見つかりません");
+  });
+});
+
+describe("自動で添える記録", () => {
+  const facts = (input: { messages: { n: number; from: string; text: string }[] }) => {
+    const user = input.messages.find((m) => m.from === "ユーザー")!;
+    return { episode: { summary: `要約：${user.text}`, decisions: [], open_items: [], entities: [] }, facts: [{ op: "add", scope: "user", kind: "preference", text: user.text.replace("私は", "ユーザーは"), message: user.n, quote: user.text, confidence: 0.9 }] };
+  };
+  const call: CallModel = async (c) => ({ text: JSON.stringify(facts(JSON.parse(c.text))), truncated: false });
+
+  async function ready(tools: string[] = ["recall", "read_memory"]) {
+    const t = await setup({ callModel: call });
+    await t.stores.agents.upsert({ id: "bob", name: "開発", kind: "bot", tools: [{ providerId: "memory", include: tools }] } as unknown as AgentProfile);
+    await t.stores.messages.append([msg("s-alice", "r1", "user", "私は家計簿アプリのデータベースにSQLiteを使いたい", 0)]);
+    const p = t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" });
+    await t.m.driver.discover(p, AbortSignal.timeout(5000));
+    await t.m.idle();
+    return { ...t, p };
+  }
+  const ask = (m: LongTermMemory, text: string, agentId = "bob", sessionId = "s-bob") => m.turn.recall({ agentId, sessionId, text, signal: AbortSignal.timeout(5000) });
+
+  it("adds close memories and leaves small talk alone", async () => {
+    const { m } = await ready();
+    const out = await ask(m, "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい");
+    expect(out).toMatch(/^会話から自動で探した過去の記録です。/);
+    expect(out).toContain("ユーザーは家計簿アプリのデータベースにSQLiteを使いたい（2026-11-03 から）");
+    expect(await ask(m, "おはようございます")).toBeUndefined();
+    // 要約に近い問いなら、やりとりも出て、全文の読み方を添える
+    const ep = await ask(m, "要約：私は家計簿アプリのデータベースにSQLiteを使いたい");
+    expect(ep).toContain("[r1] 2026-11-03 Bot「秘書」の会話：要約：");
+    expect(ep).toContain("read_memory");
+  });
+
+  it("only works for Bots that may use recall", async () => {
+    const { m } = await ready(["read_memory"]);
+    expect(await ask(m, "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい")).toBeUndefined();
+    expect(await ask(m, "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい", "alice", "s-alice2")).toBeUndefined();
+  });
+
+  it("does not repeat what it added in recent turns", async () => {
+    const { stores, m } = await ready();
+    const first = await ask(m, "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい");
+    await stores.messages.append([{ ...msg("s-bob", "r5", "user", "家計簿", 10), recall: first! }]);
+    expect(await ask(m, "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい")).toBeUndefined();
+  });
+
+  it("uses the draft's result when the sent text is almost the same", async () => {
+    const { m } = await ready();
+    embedded = [];
+    m.turn.draft({ agentId: "bob", sessionId: "s-bob", text: "ユーザーは家計簿アプリのデータベースにSQLiteを使いた" });
+    await new Promise((r) => setTimeout(r, 50));
+    const n = embedded.length;
+    expect(n).toBe(1);
+    const out = await ask(m, "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい");
+    expect(out).toContain("SQLite");
+    expect(embedded.length).toBe(n);
+    // 違う文なら探し直す
+    m.turn.draft({ agentId: "bob", sessionId: "s-bob", text: "まったく別の話" });
+    await new Promise((r) => setTimeout(r, 50));
+    await ask(m, "ユーザーは家計簿アプリのデータベースにSQLiteを使いたい");
+    expect(embedded.length).toBe(n + 2);
+  });
+
+  it("leaves out runs from external chats and deleted conversations, and drafts that arrive after sending", async () => {
+    const { stores, hub, m } = await ready();
+    const line: MessageAuthor = { type: "channel", pluginId: "line", channelId: "c", senderId: "x", name: "LINE" };
+    await stores.messages.append([msg("s-alice", "r2", "user", "旅行の行き先は箱根にしよう", 5, { author: line })]);
+    hub.publish({ sessionId: "s-alice", agentId: "alice", event: { type: "run.completed", runId: "r2", usage: emptyUsage() } });
+    await new Promise((r) => setTimeout(r, 20));
+    await m.idle();
+    expect(await ask(m, "要約：旅行の行き先は箱根にしよう")).toBeUndefined();
+
+    m.turn.draft({ agentId: "bob", sessionId: "s-bob", text: "要約：私は家計簿アプリのデータベースにSQLiteを使いたい" });
+    await new Promise((r) => setTimeout(r, 50));
+    // 探した後で会話が消えた
+    await stores.sessions.delete("s-alice");
+    const out = await ask(m, "要約：私は家計簿アプリのデータベースにSQLiteを使いたい");
+    expect(out ?? "").not.toContain("[r1]");
+
+    embedded = [];
+    m.turn.draft({ agentId: "bob", sessionId: "s-bob", text: "要約：私は家計簿アプリのデータベースにSQLiteを使いたい" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(embedded).toEqual([]);
+    // 別の文なら探す
+    m.turn.draft({ agentId: "bob", sessionId: "s-bob", text: "まったく別の話題について" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(embedded).toHaveLength(1);
+  });
+
+  it("measures text difference", () => {
+    expect(textDiff("abc", "abc")).toBe(0);
+    expect(textDiff("abcd", "abce")).toBe(0.25);
+    expect(textDiff("", "a")).toBe(1);
   });
 });

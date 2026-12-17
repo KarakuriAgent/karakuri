@@ -49,6 +49,7 @@ export interface ConversationProps {
     disabled?: boolean;
     allowImages: boolean;
     placeholder?: string;
+    onDraft?(text: string): void;
   };
 }
 

@@ -34,6 +34,7 @@ export function Composer({
   promptProviders = [],
   insertion,
   attached = [],
+  onDraft,
 }: {
   onSend(input: UserInput): void;
   onStop(): void;
@@ -54,6 +55,8 @@ export function Composer({
   insertion?: { text: string };
   /** 発言に添えるもの */
   attached?: { id: string; name: string; text: string; remove(): void }[];
+  /** 入力が止まったときの下書き。送信より前に過去の記録を探しておくため */
+  onDraft?(text: string): void;
 }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Img[]>([]);
@@ -62,6 +65,22 @@ export function Composer({
   const { toast } = useApp();
   const ta = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  /** 日本語入力の変換中。変換中の文字は下書きとして送らない */
+  const [composing, setComposing] = useState(false);
+  const drafted = useRef("");
+  // 親が描き直すたびに関数が変わっても、待ち時間を数え直さない
+  const draftRef = useRef(onDraft);
+  draftRef.current = onDraft;
+
+  useEffect(() => {
+    const t = text.trim();
+    if (!draftRef.current || composing || question || t.length < 2 || t === drafted.current) return;
+    const timer = setTimeout(() => {
+      drafted.current = t;
+      draftRef.current?.(t);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [text, composing, !!question]);
 
   useEffect(() => {
     const el = ta.current;
@@ -93,6 +112,8 @@ export function Composer({
   const submit = () => {
     if (!canSend) return;
     onSend({ text: text.trim(), images: images.length ? images : undefined });
+    // 同じ文をまた書いたときも、下書きを送る
+    drafted.current = "";
     setText("");
     setImages([]);
   };
@@ -206,6 +227,8 @@ export function Composer({
           disabled={disabled}
           placeholder={question ? "例：実行すると何が変わる？" : (placeholder ?? "メッセージを入力")}
           onChange={(e) => setText(e.target.value)}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
           onKeyDown={(e) => {
             // 日本語入力の変換確定の Enter では送信しない
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {

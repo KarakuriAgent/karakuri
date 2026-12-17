@@ -96,6 +96,7 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
           sendWhileRunning: true,
           allowImages: !!model?.input.includes("image"),
           placeholder: `${bot.name} にメッセージを送信`,
+          onDraft: (text) => void api.draftBot(botId, text).catch(() => undefined),
         }}
       />
       {panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}

@@ -1,6 +1,6 @@
 import { notFound } from "../domain/errors.js";
 import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type RunEvent, type Session, type UserInput } from "../domain/types.js";
-import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores, ToolResultMeta } from "../ports/index.js";
+import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores, ToolResultMeta, TurnRecall } from "../ports/index.js";
 import { visibleHistory } from "./context-window.js";
 import { defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage } from "./message-format.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
@@ -14,7 +14,12 @@ export interface RunExecutorDeps {
   ids: IdGenerator;
   clock: Clock;
   logger: Logger;
+  /** 長期記憶。ユーザーの発言に過去の記録を添える */
+  recall?: TurnRecall;
 }
+
+/** 記録を探すのを待つ上限。超えたら添えずに始める（返信を待たせない） */
+const RECALL_WAIT_MS = 1_000;
 
 export interface StartedRun {
   runId: string;
@@ -92,6 +97,8 @@ export interface RunStartRequest {
     needed(p: PreparedRun, inputText: string): boolean;
     run(signal: AbortSignal, prepare: () => Promise<PreparedRun>): Promise<void>;
   };
+  /** 本人以外が発端の実行。履歴に添えてある過去の記録を見せない */
+  fromOutsider?: boolean;
   /** steer した入力が会話に入ったとき。戻り値を履歴に保存する */
   onInputConsumed?(inputId: string): Promise<{ input: UserInput; receivedAt: string } | undefined>;
 }
@@ -136,8 +143,8 @@ export class RunExecutor {
     const channel = runs.acquire(sessionId, agent.id, runId); // 実行中なら busy を投げる
 
     try {
-      const prepared = await this.prepare({ ...req, sessionId });
-      const userMessage = this.userMessage(sessionId, runId, input, req.author, req.receivedAt);
+      const [prepared, recall] = await Promise.all([this.prepare({ ...req, sessionId }), this.recallFor(req)]);
+      const userMessage = { ...this.userMessage(sessionId, runId, input, req.author, req.receivedAt), ...(recall ? { recall } : {}) };
       await stores.messages.append([userMessage]);
       await stores.sessions.patch(sessionId, {
         ...(session.kind === "chat" && !session.title ? { title: input.text.slice(0, 40) } : {}),
@@ -154,6 +161,35 @@ export class RunExecutor {
       channel.publish({ type: "run.failed", runId, error: (e as Error).message });
       runs.release(sessionId, runId);
       throw e;
+    }
+  }
+
+  /** 入力中の下書きで、送信より前に過去の記録を探しておく。結果は待たない */
+  draft(agentId: string, sessionId: string, text: string): void {
+    if (text.trim()) this.d.recall?.draft({ agentId, sessionId, text });
+  }
+
+  /** ユーザー本人の発言にだけ添える。ほかの Bot や知らせ・外部チャットからのものには添えない */
+  private async recallFor(req: RunStartRequest): Promise<string | undefined> {
+    const { recall, logger } = this.d;
+    if (!recall || (req.author && req.author.type !== "user") || !req.input.text.trim()) return undefined;
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        recall.recall({ agentId: req.agent.id, sessionId: req.session.id, text: req.input.text, signal: ac.signal }),
+        new Promise<undefined>((r) => {
+          timer = setTimeout(() => {
+            ac.abort();
+            r(undefined);
+          }, RECALL_WAIT_MS);
+        }),
+      ]);
+    } catch (e) {
+      logger.warn("recall failed", { error: String(e) });
+      return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -176,7 +212,7 @@ export class RunExecutor {
     const { runs, engine } = this.d;
     const sessionId = prepared.session.id;
     let p = prepared;
-    if (req.fit?.needed(p, req.input.text)) {
+    if (req.fit?.needed(p, userMessage.recall ? `${userMessage.recall}\n${req.input.text}` : req.input.text)) {
       const ac = new AbortController();
       runs.attach(runId, { abort: () => ac.abort() });
       const again = () => this.prepare({ ...req, sessionId }, runId);
@@ -184,8 +220,8 @@ export class RunExecutor {
       if (!ac.signal.aborted) p = await again();
       if (ac.signal.aborted) return undefined;
     }
-    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt! }, p.timezone);
-    const handle = engine.start({ runId, sessionId, spec: p.spec, history: p.history.map((m) => forModel(m, p.timezone)), input: { ...req.input, text } });
+    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}) }, p.timezone);
+    const handle = engine.start({ runId, sessionId, spec: p.spec, history: p.history.map((m) => forModel(m, p.timezone, !req.fromOutsider)), input: { ...req.input, text } });
     runs.attach(runId, handle);
     return { handle, spec: p.spec };
   }

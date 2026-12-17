@@ -11,7 +11,7 @@ export const MESSAGE_FORMAT_GUIDE = [
 ].join("\n");
 
 /** ブロックとして使うタグ名。本文に現れたら無害化する */
-const BLOCK_TAGS = ["message"];
+const BLOCK_TAGS = ["message", "recall"];
 const BLOCK_TAG_RE = new RegExp(`<(?=\\s*/?\\s*(?:${BLOCK_TAGS.join("|")})(?![\\w-]))`, "gi");
 
 const escapeBody = (s: string) => s.replace(BLOCK_TAG_RE, "&lt;");
@@ -44,7 +44,7 @@ export function formatTimestamp(iso: string, timezone: string): string {
 }
 
 /** 値のない属性は書かない（後から属性を足しても、過去のメッセージの文字列を変えないため） */
-export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string }, timezone: string): string {
+export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string; recall?: string }, timezone: string): string {
   const a = m.author?.type === "agent" ? m.author : undefined;
   const e = m.author?.type === "event" ? m.author : undefined;
   const ch = m.author?.type === "channel" ? m.author : undefined;
@@ -56,14 +56,20 @@ export function renderMessage(m: { text: string; author?: MessageAuthor; receive
     ["at", formatTimestamp(m.receivedAt, timezone)],
   ];
   const head = attrs.flatMap(([k, v]) => (v === undefined ? [] : [`${k}="${escapeAttr(v)}"`])).join(" ");
-  return `<message ${head}>\n${escapeBody(m.text)}\n</message>`;
+  const message = `<message ${head}>\n${escapeBody(m.text)}\n</message>`;
+  // 添えた記録は、メッセージの前に置く。記録の中からメッセージや記録を装えないよう、本文と同じく無害化する
+  return m.recall ? `<recall>\n${escapeBody(m.recall)}\n</recall>\n${message}` : message;
 }
 
-/** 保存済みのメッセージを、モデルに渡す形にする（user 以外はそのまま） */
-export function forModel(m: ChatMessage, timezone: string): ChatMessage {
+/**
+ * 保存済みのメッセージを、モデルに渡す形にする（user 以外はそのまま）。
+ * withRecall が false なら、添えた記録を出さない（本人以外が発端の実行に、過去の記録を見せないため）
+ */
+export function forModel(m: ChatMessage, timezone: string, withRecall = true): ChatMessage {
   if (m.role !== "user") return m;
+  const recall = withRecall ? m.recall : undefined;
   return {
     ...m,
-    parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: renderMessage({ text: p.text, author: m.author, receivedAt: m.receivedAt ?? m.createdAt }, timezone) } : p)),
+    parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: renderMessage({ text: p.text, author: m.author, receivedAt: m.receivedAt ?? m.createdAt, ...(recall ? { recall } : {}) }, timezone) } : p)),
   };
 }
