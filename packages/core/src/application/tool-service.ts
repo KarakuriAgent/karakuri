@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
-import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
+import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolFile, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
 import type { Clock, Logger, RemoteSkill, ScriptResult, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
@@ -397,6 +397,13 @@ export class ToolService {
     const o = await this.d.stores.toolOutputs.get(id);
     if (!o) throw notFound("tool output", id);
     return o.text;
+  }
+
+  /** 道具が作ったファイル */
+  async file(id: string): Promise<ToolFile> {
+    const f = await this.d.stores.toolFiles.get(id);
+    if (!f) throw notFound("tool file", id);
+    return f;
   }
 
   // ── Bot に渡す道具 ─────────────────────────────────────

@@ -93,6 +93,16 @@ describe("ToolRunner", () => {
     expect(!!runner.resultMeta.get("c")?.fullOutputId).toBe(false);
   });
 
+  it("lets a tool read only files of the same conversation", async () => {
+    const stores = createMemoryStores();
+    const runner = new ToolRunner({ outputs: stores.toolOutputs, files: stores.toolFiles, ids: { next: (p) => `${p}_${Math.random()}` }, clock: { now: () => new Date() }, logger: silent }, 32_768);
+    await stores.toolFiles.save({ id: "f1", sessionId: "other", name: "x.png", mimeType: "image/png", data: new Uint8Array([1]), createdAt: "" });
+    await stores.toolFiles.save({ id: "f2", sessionId: "s", name: "y.png", mimeType: "image/png", data: new Uint8Array([2]), createdAt: "" });
+    let got: unknown[] = [];
+    await runner.wrap(spec(async (_a, c) => ((got = [await c.file?.("f1"), (await c.file?.("f2"))?.name]), text("ok")))).execute({}, ctx());
+    expect(got).toEqual([undefined, "y.png"]);
+  });
+
   it("drops images that do not fit", async () => {
     const { runner } = make(32_768);
     const image = { type: "image" as const, mimeType: "image/png", data: "x" };
@@ -148,6 +158,8 @@ describe.each([
   let faux: FauxProviderRegistration;
   let c: ReturnType<typeof createContainer>;
   let call: (method: string, path: string, body?: unknown) => Promise<{ status: number; json: any; text: string }>;
+  /** 中身をそのまま受け取る */
+  let get: (path: string) => Promise<Response>;
   let names: string[];
   let down: boolean;
   const execute = vi.fn<ToolDriver["execute"]>();
@@ -177,6 +189,7 @@ describe.each([
     c = createContainer(cfg, { stores: makeStores(), authSessions, logger: silent, toolDrivers: [basicTools(), driver] });
     const app = createApp({ config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills, approvals: c.approvals, questions: c.questions, apps: c.apps, subscriptions: c.subscriptions, schedules: c.schedules, notifications: c.notifications, hub: c.hub, logger: silent, auth: c.auth, version: "test" });
     const { token } = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3600_000);
+    get = async (path) => app.request(path, { headers: { cookie: `${SESSION_COOKIE}=${token}`, origin: ORIGIN } });
     call = async (method, path, body) => {
       const res = await app.request(path, {
         method,
@@ -307,6 +320,31 @@ describe.each([
       await call("POST", "/v1/bots/alice/chat/reset");
       expect((await call("GET", url)).status).toBe(404);
     }
+  });
+
+  it("keeps files a tool made apart from the conversation, and tells the model only their IDs", async () => {
+    await bind([{ providerId: "svc", include: ["echo"] }]);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    execute.mockResolvedValue({ ...text("作りました"), files: [{ name: "a.png", mimeType: "image/png", data: png }, { name: "b.svg", mimeType: "image/svg+xml", data: new TextEncoder().encode("<svg/>") }] });
+    let seen = "";
+    faux.setResponses([use("svc__echo"), (ctx: any) => ((seen = JSON.stringify(ctx.messages)), fauxAssistantMessage("済み"))]);
+    const part = (await say("画像")).at(-2).parts[0];
+    expect(part.files).toEqual([
+      { id: expect.any(String), name: "a.png", mimeType: "image/png" },
+      { id: expect.any(String), name: "b.svg", mimeType: "image/svg+xml" },
+    ]);
+    expect(seen).toContain(`a.png をユーザーに見せました（ID: ${part.files[0].id}）`);
+    expect(seen).not.toContain("svg/>");
+
+    const img = await get(`/v1/tool-files/${part.files[0].id}`);
+    expect(img.headers.get("content-type")).toBe("image/png");
+    expect(img.headers.get("content-disposition")).toMatch(/^inline/);
+    expect(new Uint8Array(await img.arrayBuffer())).toEqual(png);
+    expect((await get(`/v1/tool-files/${part.files[0].id}?download`)).headers.get("content-disposition")).toMatch(/^attachment/);
+    // 画像でないものは、その場では開かせない
+    expect((await get(`/v1/tool-files/${part.files[1].id}`)).headers.get("content-type")).toBe("application/octet-stream");
+    await call("POST", "/v1/bots/alice/chat/reset");
+    expect((await get(`/v1/tool-files/${part.files[0].id}`)).status).toBe(404);
   });
 
   it("gives identical tool definitions regardless of selection order", async () => {

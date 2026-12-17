@@ -43,6 +43,7 @@ import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools, scheduleTools } from "@karakuri/tools-basic";
 import { commandTools } from "@karakuri/tools-command";
+import { imageTools } from "@karakuri/tools-image";
 import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
 import { webTools } from "@karakuri/tools-web";
 import { OidcAuth } from "./auth/oidc.js";
@@ -111,7 +112,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const tools = new ToolService({
     stores,
     skills,
-    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), scheduleTools({ service: () => schedules }), webTools(), mcpHttpTools(), mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
+    drivers: o.toolDrivers ?? [basicTools({ timezone: async () => (await stores.settings.get()).timezone }), scheduleTools({ service: () => schedules }), webTools(), imageTools(), mcpHttpTools(), mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }), commandTools({ protectedPaths: protectedPaths(cfg), skillsDir: skillRoot })],
     clock: systemClock,
     logger,
     // subscriptions・remoteTasks・schedules は、この後で作る

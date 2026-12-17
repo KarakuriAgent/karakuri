@@ -1,4 +1,4 @@
-import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, Schedule, ScheduleRepo, ScheduleRun, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
+import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, Repository, Schedule, ScheduleRepo, ScheduleRun, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolFile, ToolFileRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
 
 import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS, MAX_SCHEDULE_RUNS } from "@karakuri/core";
 
@@ -65,6 +65,20 @@ class MemorySessionRepo extends MemoryRepo<Session> implements SessionRepo {
   }
 }
 
+class MemoryToolFileRepo implements ToolFileRepo {
+  private readonly items = new Map<string, ToolFile>();
+  async save(f: ToolFile) {
+    this.items.set(f.id, clone(f));
+  }
+  async get(id: string) {
+    const v = this.items.get(id);
+    return v ? clone(v) : null;
+  }
+  deleteBySession(sessionId: string) {
+    for (const f of [...this.items.values()]) if (f.sessionId === sessionId) this.items.delete(f.id);
+  }
+}
+
 class MemoryToolOutputRepo implements ToolOutputRepo {
   private readonly items = new Map<string, ToolOutput>();
   async save(o: ToolOutput) {
@@ -128,6 +142,7 @@ class MemoryMessageRepo implements MessageRepo {
   constructor(
     private readonly outputs: MemoryToolOutputRepo,
     private readonly approvals: MemoryApprovalRepo,
+    private readonly files: MemoryToolFileRepo,
     private readonly appViews: MemoryAppViewRepo,
   ) {}
   private readonly items: ChatMessage[] = [];
@@ -153,6 +168,7 @@ class MemoryMessageRepo implements MessageRepo {
   async deleteBySession(sessionId: string) {
     for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i]!.sessionId === sessionId) this.items.splice(i, 1);
     this.outputs.deleteBySession(sessionId);
+    this.files.deleteBySession(sessionId);
     this.approvals.deleteBySession(sessionId);
   }
 }
@@ -242,6 +258,7 @@ export function createMemoryStores(): Stores {
   void groups.upsert({ id: MAIN_GROUP_ID, name: "メイン", order: 0, createdAt: new Date().toISOString() });
   const sessions = new MemorySessionRepo();
   const toolOutputs = new MemoryToolOutputRepo();
+  const toolFiles = new MemoryToolFileRepo();
   const approvals = new MemoryApprovalRepo();
   const appViews = new MemoryAppViewRepo();
   return {
@@ -255,11 +272,12 @@ export function createMemoryStores(): Stores {
     pushDevices: new MemoryRepo(),
     schedules: new MemoryScheduleRepo(),
     toolOutputs,
+    toolFiles,
     appViews,
     approvals,
     sessions,
     memory: new MemoryBotMemoryRepo(sessions),
-    messages: new MemoryMessageRepo(toolOutputs, approvals, appViews),
+    messages: new MemoryMessageRepo(toolOutputs, approvals, toolFiles, appViews),
     inbox: new MemoryInboxRepo(),
     settings: new MemorySettingsRepo(),
     secrets: new MemorySecretStore(),

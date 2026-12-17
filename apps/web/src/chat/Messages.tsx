@@ -6,6 +6,7 @@ import type { ChatMessage } from "../lib/api";
 import { AgentMessage, EventMessage, SentToAgent } from "../bots/AgentCards";
 import { SavedSchedule } from "../bots/SchedulesPanel";
 import { AppView, ToolCard } from "./ToolCard";
+import { ToolFiles } from "./ToolFiles";
 import type { ToolCallView } from "./toolCalls";
 import type { Draft } from "./useRunView";
 import { cx } from "../components/ui";
@@ -120,6 +121,7 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
       <Fragment key={i}>
         <ToolCard call={c} />
         {c.appId && <AppView id={c.appId} />}
+        {c.files && c.files.length > 0 && <ToolFiles files={c.files} />}
         {c.name === "save_schedule" && c.status === "done" && c.content && <SavedSchedule result={textOf(c.content)} />}
       </Fragment>
     ) : (

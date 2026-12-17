@@ -18,6 +18,7 @@
     "@karakuri/store-sqlite": "workspace:*",
     "@karakuri/tools-basic": "workspace:*",
     "@karakuri/tools-command": "workspace:*",
+    "@karakuri/tools-image": "workspace:*",
     "@karakuri/tools-mcp": "workspace:*",
     "@karakuri/tools-web": "workspace:*",
     "hono": "^4.13.27",

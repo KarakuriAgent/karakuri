@@ -1,5 +1,6 @@
 // すべての道具にかける共通の包み：承認と禁止・制限時間・中断・途中経過の間引き・長い結果の切り詰め
-import type { AppViewRepo, Clock, IdGenerator, Logger, ToolContext, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
+import type { ToolFileRef } from "../domain/types.js";
+import type { AppViewRepo, Clock, IdGenerator, Logger, ToolContext, ToolFileRepo, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
 import { stopwatch } from "../util/stopwatch.js";
 import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
 import type { Interact, Interaction } from "./interactions.js";
@@ -19,6 +20,9 @@ const MARKER_TOKENS = 100;
 const MAX_SAVED_CHARS = 1_000_000;
 const UPDATE_CHARS = 2_000;
 const UPDATE_INTERVAL_MS = 1_000;
+/** 道具が作るファイルの上限。1 回の呼び出しにつき */
+const MAX_FILES = 4;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
@@ -55,6 +59,8 @@ export interface ToolRunnerDeps {
   outputs: ToolOutputRepo;
   /** サーバーが用意した画面の置き場所。なければ出さない */
   apps?: { repo: AppViewRepo; agentId: string };
+  /** 道具が作ったファイルの置き場所。なければ捨てる */
+  files?: ToolFileRepo;
   ids: IdGenerator;
   clock: Clock;
   logger: Logger;
@@ -89,13 +95,53 @@ export class ToolRunner {
           const g = await this.gate?.(spec, args, ctx);
           if (g?.mark) this.resultMeta.set(ctx.callId, { approval: g.mark });
           // 承認を待つ時間は、制限時間に含めない
-          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow(), approvedByUser: g?.mark?.status === "approved" }, this.interact?.(spec, ctx));
+          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow(), approvedByUser: g?.mark?.status === "approved", file: this.reader(ctx.sessionId) }, this.interact?.(spec, ctx));
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
-        return this.limit(await this.show(spec, result, ctx), ctx);
+        return this.limit(await this.show(spec, await this.keep(result, ctx), ctx), ctx);
       },
     };
+  }
+
+  /** 同じ会話のファイルだけを読ませる。ID を書き換えて、ほかの会話のものを読まれないように */
+  private reader(sessionId: string): ToolContext["file"] {
+    const repo = this.d.files;
+    if (!repo) return undefined;
+    return async (id) => {
+      const f = await repo.get(id);
+      return f && f.sessionId === sessionId ? f : undefined;
+    };
+  }
+
+  /** 作ったファイルを保存し、モデルには ID だけを伝える。残せなくても、結果は渡す */
+  private async keep(r: ToolResult, ctx: ToolContext): Promise<ToolResult> {
+    const { files, ...rest } = r;
+    if (!files?.length) return rest;
+    const refs: ToolFileRef[] = [];
+    const notes: string[] = [];
+    for (const [i, f] of files.entries()) {
+      if (i >= MAX_FILES) {
+        notes.push(`[ファイル ${files.length - MAX_FILES} 個は、多すぎるため捨てました]`);
+        break;
+      }
+      if (f.data.byteLength > MAX_FILE_BYTES) {
+        notes.push(`[${f.name} は大きすぎるため、保存していません]`);
+        continue;
+      }
+      try {
+        if (!this.d.files) throw new Error("no file store");
+        const ref = { id: this.d.ids.next("file"), name: f.name, mimeType: f.mimeType };
+        await this.d.files.save({ ...ref, sessionId: ctx.sessionId, data: f.data, createdAt: this.d.clock.now().toISOString() });
+        refs.push(ref);
+        notes.push(`[${f.name} をユーザーに見せました（ID: ${ref.id}）]`);
+      } catch (e) {
+        this.d.logger.warn("tool file not saved", { callId: ctx.callId, error: String(e) });
+        notes.push(`[${f.name} は保存できませんでした]`);
+      }
+    }
+    if (refs.length) this.resultMeta.set(ctx.callId, { ...this.resultMeta.get(ctx.callId), files: refs });
+    return { ...rest, content: [...rest.content, { type: "text", text: notes.join("\n") }] };
   }
 
   /** 画面を残し、出したことをモデルに伝える。残せなくても、結果は渡す */

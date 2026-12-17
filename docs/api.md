@@ -67,6 +67,7 @@
 | POST | `/v1/apps/:id/allow` | 画面が宣言した通信先を、提供元ごとに許す |
 | POST | `/v1/apps/:id/tools` | 画面からの道具の呼び出し。`{"name","args","confirmed"?}`。確認が要るものは実行せずに `{"confirm":{…}}` を返すので、ユーザーに聞いてから `confirmed` を付けて送り直す |
 | GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |
+| GET | `/v1/tool-files/:id` | 道具が作ったファイル（生成した画像など）。ID は `toolResult` の `files[].id`。PNG・JPEG・WebP・GIF はその場で見せ、ほかと `?download` 付きは保存になる |
 
 Bot とエージェントの `tools` は `[{"providerId":"basic","include":["current_time"]}]` の形で、省略すると今の選択を保ちます。`include` に書いた道具だけが渡ります。
 

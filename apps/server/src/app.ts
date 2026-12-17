@@ -67,6 +67,8 @@ import {
 } from "@karakuri/core";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
 
+const INLINE_IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
 export interface AppDeps {
   config: ConfigService;
   chat: ChatService;
@@ -341,6 +343,20 @@ export function createApp(d: AppDeps) {
   app.get("/v1/tool-outputs/:id", async (c) => {
     const text = await d.tools.output(c.req.param("id"));
     return c.text(text, 200, { "x-content-type-options": "nosniff" });
+  });
+  /** 道具が作ったファイル。画像だけをその場で見せ、ほかは保存させる（SVG などで、karakuri の中でスクリプトが動かないように） */
+  app.get("/v1/tool-files/:id", async (c) => {
+    const f = await d.tools.file(c.req.param("id"));
+    const inline = INLINE_IMAGES.has(f.mimeType) && c.req.query("download") === undefined;
+    const name = encodeURIComponent(f.name);
+    return c.body(Buffer.from(f.data), 200, {
+      "content-type": inline ? f.mimeType : "application/octet-stream",
+      "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+      "content-security-policy": "default-src 'none'; sandbox",
+      "x-content-type-options": "nosniff",
+      // 中身は変わらない
+      "cache-control": "private, max-age=31536000, immutable",
+    });
   });
 
   // ── apps（サーバーが用意した画面） ────────────────────

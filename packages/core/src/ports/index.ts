@@ -35,6 +35,8 @@ import type { AppView, AppViewData,
   ToolLogin,
   ToolLogLine,
   ToolOutput,
+  ToolFile,
+  ToolFileRef,
   ToolPrompt,
   ToolPromptResult,
   ToolProviderConfig,
@@ -106,6 +108,8 @@ export interface ToolResultMeta {
   fullOutputId?: string;
   /** サーバーが用意した画面の ID */
   appId?: string;
+  /** 道具が作ったファイル */
+  files?: ToolFileRef[];
   approval?: ApprovalMark;
 }
 
@@ -137,6 +141,8 @@ export interface ToolContext {
   generate?(r: ModelRequest, signal?: AbortSignal): Promise<ModelReply | undefined>;
   /** この呼び出しを、ユーザーが承認のカードで許可した */
   approvedByUser?: boolean;
+  /** 道具が作ったファイルを読む。同じ会話のものだけ。なければ undefined */
+  file?(id: string): Promise<ToolFile | undefined>;
   /** 続きを裏で待ってもらう。ref は ToolDriver.tasks に渡す番号。戻り値を、そのまま道具の結果にする */
   later?(task: { ref: string; expiresAt?: string }): Promise<ToolResult>;
 }
@@ -147,6 +153,8 @@ export interface ToolResult {
   isError?: boolean;
   /** サーバーが用意した画面。モデルには渡さない */
   app?: AppViewData;
+  /** ユーザーに見せるファイル（生成した画像など）。モデルには渡さず、保存した ID だけを伝える */
+  files?: { name: string; mimeType: string; data: Uint8Array }[];
 }
 
 export interface RunHooks {
@@ -477,6 +485,12 @@ export interface ToolOutputRepo {
   get(id: string): Promise<ToolOutput | null>;
 }
 
+/** 会話を消すと、一緒に消える */
+export interface ToolFileRepo {
+  save(file: ToolFile): Promise<void>;
+  get(id: string): Promise<ToolFile | null>;
+}
+
 export const MAX_SCHEDULE_RUNS = 50;
 
 export interface ScheduleRepo extends Repository<Schedule> {
@@ -513,7 +527,7 @@ export interface MessageRepo {
   listBySession(sessionId: string): Promise<ChatMessage[]>;
   /** 新しい方から limit 件（返す並びは古い順）。before はその ID より前。before が無ければ null */
   page(sessionId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean } | null>;
-  /** 切り詰めた結果の全文（ToolOutput）と承認の記録も一緒に消す */
+  /** 切り詰めた結果の全文（ToolOutput）・道具が作ったファイル・承認の記録も一緒に消す */
   deleteBySession(sessionId: string): Promise<void>;
 }
 
@@ -545,6 +559,7 @@ export interface Stores {
   /** 消すと、記録も消える */
   schedules: ScheduleRepo;
   toolOutputs: ToolOutputRepo;
+  toolFiles: ToolFileRepo;
   appViews: AppViewRepo;
   approvals: ToolApprovalRepo;
   settings: SettingsRepo;

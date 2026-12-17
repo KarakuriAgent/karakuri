@@ -473,7 +473,7 @@ export type Part =
   | { type: "image"; mimeType: string; data: string }
   | { type: "thinking"; text: string }
   | { type: "toolCall"; callId: string; name: string; args: unknown }
-  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string; /** サーバーが用意した画面（モデルには渡していない） */ appId?: string; /** 決まりによる扱い */ approval?: ApprovalMark };
+  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string; /** サーバーが用意した画面（モデルには渡していない） */ appId?: string; /** 道具が作ったファイル（画像など）。中身は ToolFile にある */ files?: ToolFileRef[]; /** 決まりによる扱い */ approval?: ApprovalMark };
 
 export interface Usage {
   input: number;
@@ -624,6 +624,17 @@ export interface ToolOutput {
   text: string;
   createdAt: string;
 }
+
+/** 道具が作ったファイル（生成した画像など）。会話の履歴を重くしないよう、別に置く */
+export interface ToolFile {
+  id: string;
+  sessionId: string;
+  name: string;
+  mimeType: string;
+  data: Uint8Array;
+  createdAt: string;
+}
+export type ToolFileRef = Pick<ToolFile, "id" | "name" | "mimeType">;
 
 // ── 実行イベント ────────────────────────────────────────────
 

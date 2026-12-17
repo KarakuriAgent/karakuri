@@ -29,6 +29,8 @@ import type {
   ToolApproval,
   ToolApprovalRepo,
   ToolOutput,
+  ToolFile,
+  ToolFileRepo,
   AppView,
   AppViewRepo,
   ToolOutputRepo,
@@ -114,6 +116,11 @@ const MIGRATIONS: string[] = [
   // 通知を受け取る端末
   `
   CREATE TABLE push_devices (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  `,
+  // 道具が作ったファイル（生成した画像など）
+  `
+  CREATE TABLE tool_files (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, name TEXT NOT NULL, mime_type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL);
+  CREATE INDEX tool_files_session ON tool_files(session_id);
   `,
 ];
 
@@ -272,6 +279,7 @@ class SqliteMessageRepo implements MessageRepo {
     try {
       this.db.prepare("DELETE FROM messages WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM tool_outputs WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM tool_files WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM app_views WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM tool_approvals WHERE session_id = ?").run(sessionId);
       this.db.exec("COMMIT");
@@ -301,6 +309,17 @@ class SqliteToolOutputRepo implements ToolOutputRepo {
   async get(id: string): Promise<ToolOutput | null> {
     const r = this.db.prepare("SELECT id, session_id AS sessionId, text, created_at AS createdAt FROM tool_outputs WHERE id = ?").get(id);
     return r ? ({ ...r } as unknown as ToolOutput) : null;
+  }
+}
+
+class SqliteToolFileRepo implements ToolFileRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  async save(f: ToolFile): Promise<void> {
+    this.db.prepare("INSERT INTO tool_files(id, session_id, name, mime_type, data, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(f.id, f.sessionId, f.name, f.mimeType, f.data, f.createdAt);
+  }
+  async get(id: string): Promise<ToolFile | null> {
+    const r = this.db.prepare("SELECT id, session_id AS sessionId, name, mime_type AS mimeType, data, created_at AS createdAt FROM tool_files WHERE id = ?").get(id);
+    return r ? ({ ...r } as unknown as ToolFile) : null;
   }
 }
 
@@ -466,6 +485,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     pushDevices: new DocRepo<PushDevice>(db, "push_devices"),
     schedules: new SqliteScheduleRepo(db),
     toolOutputs: new SqliteToolOutputRepo(db),
+    toolFiles: new SqliteToolFileRepo(db),
     appViews: new SqliteAppViewRepo(db),
     approvals: new SqliteApprovalRepo(db),
     sessions: new SqliteSessionRepo(db),
