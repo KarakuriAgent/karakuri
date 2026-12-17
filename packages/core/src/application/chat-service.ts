@@ -1,6 +1,7 @@
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { AgentProfile, ChatMessage, Session, UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, Stores } from "../ports/index.js";
+import type { EventHub } from "./event-hub.js";
 import type { RunExecutor, StartedRun } from "./run-executor.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
 
@@ -10,6 +11,8 @@ export interface ChatServiceDeps {
   runs: RunRegistry;
   ids: IdGenerator;
   clock: Clock;
+  /** 消したことを知らせる（長期記憶の索引から消すため） */
+  hub?: EventHub;
 }
 
 /** 話題ごとに作るチャット。相手は常にチャット用エージェント（Bot Chat は BotService） */
@@ -44,10 +47,11 @@ export class ChatService {
   }
 
   async deleteSession(id: string): Promise<void> {
-    await this.getSession(id);
+    const s = await this.getSession(id);
     this.d.runs.abort(id);
     await this.d.stores.messages.deleteBySession(id);
     await this.d.stores.sessions.delete(id);
+    this.d.hub?.publish({ agentId: s.agentId, event: { type: "session.deleted", sessionId: id } });
   }
 
   async listMessages(sessionId: string): Promise<ChatMessage[]> {

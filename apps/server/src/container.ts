@@ -38,6 +38,7 @@ import {
   type ToolDriver,
 } from "@karakuri/core";
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
+import { longTermMemory, type LongTermMemory } from "@karakuri/memory-longterm";
 import type { PluginManager } from "@karakuri/plugins";
 import { webPush } from "@karakuri/push-web";
 import { FsSkillStore } from "@karakuri/skills-fs";
@@ -60,6 +61,8 @@ export interface Container {
   chat: ChatService;
   bots: BotService;
   memory: MemoryService;
+  /** 長期記憶（過去の会話の索引と、それを探す道具） */
+  longTerm: LongTermMemory;
   tools: ToolService;
   skills: SkillService;
   apps: AppViewService;
@@ -96,9 +99,12 @@ export interface ContainerOverrides {
   hookProviders?: HookProvider[];
 }
 
+/** 長期記憶の索引。本体の DB とは分ける（索引なので、消しても会話から作り直せる） */
+export const memoryDbPath = (cfg: ServerConfig) => (cfg.dbPath === ":memory:" ? ":memory:" : resolve(cfg.dataDir, "memory.db"));
+
 /** コマンドから常に隠す場所。ソースも、書き換えられると次の起動で囲いの外のコードとして動くため */
 export function protectedPaths(cfg: ServerConfig, extra: string[] = []): string[] {
-  const db = cfg.dbPath === ":memory:" ? [] : ["", "-wal", "-shm", "-journal"].map((x) => resolve(cfg.dbPath + x));
+  const db = cfg.dbPath === ":memory:" ? [] : [cfg.dbPath, memoryDbPath(cfg)].flatMap((f) => ["", "-wal", "-shm", "-journal"].map((x) => resolve(f + x)));
   // スキルを選んだ Bot では、dataDir は skills を除く中身に分かれる。鍵・mcp.json・プラグイン関連は、まだなくても必ず入れる
   return [
     ...new Set([
@@ -126,6 +132,15 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const skillRoot = resolve(skillsDir(cfg.dataDir));
   const skills = new SkillService({ store: new FsSkillStore(skillRoot), stores, logger });
   const pluginDrivers = o.plugins?.toolDrivers() ?? [];
+  // hub と bots は、この後で作る
+  const longTerm = longTermMemory({
+    stores,
+    dbPath: memoryDbPath(cfg),
+    logger,
+    clock: systemClock,
+    origin: (id) => bots.origin(id),
+    subscribe: (signal) => hub.subscribe(signal),
+  });
   const baseDrivers = o.toolDrivers ?? [
     basicTools({ timezone: async () => (await stores.settings.get()).timezone }),
     scheduleTools({ service: () => schedules }),
@@ -134,6 +149,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     mcpHttpTools(),
     mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }),
     commandTools({ protectedPaths: () => protectedPaths(cfg, o.plugins?.protectedPaths() ?? []), skillsDir: skillRoot }),
+    longTerm.driver,
   ];
   const tools = new ToolService({
     stores,
@@ -195,7 +211,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   });
   const executor = new RunExecutor({ ...common, engine, specBuilder });
   const memory = new MemoryService({ ...common, engine, hub });
-  const chat = new ChatService({ ...common, executor });
+  const chat = new ChatService({ ...common, executor, hub });
   const bots = new BotService({ ...common, engine, executor, memory, hub, tools, notifications });
   const subscriptions = new SubscriptionService({ stores, tools, deliver: (id, author, uri) => bots.deliver(id, author, uri), ids: randomIds, clock: systemClock, logger });
   const remoteTasks = new RemoteTaskService({ stores, tools, interactions, deliver: (id, author, text) => bots.deliverResult(id, author, text), ids: randomIds, clock: systemClock, logger });
@@ -243,5 +259,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     stores,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, longTerm, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, auth };
 }

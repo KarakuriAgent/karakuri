@@ -12,6 +12,7 @@
     "@hono/node-server": "^2.1.13",
     "@karakuri/core": "workspace:*",
     "@karakuri/engine-pi": "workspace:*",
+    "@karakuri/memory-longterm": "workspace:*",
     "@karakuri/plugin-sdk": "workspace:*",
     "@karakuri/plugins": "workspace:*",
     "@karakuri/push-web": "workspace:*",

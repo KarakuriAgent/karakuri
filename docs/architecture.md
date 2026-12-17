@@ -14,6 +14,7 @@ packages/
   tools-mcp/     MCP サーバーへの接続
   tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行。macOS のみ）
   skills-fs/     スキル（手順書）をフォルダから読み書きする
+  memory-longterm/ 長期記憶（過去の会話の索引と、それを探す道具。索引は memory.db）
   push-web/      端末への通知（Web Push）
   plugin-sdk/    外部プラグイン向けの公開型定義・ヘルパー・UI ブリッジ
   plugins/       外部プラグインの探索・検証・ライフサイクル・スコープ分離管理
@@ -26,7 +27,7 @@ apps/
 
 ## 依存の向き
 
-依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs | push-web | plugins) → core` の一方向だけです。
+依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs | memory-longterm | push-web | plugins) → core` の一方向だけです。
 
 - `packages/core` は `pi-agent-core` や `pi-ai` を import しません
 - 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
@@ -53,6 +54,7 @@ apps/
 ## 関連する設計ドキュメント
 
 - [docs/bot-memory.md](bot-memory.md) — 構造化メッセージ・思考の設定・会話の切り詰めと中期記憶
+- [docs/long-term-memory.md](long-term-memory.md) — 長期記憶（過去の会話の索引・検索・今後の取り込みと整理）
 - [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計
 - [docs/tools.md](tools.md) — 道具（ツール）の設計
 - [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計

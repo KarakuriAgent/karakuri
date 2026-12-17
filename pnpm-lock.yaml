@@ -190,6 +190,9 @@ importers:
       '@karakuri/engine-pi':
         specifier: workspace:*
         version: link:../../packages/engine-pi
+      '@karakuri/memory-longterm':
+        specifier: workspace:*
+        version: link:../../packages/memory-longterm
       '@karakuri/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -309,6 +312,16 @@ importers:
       '@mariozechner/pi-ai':
         specifier: 0.73.1
         version: 0.73.1(@opentelemetry/api@1.9.1)(ws@8.23.2)(zod@4.6.7)
+
+  packages/memory-longterm:
+    dependencies:
+      '@karakuri/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@karakuri/store-memory':
+        specifier: workspace:*
+        version: link:../store-memory
 
   packages/plugin-sdk:
     dependencies:

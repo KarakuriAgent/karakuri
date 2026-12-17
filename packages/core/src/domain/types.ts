@@ -711,6 +711,8 @@ export type ServerEvent =
   | { agentId: string; event: { type: "inbox.updated"; item: InboxItem } }
   | { agentId: string; event: { type: "bot.state"; state: BotState } }
   | { agentId: string; event: { type: "chat.reset"; sessionId: string } }
+  /** 会話（話題ごとのチャットか、Bot の削除に伴う Bot Chat）を消した */
+  | { agentId: string; event: { type: "session.deleted"; sessionId: string } }
   | { agentId: string; event: { type: "memory.updating" } }
   | { agentId: string; event: { type: "memory.updated"; revisionId?: string } }
   | { agentId: string; event: { type: "memory.failed"; error: string } };

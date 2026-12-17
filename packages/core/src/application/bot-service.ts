@@ -112,6 +112,7 @@ export class BotService {
       if (chat) {
         await this.d.stores.messages.deleteBySession(chat.id);
         await this.d.stores.sessions.delete(chat.id);
+        this.d.hub.publish({ agentId: id, event: { type: "session.deleted", sessionId: chat.id } });
       }
       await this.d.stores.inbox.deleteByAgent(id);
       await this.d.memory.deleteAll(id);
@@ -294,10 +295,16 @@ export class BotService {
 
   /** 予定や外からの知らせ・外部チャット窓口をきっかけに動いていて、ユーザーが関わっていないか。ほかの Bot からの依頼は、発端までたどる */
   async unattended(botId: string): Promise<boolean> {
+    if (this.active.get(botId)?.joined) return false;
+    const type = (await this.origin(botId))?.type;
+    return type === "event" || type === "channel";
+  }
+
+  /** 今の実行のきっかけ（連鎖のはじめの相手）。実行中でなければ undefined */
+  async origin(botId: string): Promise<MessageAuthor | undefined> {
     const a = this.active.get(botId);
-    if (!a || a.joined) return false;
-    const origin = ((await this.d.stores.inbox.get(a.item.chainId)) ?? a.item).author.type;
-    return origin === "event" || origin === "channel";
+    if (!a) return undefined;
+    return ((await this.d.stores.inbox.get(a.item.chainId)) ?? a.item).author;
   }
 
   private async enqueue(botId: string, author: EventAuthor, text: string, id = this.d.ids.next("inb")): Promise<void> {

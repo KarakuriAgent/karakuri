@@ -31,6 +31,7 @@ const c = createContainer(cfg, { stores, authSessions, logger, plugins });
 
 c.auth.startPurge();
 await c.seeder.run(cfg.localProviders);
+c.longTerm.start();
 await c.tools.registerSystem();
 void c.tools.refreshAll();
 await c.approvals.recover(); // 順番待ちを再開する前に
@@ -81,6 +82,7 @@ const shutdown = () => {
   const closed = Promise.allSettled([
     plugins.stopAll().catch((e) => logger.warn("plugins stop failed", { error: String(e) })),
     c.tools.closeAll().catch((e) => logger.warn("tools close failed", { error: String(e) })),
+    c.longTerm.stop().catch((e) => logger.warn("long-term memory stop failed", { error: String(e) })),
   ]);
   server.close(() => void closed.then(() => process.exit(0)));
   setTimeout(() => process.exit(0), 5000).unref();
