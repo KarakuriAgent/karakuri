@@ -1,6 +1,6 @@
 # 設計：スマホへの通知
 
-状態：実装済み。確認は、自動テスト（保存先は SQLite とインメモリの両方）と、決まった答えを返す模擬モデル・PC の Chromium・Google の配送サーバーをつないだ実際の画面で行った。**iPhone と Android の実機では試していない。** 2026-12-17。対象は [#20](https://github.com/KarakuriAgent/karakuri/issues/20)。土台は [docs/bot-ui.md の 5 章](bot-ui.md#5-新着と状態)（新着）と [docs/tool-approval.md](tool-approval.md)（承認）
+状態：実装済み。確認は、自動テスト（保存先は SQLite とインメモリの両方）と、決まった答えを返す模擬モデル・PC の Chromium・Google の配送サーバーをつないだ実際の画面で行った。スマホ（iPhone 以外）の実機でも、通知が届き、押すと会話が開くことを確かめた。**iPhone では試していない。** 2026-12-17。対象は [#20](https://github.com/KarakuriAgent/karakuri/issues/20)。土台は [docs/bot-ui.md の 5 章](bot-ui.md#5-新着と状態)（新着）と [docs/tool-approval.md](tool-approval.md)（承認）
 
 ## 1. 目的と範囲
 
@@ -165,7 +165,7 @@ notify?: boolean;
 1. core：`NotificationService`、`notify`、保存（SQLite とインメモリ）、API
 2. 画面：manifest・アイコン・`sw.js`・登録・「見た」の送信、設定の「通知」、編集画面の「通知する」
 3. README と docs（api・architecture・setup・schedule・bot-ui）の更新
-4. スマホの実機で、予定・承認・失敗を通しで試す（まだ）。iPhone を使うことになったら、アプリを閉じた状態・裏にある状態・開いている状態のそれぞれから、目的の会話が開くかを見る。駄目なら 6 章の開き方を見直す
+4. スマホの実機で試す（届くことと、押すと会話が開くことは確認済み）。iPhone を使うことになったら、アプリを閉じた状態・裏にある状態・開いている状態のそれぞれから、目的の会話が開くかを見る。駄目なら 6 章の開き方を見直す
 
 ## 10. テスト
 
