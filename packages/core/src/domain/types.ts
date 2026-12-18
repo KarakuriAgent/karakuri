@@ -304,6 +304,8 @@ export interface VoiceModelSummary {
   id: string;
   name: string;
   sampleRate?: number;
+  architecture?: string;
+  version?: string;
 }
 
 export interface VoiceStatus {
@@ -325,6 +327,8 @@ export interface VoiceStatus {
     instructions: boolean;
     speed: boolean;
     keywords: boolean;
+    /** 選択中の TTS モデルが Irodori-TTS v5 の表現タグ（`[...]`・`<soft>` 等）に対応しているか */
+    irodoriV5Tags?: boolean;
   };
   error?: string;
 }

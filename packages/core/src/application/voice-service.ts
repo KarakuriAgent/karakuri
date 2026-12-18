@@ -22,6 +22,14 @@ import type { ApprovalService } from "./approval-service.js";
 import type { BotService } from "./bot-service.js";
 import type { ChatService } from "./chat-service.js";
 import type { EventHub } from "./event-hub.js";
+import {
+  applyIrodoriTurnState,
+  createIrodoriTurnState,
+  isIrodoriV5Probe,
+  sanitizeIrodoriSpeechText,
+  stripIrodoriTags,
+  type IrodoriTurnState,
+} from "./irodori-tags.js";
 import type { QuestionService } from "./question-service.js";
 
 const DEFAULT_SPEECH_URL = "http://127.0.0.1:8080";
@@ -118,9 +126,12 @@ class OutputPcmResampler {
   }
 }
 
+const CLOSING_SCOPED_TAG_RE = /^<\/(?:soft|whisper|slow|fast|forceful|emphasis|stress)>/i;
+const PARTIAL_CLOSING_SCOPED_TAG_RE = /^<\/(?:s(?:o(?:f(?:t)?)?|l(?:o(?:w)?)?|t(?:r(?:e(?:s(?:s)?)?)?)?)?|w(?:h(?:i(?:s(?:p(?:e(?:r)?)?)?)?)?)?|f(?:a(?:s(?:t)?)?|o(?:r(?:c(?:e(?:f(?:u(?:l)?)?)?)?)?)?)?|e(?:m(?:p(?:h(?:a(?:s(?:i(?:s)?)?)?)?)?)?)?)?$/i;
+
 /**
  * ストリーミング delta を自然な文単位に切り出すバッファ。
- * コードフェンスの途中や [[END_SESSION]] タグの途中で分割しない。
+ * コードフェンスの途中・[[END_SESSION]] タグ・Irodori v5 タグ（[...] / <tag>...</tag>）の途中で分割しない。
  */
 export class SpeechSentenceSplitter {
   private buf = "";
@@ -136,8 +147,8 @@ export class SpeechSentenceSplitter {
       if (fences % 2 === 1 && this.buf.length < 600) break;
 
       // 末尾に開きかけの [[END_SESSION]] がある場合は待つ
-      const openTag = this.buf.lastIndexOf("[[");
-      if (openTag >= 0 && this.buf.indexOf("]]", openTag) === -1 && this.buf.length - openTag < 20) {
+      const openEndTag = this.buf.lastIndexOf("[[");
+      if (openEndTag >= 0 && this.buf.indexOf("]]", openEndTag) === -1 && this.buf.length - openEndTag < 20) {
         break;
       }
 
@@ -160,41 +171,112 @@ export class SpeechSentenceSplitter {
     this.buf = "";
   }
 
+  private advancePastTrailingClosers(s: string, start: number): number | "wait" {
+    let end = start;
+    while (end < s.length && "」』）)】\"'".includes(s[end]!)) end++;
+    while (end < s.length) {
+      const rest = s.slice(end);
+      const closeMatch = rest.match(CLOSING_SCOPED_TAG_RE);
+      if (closeMatch) {
+        end += closeMatch[0].length;
+        continue;
+      }
+      if (rest.startsWith("<") && PARTIAL_CLOSING_SCOPED_TAG_RE.test(rest)) {
+        return "wait";
+      }
+      break;
+    }
+    return end;
+  }
+
+  private hasSpokenContent(slice: string): boolean {
+    return /[\p{L}\p{N}]/u.test(stripIrodoriTags(slice));
+  }
+
   private findCutIndex(s: string): number {
-    // 1. 明確な文末記号（。！？!? または改行）
+    // 1. 明確な文末記号（。！？!? または改行）。[... ] や <...> の内部では切らない
+    let inBracket = false;
+    let inAngle = false;
     for (let i = 0; i < s.length; i++) {
       const ch = s[i]!;
+      if (inBracket) {
+        if (ch === "]") inBracket = false;
+        continue;
+      }
+      if (inAngle) {
+        if (ch === ">") inAngle = false;
+        continue;
+      }
+      if (ch === "[" && s[i + 1] !== "[") {
+        inBracket = true;
+        continue;
+      }
+      if (ch === "<") {
+        inAngle = true;
+        continue;
+      }
+
       if (ch === "。" || ch === "！" || ch === "？") {
-        let end = i + 1;
-        while (end < s.length && "」』）)】\"'".includes(s[end]!)) end++;
-        if (end >= 4) return end;
+        const end = this.advancePastTrailingClosers(s, i + 1);
+        if (end === "wait") return -1;
+        if (end >= 4 && this.hasSpokenContent(s.slice(0, end))) return end;
       }
       if ((ch === "!" || ch === "?") && i >= 4) {
         const next = s[i + 1];
         if (next === undefined) {
           // 次の文字で連続記号（?! 等）かもしれないので、十分な長さがあるときだけ切る
-          if (s.length >= 24) return i + 1;
+          if (s.length >= 24 && this.hasSpokenContent(s.slice(0, i + 1))) return i + 1;
         } else if (next !== "!" && next !== "?") {
-          return i + 1;
+          const end = this.advancePastTrailingClosers(s, i + 1);
+          if (end === "wait") return -1;
+          if (this.hasSpokenContent(s.slice(0, end))) return end;
         }
       }
-      if (ch === "\n" && i >= 2) {
+      if (ch === "\n" && i >= 2 && this.hasSpokenContent(s.slice(0, i + 1))) {
         return i + 1;
       }
     }
 
-    // 2. 長い文は読点（、，,）で早めに切って初回発話遅延を下げる
+    // 2. 長い文は読点（、，,）で早めに切って初回発話遅延を下げる（タグ内は除外）
     if (s.length >= 52) {
-      for (let i = 24; i < s.length; i++) {
+      inBracket = false;
+      inAngle = false;
+      for (let i = 0; i < s.length; i++) {
         const ch = s[i]!;
-        if (ch === "、" || ch === "，" || (ch === "," && s[i + 1] === " ")) {
-          return i + 1;
+        if (inBracket) {
+          if (ch === "]") inBracket = false;
+          continue;
+        }
+        if (inAngle) {
+          if (ch === ">") inAngle = false;
+          continue;
+        }
+        if (ch === "[" && s[i + 1] !== "[") {
+          inBracket = true;
+          continue;
+        }
+        if (ch === "<") {
+          inAngle = true;
+          continue;
+        }
+        if (i >= 24 && (ch === "、" || ch === "，" || (ch === "," && s[i + 1] === " "))) {
+          const end = this.advancePastTrailingClosers(s, i + 1);
+          if (end === "wait") return -1;
+          if (this.hasSpokenContent(s.slice(0, end))) return end;
         }
       }
     }
 
-    // 3. 句読点なしで 140 文字を超えた場合の安全弁
+    // 3. 句読点なしで 140 文字を超えた場合の安全弁（タグの途中で切らない）
     if (s.length >= 140) {
+      // 末尾に開きかけタグがあるときはもう少し待つ（上限 220 文字）
+      const lastOpenB = s.lastIndexOf("[");
+      const lastCloseB = s.lastIndexOf("]");
+      const lastOpenA = s.lastIndexOf("<");
+      const lastCloseA = s.lastIndexOf(">");
+      if (((lastOpenB > lastCloseB) || (lastOpenA > lastCloseA)) && s.length < 220) {
+        return -1;
+      }
       const sp = s.lastIndexOf(" ", 140);
       return sp >= 60 ? sp + 1 : 140;
     }
@@ -206,12 +288,15 @@ export class SpeechSentenceSplitter {
 const END_SESSION_TAG_RE = /\[\[?\s*END_SESSION\s*\]?\]/gi;
 
 /** 音声合成に渡す前に Markdown 記法・コードブロック・制御マーカーを整形する */
-export function prepareSpeechText(raw: string): { speakText: string; endSession: boolean } {
+export function prepareSpeechText(
+  raw: string,
+  opts?: { preserveIrodoriV5Tags?: boolean; irodoriState?: IrodoriTurnState },
+): { speakText: string; displayText: string; endSession: boolean } {
   END_SESSION_TAG_RE.lastIndex = 0;
   const endSession = END_SESSION_TAG_RE.test(raw);
   let text = raw.replace(END_SESSION_TAG_RE, "");
 
-  // フェンス付きコードブロックは読み上げず短い案内にするか除去
+  // フェンス付きコードブロックは読み上げず除去
   text = text.replace(/```[\s\S]*?```/g, " ");
   // インラインコードは中身だけ残す
   text = text.replace(/`([^`]+)`/g, "$1");
@@ -226,11 +311,19 @@ export function prepareSpeechText(raw: string): { speakText: string; endSession:
   text = text.replace(/(\*\*|__|~~)/g, "");
   text = text.replace(/\s+/g, " ").trim();
 
-  // 記号しか残っていなければ発話しない
-  if (!/[\p{L}\p{N}]/u.test(text)) {
-    return { speakText: "", endSession };
+  // 状態更新は実発話テキストが空のセグメント（例: 末尾の </soft> のみ）でも反映する
+  const statefulText =
+    opts?.preserveIrodoriV5Tags && opts.irodoriState ? applyIrodoriTurnState(text, opts.irodoriState) : null;
+
+  const displayText = stripIrodoriTags(text);
+  // 記号やタグしか残っていなければ発話しない
+  if (!/[\p{L}\p{N}]/u.test(displayText)) {
+    return { speakText: "", displayText: "", endSession };
   }
-  return { speakText: text, endSession };
+  const speakText = opts?.preserveIrodoriV5Tags
+    ? (statefulText ?? sanitizeIrodoriSpeechText(text))
+    : displayText;
+  return { speakText, displayText, endSession };
 }
 
 function mergeTtsConfig(globalTts: VoiceSettings["tts"], agentVoice?: AgentVoiceConfig): VoiceSettings["tts"] {
@@ -245,8 +338,42 @@ function mergeTtsConfig(globalTts: VoiceSettings["tts"], agentVoice?: AgentVoice
 
 export class VoiceSessionService {
   private activeSessionId: string | null = null;
+  private probeCache: { baseUrl: string; connected: boolean; irodoriV5: boolean; at: number } | null = null;
 
   constructor(private readonly d: VoiceSessionServiceDeps) {}
+
+  private recordProbe(baseUrl: string, probe: { connected: boolean; models?: VoiceStatus["models"]; capabilities: VoiceStatus["capabilities"] }): boolean {
+    const irodoriV5 = isIrodoriV5Probe(probe);
+    this.probeCache = {
+      baseUrl: baseUrl.trim().replace(/\/+$/, ""),
+      connected: probe.connected,
+      irodoriV5,
+      at: this.d.clock.now().getTime(),
+    };
+    return irodoriV5;
+  }
+
+  /**
+   * 現在の音声設定が有効かつ選択中の TTS モデルが Irodori-TTS v5 かどうかを返す。
+   * 通常チャットを待たせないよう直近の probe 結果をキャッシュし、未接続時も短時間で返す。
+   */
+  async isIrodoriV5Active(): Promise<boolean> {
+    const settings = await this.d.stores.settings.get();
+    if (!settings.voice?.enabled) return false;
+    const baseUrl = ((settings.voice.baseUrl ?? DEFAULT_SPEECH_URL).trim() || DEFAULT_SPEECH_URL).replace(/\/+$/, "");
+    const now = this.d.clock.now().getTime();
+    const hit = this.probeCache;
+    if (hit && hit.baseUrl === baseUrl && now - hit.at < (hit.connected ? 30_000 : 15_000)) {
+      return hit.irodoriV5;
+    }
+    try {
+      const probe = await this.d.speech.probe(baseUrl, AbortSignal.timeout(500));
+      return this.recordProbe(baseUrl, probe);
+    } catch {
+      this.probeCache = { baseUrl, connected: false, irodoriV5: false, at: now };
+      return false;
+    }
+  }
 
   hasActiveSession(): boolean {
     return this.activeSessionId !== null;
@@ -257,6 +384,9 @@ export class VoiceSessionService {
     const voice = settings.voice;
     const baseUrl = (baseUrlOverride ?? voice?.baseUrl ?? DEFAULT_SPEECH_URL).trim() || DEFAULT_SPEECH_URL;
     const probe = await this.d.speech.probe(baseUrl);
+    if (!baseUrlOverride) {
+      this.recordProbe(baseUrl, probe);
+    }
     return {
       enabled: Boolean(voice?.enabled),
       connected: probe.connected,
@@ -273,6 +403,7 @@ export class VoiceSessionService {
     const settings = await this.d.stores.settings.get();
     if (settings.seededVoice || settings.voice) return;
     const probe = await this.d.speech.probe(defaultUrl);
+    this.recordProbe(defaultUrl, probe);
     if (!probe.connected || !probe.models?.tts || !probe.models?.asr) {
       this.d.logger.debug("local speech.cpp not auto-seeded", {
         baseUrl: defaultUrl,
@@ -379,8 +510,11 @@ export class VoiceSessionService {
     let currentRunStartedSpeaking = false;
     let sawEndSession = false;
 
+    let irodoriV5Active = false;
+    let irodoriState = createIrodoriTurnState();
+
     const splitter = new SpeechSentenceSplitter();
-    const ttsQueue: Array<{ text: string; runId?: string }> = [];
+    const ttsQueue: Array<{ speakText: string; displayText: string; runId?: string }> = [];
     let ttsRunning = false;
     let ttsAbort: AbortController | null = null;
     let nextSegmentId = 1;
@@ -450,6 +584,7 @@ export class VoiceSessionService {
     const clearTts = (reason: "barge_in" | "interrupt" | "abort") => {
       ttsQueue.length = 0;
       splitter.reset();
+      irodoriState = createIrodoriTurnState();
       pendingPlaybackSegments.clear();
       estimatedPlaybackEndsAtMs = 0;
       sawEndSession = false;
@@ -465,12 +600,15 @@ export class VoiceSessionService {
     };
 
     const enqueueSpeech = (text: string, runId?: string) => {
-      const { speakText, endSession } = prepareSpeechText(text);
-      if (endSession) sawEndSession = true;
-      if (speakText) {
-        ttsQueue.push({ text: speakText, runId });
+      const prepared = prepareSpeechText(text, {
+        preserveIrodoriV5Tags: irodoriV5Active,
+        irodoriState: irodoriV5Active ? irodoriState : undefined,
+      });
+      if (prepared.endSession) sawEndSession = true;
+      if (prepared.speakText) {
+        ttsQueue.push({ speakText: prepared.speakText, displayText: prepared.displayText, runId });
         void pumpTts();
-      } else if (endSession && !ttsRunning && ttsQueue.length === 0) {
+      } else if (prepared.endSession && !ttsRunning && ttsQueue.length === 0) {
         endSessionLater();
       }
     };
@@ -505,7 +643,7 @@ export class VoiceSessionService {
           try {
             const stream = await this.d.speech.synthesize({
               baseUrl: voiceSettings.baseUrl,
-              text: item.text,
+              text: item.speakText,
               tts: ttsCfg,
               responseFormat: "pcm",
               signal: ac.signal,
@@ -524,7 +662,7 @@ export class VoiceSessionService {
             sendSafe({
               type: "tts.segment_start",
               segmentId: segId,
-              text: item.text,
+              text: item.displayText,
               sampleRate: outRate,
             });
 
@@ -680,6 +818,7 @@ export class VoiceSessionService {
               interruptedSpeakingRunId = null;
               sawEndSession = false;
               splitter.reset();
+              irodoriState = createIrodoriTurnState();
               emitStatus("thinking", undefined, re.runId);
               break;
             }
@@ -732,6 +871,7 @@ export class VoiceSessionService {
               } else {
                 splitter.reset();
               }
+              irodoriState = createIrodoriTurnState();
               break;
             }
             case "run.completed":
@@ -894,6 +1034,7 @@ export class VoiceSessionService {
         }
 
         const probe = await this.d.speech.probe(voiceSettings.baseUrl);
+        irodoriV5Active = this.recordProbe(voiceSettings.baseUrl, probe);
         if (!probe.connected) {
           throw new Error(probe.error || `speech.cpp (${voiceSettings.baseUrl}) に接続できません`);
         }

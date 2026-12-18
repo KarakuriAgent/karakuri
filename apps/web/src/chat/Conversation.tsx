@@ -468,7 +468,13 @@ export function Conversation(p: ConversationProps) {
               );
             })}
             {liveTranscript && <LiveVoiceTranscript text={liveTranscript} />}
-            {p.running && <DraftView draft={p.draft} toolRunning={toolRunning} />}
+            {p.running && (
+              <DraftView
+                draft={p.draft}
+                toolRunning={toolRunning}
+                voice={inCall || Boolean([...p.messages].reverse().find((m) => m.role === "user")?.meta.voice)}
+              />
+            )}
             {p.tail}
             {asked.filter((q) => q.background).map((q) => (
               <div key={q.id} data-waiting={q.id} className="w-fit max-w-full rounded-xl border border-amber-400 p-3 text-[13px] sm:max-w-[85%] dark:border-amber-600">

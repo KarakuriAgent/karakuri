@@ -152,6 +152,7 @@ describe("@karakuri/voice-speechcpp", () => {
       instructions: false,
       speed: true,
       keywords: true,
+      irodoriV5Tags: true,
     });
 
     // `instructions` is NOT in Irodori mock options above, so it MUST be stripped!

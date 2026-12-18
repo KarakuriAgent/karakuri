@@ -1,12 +1,13 @@
-import type {
-  RealtimeTranscriptionEvents,
-  RealtimeTranscriptionSession,
-  SpeechBackend,
-  SpeechProbeResult,
-  SynthesizeRequest,
-  SynthesizedStream,
-  VoiceModelSummary,
-  VoiceSettings,
+import {
+  isIrodoriV5Model,
+  type RealtimeTranscriptionEvents,
+  type RealtimeTranscriptionSession,
+  type SpeechBackend,
+  type SpeechProbeResult,
+  type SynthesizeRequest,
+  type SynthesizedStream,
+  type VoiceModelSummary,
+  type VoiceSettings,
 } from "@karakuri/core";
 import { StreamingPcmResampler, buildMonoS16Wav } from "./resample.js";
 
@@ -27,6 +28,8 @@ interface SpeechCppModelItem {
   speech?: {
     task?: string;
     name?: string;
+    architecture?: string;
+    version?: string;
     sample_rate?: number;
     voices?: string[];
     options?: Array<{ name?: string } | string>;
@@ -72,6 +75,8 @@ function toSummary(m: SpeechCppModelItem | undefined): VoiceModelSummary | undef
     id: m.id,
     name: m.speech?.name || m.id,
     ...(typeof m.speech?.sample_rate === "number" ? { sampleRate: m.speech.sample_rate } : {}),
+    ...(typeof m.speech?.architecture === "string" && m.speech.architecture ? { architecture: m.speech.architecture } : {}),
+    ...(typeof m.speech?.version === "string" && m.speech.version ? { version: m.speech.version } : {}),
   };
 }
 
@@ -132,6 +137,7 @@ export function createSpeechCppBackend(deps?: {
     instructions: false,
     speed: false,
     keywords: false,
+    irodoriV5Tags: false,
   });
 
   async function probe(rawBaseUrl: string, signal?: AbortSignal): Promise<SpeechProbeResult> {
@@ -180,12 +186,16 @@ export function createSpeechCppBackend(deps?: {
         : [];
       const voices = rawVoices.length > 0 ? rawVoices : ttsModel ? ["none"] : [];
 
+      const ttsSummary = toSummary(ttsModel);
+      const asrSummary = toSummary(asrModel);
+      const vadSummary = toSummary(vadModel);
+
       const result: SpeechProbeResult = {
         connected: true,
         models: {
-          ...(toSummary(ttsModel) ? { tts: toSummary(ttsModel)! } : {}),
-          ...(toSummary(asrModel) ? { asr: toSummary(asrModel)! } : {}),
-          ...(toSummary(vadModel) ? { vad: toSummary(vadModel)! } : {}),
+          ...(ttsSummary ? { tts: ttsSummary } : {}),
+          ...(asrSummary ? { asr: asrSummary } : {}),
+          ...(vadSummary ? { vad: vadSummary } : {}),
         },
         voices,
         capabilities: {
@@ -196,6 +206,7 @@ export function createSpeechCppBackend(deps?: {
           instructions: ttsOptions.has("instructions"),
           speed: ttsOptions.has("speed"),
           keywords: asrOptions.has("keywords"),
+          irodoriV5Tags: isIrodoriV5Model(ttsSummary),
         },
         ttsOptions: ttsOptionsList,
         asrOptions: asrOptionsList,

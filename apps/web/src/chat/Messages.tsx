@@ -65,7 +65,20 @@ function CopyButton({ text }: { text: string }) {
 }
 
 const END_SESSION_TAG_RE = /\[\[?\s*END_SESSION\s*\]?\]/gi;
-const stripVoiceTags = (text: string) => text.replace(END_SESSION_TAG_RE, "").trimEnd();
+const IRODORI_SCOPED_TAG_RE = /<\/?(?:soft|whisper|slow|fast|forceful|emphasis|stress)>/gi;
+const IRODORI_FREE_FORM_TAG_RE = /\[[a-zA-Z][a-zA-Z0-9 ,'-]{1,80}\](?!\()/g;
+const IRODORI_INCOMPLETE_TAG_RE =
+  /(?:\[[a-zA-Z][a-zA-Z0-9 ,'-]{0,80}|<\/?(?:s(?:o(?:f(?:t)?)?|l(?:o(?:w)?)?|t(?:r(?:e(?:s(?:s)?)?)?)?)?|w(?:h(?:i(?:s(?:p(?:e(?:r)?)?)?)?)?)?|f(?:a(?:s(?:t)?)?|o(?:r(?:c(?:e(?:f(?:u(?:l)?)?)?)?)?)?)?|e(?:m(?:p(?:h(?:a(?:s(?:i(?:s)?)?)?)?)?)?)?)?)$/i;
+
+const stripVoiceTags = (text: string, voice = false, streaming = false) => {
+  let out = text.replace(END_SESSION_TAG_RE, "");
+  if (voice) {
+    out = out.replace(IRODORI_SCOPED_TAG_RE, "").replace(IRODORI_FREE_FORM_TAG_RE, "");
+    if (streaming) out = out.replace(IRODORI_INCOMPLETE_TAG_RE, "");
+    out = out.replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/gm, "").replace(/[ \t]+([。、！？!?])/g, "$1");
+  }
+  return out.trimEnd();
+};
 const textOf = (parts: Part[]) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n");
 
 function formatDurationJa(seconds: number): string {
@@ -142,7 +155,7 @@ const bubble = "w-fit max-w-[92%] rounded-3xl bg-zinc-100 px-4 py-2.5 sm:max-w-[
 
 function AssistantMessage({ m, calls, model }: { m: ChatMessage; calls?: ToolCallView[]; model?: ModelConfig }) {
   const thinking = m.parts.flatMap((p) => (p.type === "thinking" ? [p.text] : [])).join("\n");
-  const text = stripVoiceTags(textOf(m.parts));
+  const text = stripVoiceTags(textOf(m.parts), Boolean(m.meta.voice));
   const usage = m.meta.usage;
   return (
     <div className="group">
@@ -205,8 +218,8 @@ export const MessageView = memo(function MessageView({ m, calls, model }: { m: C
 });
 
 /** 道具の実行中は、カードが動いているので「…」を出さない */
-export function DraftView({ draft, toolRunning }: { draft: Draft | null; toolRunning: boolean }) {
-  const displayText = draft ? stripVoiceTags(draft.text) : "";
+export function DraftView({ draft, toolRunning, voice = false }: { draft: Draft | null; toolRunning: boolean; voice?: boolean }) {
+  const displayText = draft ? stripVoiceTags(draft.text, voice, true) : "";
   const thinkingOnly = !!draft && !displayText && !!draft.thinking;
   return (
     <div>

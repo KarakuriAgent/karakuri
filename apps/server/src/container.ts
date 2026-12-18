@@ -222,7 +222,14 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     promptContributors: () => [...basePrompts, ...(o.plugins?.promptContributors() ?? [])],
     hookProviders: () => [...baseHooks, ...(o.plugins?.hookProviders() ?? [])],
   });
-  const executor = new RunExecutor({ ...common, engine, specBuilder, recall: o.turnRecall ?? longTerm.turn });
+  const executor = new RunExecutor({
+    ...common,
+    engine,
+    specBuilder,
+    recall: o.turnRecall ?? longTerm.turn,
+    // voice はこの後で作る（遅延評価）
+    isIrodoriV5Voice: () => voice.isIrodoriV5Active(),
+  });
   const memory = new MemoryService({ ...common, engine, hub });
   const chat = new ChatService({ ...common, executor, hub });
   const bots = new BotService({ ...common, engine, executor, memory, hub, tools, notifications });

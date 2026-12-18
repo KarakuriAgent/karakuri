@@ -26,6 +26,7 @@ export * from "./application/remote-task-service.js";
 export * from "./application/schedule-times.js";
 export * from "./application/schedule-service.js";
 export * from "./application/config-service.js";
+export * from "./application/irodori-tags.js";
 export * from "./application/message-format.js";
 export * from "./application/context-window.js";
 export * from "./application/memory-dates.js";

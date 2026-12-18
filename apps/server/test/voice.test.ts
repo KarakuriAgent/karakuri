@@ -48,12 +48,20 @@ class FakeSpeechBackend implements SpeechBackend {
   lastKeywords: string[] = [];
   synthesizedTexts: string[] = [];
   ttsDelayMs = 0;
+  ttsModel: { id: string; name: string; sampleRate: number; architecture?: string; version?: string } = {
+    id: "irodori-v5",
+    name: "Irodori-TTS-v5",
+    sampleRate: 48_000,
+    architecture: "irodori-tts",
+    version: "v5",
+  };
+  irodoriV5Tags = true;
 
   async probe() {
     return {
       connected: true,
       models: {
-        tts: { id: "irodori-v5", name: "Irodori-TTS-v5", sampleRate: 48_000 },
+        tts: this.ttsModel,
         asr: { id: "haas-ja", name: "Haas-ja-v1.5", sampleRate: 16_000 },
         vad: { id: "silero-vad", name: "silero-vad", sampleRate: 16_000 },
       },
@@ -66,6 +74,7 @@ class FakeSpeechBackend implements SpeechBackend {
         instructions: true,
         speed: true,
         keywords: true,
+        irodoriV5Tags: this.irodoriV5Tags,
       },
     };
   }
@@ -400,5 +409,150 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
     expect(callMarkers.map((m) => m.meta.call?.event)).toEqual(["started", "ended"]);
     const voiceUserMsgs = msgs.filter((m) => m.role === "user" && m.meta.voice);
     expect(voiceUserMsgs.length).toBe(2);
+    const voiceAssistantMsgs = msgs.filter((m) => m.role === "assistant" && m.meta.voice);
+    expect(voiceAssistantMsgs.length).toBe(2);
+  });
+
+  it("includes Irodori v5 tagging guide only when Irodori v5 is selected, carries tags across segments, and strips tags from subtitles", async () => {
+    const stores = createMemoryStores();
+    const authSessions = new MemoryAuthSessionStore();
+    const speech = new FakeSpeechBackend();
+    const c = createContainer(cfg, { stores, authSessions, speech, logger: silent });
+    await c.voice.seedLocalIfUnconfigured();
+
+    const app = createApp({
+      config: c.config,
+      chat: c.chat,
+      bots: c.bots,
+      memory: c.memory,
+      tools: c.tools,
+      skills: c.skills,
+      approvals: c.approvals,
+      questions: c.questions,
+      apps: c.apps,
+      subscriptions: c.subscriptions,
+      schedules: c.schedules,
+      notifications: c.notifications,
+      voice: c.voice,
+      hub: c.hub,
+      logger: silent,
+      auth: c.auth,
+      version: "test",
+    });
+
+    const session = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3_600_000);
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await app.request(path, {
+        method,
+        headers: {
+          cookie: `${SESSION_COOKIE}=${session.token}`,
+          origin: ORIGIN,
+          "content-type": "application/json",
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const txt = await res.text();
+      return { status: res.status, json: txt ? JSON.parse(txt) : undefined };
+    };
+
+    await call("POST", "/v1/providers", { id: "faux", kind: "faux-voice", baseUrl: "http://faux.invalid" });
+    await call("POST", "/v1/models", { providerId: "faux", modelId: "faux-1", contextWindow: 16_000, maxTokens: 1000 });
+    await call("POST", "/v1/agents", { id: "chat", name: "Chat", modelId: "faux/faux-1" });
+    await call("POST", "/v1/agents", { id: "kanon", name: "花音", modelId: "faux/faux-1", systemPrompt: "花音です。" });
+    const { token: apiToken } = (await call("POST", "/v1/tokens", { label: "Test" })).json;
+
+    server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+    attachVoiceWebSocket(server, { auth: c.auth, voice: c.voice, logger: silent });
+    await new Promise((r) => server!.once("listening", r));
+    const port = (server.address() as AddressInfo).port;
+    const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts?: unknown) => any }).WebSocket;
+
+    const seenSystemPrompts: string[] = [];
+    faux.setResponses([
+      // Turn 1: Irodori v5 active -> tagged multi-sentence output with <soft> spanning two sentences
+      (ctx) => {
+        seenSystemPrompts.push(ctx.systemPrompt ?? "");
+        return fauxAssistantMessage(
+          "<soft>[gentle, breathy]おかえりなさい。[soft breathy sigh]今日も一日、お疲れさま。</soft>",
+        );
+      },
+      // Turn 2: Non-Irodori v5 (Qwen3-TTS) active -> prompt must NOT include Irodori v5 guide, stray tags stripped
+      (ctx) => {
+        seenSystemPrompts.push(ctx.systemPrompt ?? "");
+        return fauxAssistantMessage("[gentle, breathy]<soft>普通の音声モデルです。</soft>");
+      },
+    ]);
+
+    // 1) Connect with Irodori v5
+    const ws1 = new WsCtor(`ws://127.0.0.1:${port}/v1/voice`, {
+      headers: { Authorization: `Bearer ${apiToken}` },
+    });
+    try {
+      const ev1: VoiceServerEvent[] = [];
+      await new Promise<void>((resolve, reject) => {
+        ws1.addEventListener("open", () => resolve());
+        ws1.addEventListener("error", (e: unknown) => reject(e));
+      });
+      ws1.addEventListener("message", (ev: { data: unknown }) => {
+        if (typeof ev.data === "string") ev1.push(JSON.parse(ev.data) as VoiceServerEvent);
+      });
+      ws1.send(JSON.stringify({ type: "session.start", target: { kind: "bot", botId: "kanon" }, inputSampleRate: 24_000 }));
+      await vi.waitFor(() => expect(ev1.some((e) => e.type === "session.ready")).toBe(true));
+
+      speech.events!.onTranscript("ただいま", true);
+      await vi.waitFor(() => expect(ev1.filter((e) => e.type === "tts.segment_end").length).toBe(2));
+
+      // Prompt has Irodori v5 guide
+      expect(seenSystemPrompts[0]).toContain("Irodori-TTS v5");
+      // TTS received balanced tags with <soft> and [gentle, breathy] carried over cleanly
+      expect(speech.synthesizedTexts).toEqual([
+        "<soft>[gentle, breathy]おかえりなさい。</soft>",
+        "[soft breathy sigh]<soft>[gentle, breathy]今日も一日、お疲れさま。</soft>",
+      ]);
+      // Subtitles sent to client have ALL tags stripped
+      const subtitles1 = ev1
+        .filter((e): e is Extract<VoiceServerEvent, { type: "tts.segment_start" }> => e.type === "tts.segment_start")
+        .map((e) => e.text);
+      expect(subtitles1).toEqual(["おかえりなさい。", "今日も一日、お疲れさま。"]);
+
+      ws1.send(JSON.stringify({ type: "session.stop" }));
+      await vi.waitFor(() => expect(c.voice.hasActiveSession()).toBe(false));
+    } finally {
+      ws1.close();
+    }
+
+    // 2) Switch speech.cpp to Qwen3-TTS (NOT Irodori v5)
+    speech.ttsModel = { id: "qwen3-tts-0.6b", name: "Qwen3-TTS-0.6B", sampleRate: 24_000, architecture: "qwen3-tts", version: "1.0" };
+    speech.irodoriV5Tags = false;
+    speech.synthesizedTexts = [];
+
+    const ws2 = new WsCtor(`ws://127.0.0.1:${port}/v1/voice`, {
+      headers: { Authorization: `Bearer ${apiToken}` },
+    });
+    try {
+      const ev2: VoiceServerEvent[] = [];
+      await new Promise<void>((resolve, reject) => {
+        ws2.addEventListener("open", () => resolve());
+        ws2.addEventListener("error", (e: unknown) => reject(e));
+      });
+      ws2.addEventListener("message", (ev: { data: unknown }) => {
+        if (typeof ev.data === "string") ev2.push(JSON.parse(ev.data) as VoiceServerEvent);
+      });
+      ws2.send(JSON.stringify({ type: "session.start", target: { kind: "bot", botId: "kanon" }, inputSampleRate: 24_000 }));
+      await vi.waitFor(() => expect(ev2.some((e) => e.type === "session.ready")).toBe(true));
+
+      speech.events!.onTranscript("テスト", true);
+      await vi.waitFor(() => expect(ev2.filter((e) => e.type === "tts.segment_end").length).toBe(1));
+
+      // Prompt must NOT contain Irodori v5 guide when non-Irodori v5 model is loaded
+      expect(seenSystemPrompts[1]).not.toContain("Irodori-TTS v5");
+      // Stray tags must be stripped before sending to non-Irodori TTS
+      expect(speech.synthesizedTexts).toEqual(["普通の音声モデルです。"]);
+
+      ws2.send(JSON.stringify({ type: "session.stop" }));
+      await vi.waitFor(() => expect(c.voice.hasActiveSession()).toBe(false));
+    } finally {
+      ws2.close();
+    }
   });
 });

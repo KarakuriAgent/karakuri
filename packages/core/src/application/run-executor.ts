@@ -2,7 +2,7 @@ import { invalid, notFound } from "../domain/errors.js";
 import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type UserInput } from "../domain/types.js";
 import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores, ToolResultMeta, TurnRecall } from "../ports/index.js";
 import { visibleHistory } from "./context-window.js";
-import { defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage } from "./message-format.js";
+import { buildMessageFormatGuide, defaultTimezone, forModel, renderMessage } from "./message-format.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
 import type { AgentSpecBuilder, SpecExtras } from "./spec-builder.js";
 
@@ -16,6 +16,8 @@ export interface RunExecutorDeps {
   logger: Logger;
   /** 長期記憶。ユーザーの発言に過去の記録を添える */
   recall?: TurnRecall;
+  /** 現在の音声合成モデルが Irodori-TTS v5 かどうかを返す（mode="voice" のタグ規約切替用） */
+  isIrodoriV5Voice?: () => Promise<boolean>;
 }
 
 /** 記録を探すのを待つ上限。超えたら添えずに始める（返信を待たせない） */
@@ -121,12 +123,15 @@ export class RunExecutor {
     const { stores, specBuilder } = this.d;
     const session = await stores.sessions.get(req.sessionId);
     if (!session) throw notFound("session", req.sessionId);
-    const extras = await req.extras?.();
+    const [extras, irodoriV5] = await Promise.all([
+      req.extras?.(),
+      this.d.isIrodoriV5Voice ? this.d.isIrodoriV5Voice().catch(() => false) : Promise.resolve(false),
+    ]);
     const spec = await specBuilder.resolve(req.agent, session.id, {
       ...extras,
       override: req.override ?? extras?.override,
       fallbackMissingOverrideModel: req.fallbackMissingOverrideModel ?? extras?.fallbackMissingOverrideModel,
-      prompt: [MESSAGE_FORMAT_GUIDE, extras?.prompt].filter(Boolean).join("\n\n"),
+      prompt: [buildMessageFormatGuide({ irodoriV5 }), extras?.prompt].filter(Boolean).join("\n\n"),
     });
     const all = await stores.messages.listBySession(session.id);
     const history = visibleHistory(excludeRunId ? all.filter((m) => m.meta.runId !== excludeRunId) : all, session.context);
@@ -271,9 +276,19 @@ export class RunExecutor {
           continue;
         }
         if (e.type === "message.completed") {
-          await stores.messages.append([e.message]);
-          saved.push(e.message);
-          if (e.message.meta.usage) usage = addUsage(usage, e.message.meta.usage);
+          const message =
+            req.voice && e.message.role === "assistant" && !e.message.meta.voice
+              ? { ...e.message, meta: { ...e.message.meta, voice: true } }
+              : e.message;
+          await stores.messages.append([message]);
+          saved.push(message);
+          if (message.meta.usage) usage = addUsage(usage, message.meta.usage);
+          emit(message === e.message ? e : { ...e, message });
+          if (!stopped && (stopped = guard(e))) {
+            logger.warn("run stopped", { runId, reason: stopped });
+            handle.abort();
+          }
+          continue;
         }
         emit(e);
         if (!stopped && (stopped = guard(e))) {
@@ -283,7 +298,9 @@ export class RunExecutor {
       }
       const result = await handle.done;
       // イベントで届かなかったメッセージがあれば保存（エンジン実装の保険）
-      const missing = result.messages.filter((m) => !saved.some((s) => s.id === m.id));
+      const missing = result.messages
+        .filter((m) => !saved.some((s) => s.id === m.id))
+        .map((m) => (req.voice && m.role === "assistant" && !m.meta.voice ? { ...m, meta: { ...m.meta, voice: true } } : m));
       if (missing.length) {
         await stores.messages.append(missing);
         saved.push(...missing);
