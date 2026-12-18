@@ -3,7 +3,7 @@
 Karakuri のリアルタイム音声対話モード（`WS /v1/voice`）に接続する Android アプリと、Android ツール MCP・自律通知ミラーリングを担う Python Companion Bridge です。
 
 - **Android アプリ (`android/`)**
-  - パッケージ ID: `app.0235.voiceassistant`（表示名: `Karakuri Voice`）
+  - パッケージ ID: `app.karakuri.voiceassistant`（表示名: `Karakuri Voice`）
   - Even Realities G2（BLE LC3 マイク・HUD 字幕同期表示）、EarFun Clip 2（SPP タップ起動・割り込み）、Android `AudioRecord`（ハードウェア AEC）に対応。
   - 認証は Karakuri Web の「設定 → 一般 → 個人用 API トークン（`krk_...`）」または WebView OIDC ログイン（`krk_session`）に対応。
 - **Companion Bridge (`bridge/`)**
