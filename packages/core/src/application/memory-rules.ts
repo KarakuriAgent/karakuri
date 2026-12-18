@@ -95,7 +95,7 @@ export function applyOps(p: {
   timezone: string;
   nextId: () => string;
 }): ApplyResult {
-  const sources = p.history.filter((m) => m.role !== "tool").map(toSource).reverse(); // 新しい発言を優先
+  const sources = p.history.filter((m) => m.role !== "tool" && !m.meta.call).map(toSource).reverse(); // 新しい発言を優先
   const tombstones = new Set(p.deletedByUser.map((i) => normalize(i.quote)).filter(Boolean));
   const items = new Map(p.active.map((i) => [i.id, i]));
   const byAlias = new Map(p.active.map((i, n) => [`m${n + 1}`, i.id]));

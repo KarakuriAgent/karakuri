@@ -223,6 +223,8 @@ export interface AgentProfile {
   groupId?: string;
   /** 返信・失敗・途中の質問を端末に通知する（既定は有効）。承認待ちは、false でも通知する */
   notify?: boolean;
+  /** このエージェントだけの声設定（省略時は全体の Settings.voice.tts に従う） */
+  voice?: AgentVoiceConfig;
   modelId: string;
   thinkingLevel: ThinkingLevel;
   systemPrompt: string;
@@ -252,6 +254,120 @@ export interface BotGroup {
 /** 最初からあり、削除できないグループ */
 export const MAIN_GROUP_ID = "main";
 
+export interface VoiceSettings {
+  enabled: boolean;
+  kind: "speech.cpp";
+  /** 既定は "http://127.0.0.1:8080" */
+  baseUrl: string;
+  asr: {
+    /** 発話終わりとみなす無音時間（ms）。既定 500 */
+    silenceDurationMs?: number;
+    /** VAD の発話判定しきい値（0〜1）。既定 0.5 */
+    threshold?: number;
+    /** Haas v1.5 対応時のみ: verbatim（そのまま） / intended（フィラー・言い直し整形） */
+    transcriptMode?: "verbatim" | "intended";
+    /** Haas v1.5 の Focus mode で追う声紋名 */
+    focusVoice?: string;
+    /** 登録済み Bot の名前を自動で認識のカスタム語彙（keywords）に渡すか。既定 true */
+    autoBotKeywords?: boolean;
+    /** 追加のカスタム語彙 */
+    customKeywords?: string[];
+  };
+  tts: {
+    /** speech.cpp の声の名前（--add-voice の名前、話者名、または "none"） */
+    voice: string;
+    /** Irodori v5 等の声質指定 */
+    voiceCaption?: string;
+    /** 話し方の指示 */
+    instructions?: string;
+    /** 話速（既定 1.0） */
+    speed?: number;
+  };
+}
+
+export interface AgentVoiceConfig {
+  voice?: string;
+  voiceCaption?: string;
+  instructions?: string;
+  speed?: number;
+}
+
+export interface ApiTokenView {
+  id: string;
+  label: string;
+  email: string;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+export interface VoiceModelSummary {
+  id: string;
+  name: string;
+  sampleRate?: number;
+}
+
+export interface VoiceStatus {
+  enabled: boolean;
+  connected: boolean;
+  kind: "speech.cpp";
+  baseUrl: string;
+  models?: {
+    tts?: VoiceModelSummary;
+    asr?: VoiceModelSummary;
+    vad?: VoiceModelSummary;
+  };
+  voices: string[];
+  capabilities: {
+    serverVad: boolean;
+    transcriptMode: boolean;
+    focusVoice: boolean;
+    voiceCaption: boolean;
+    instructions: boolean;
+    speed: boolean;
+    keywords: boolean;
+  };
+  error?: string;
+}
+
+export type VoiceClientEvent =
+  | {
+      type: "session.start";
+      target: { kind: "bot"; botId: string } | { kind: "chat"; sessionId?: string };
+      inputSampleRate: 16000 | 24000;
+      preferredOutputSampleRate?: 24000 | 48000;
+      override?: ModelOverride;
+      handsFree?: boolean;
+      silenceTimeoutSeconds?: number;
+    }
+  | { type: "tts.played"; segmentId: number }
+  | { type: "tts.playback_finished"; segmentId: number }
+  | { type: "input.mute"; muted: boolean }
+  | { type: "input.interrupt" }
+  | { type: "session.stop" };
+
+export type VoiceServerEvent =
+  | {
+      type: "session.ready";
+      sessionId: string;
+      agentId: string;
+      agentName: string;
+      inputSampleRate: 16000 | 24000;
+      outputSampleRate: number;
+    }
+  | { type: "user.speech_started" }
+  | { type: "user.transcript"; text: string; final: boolean }
+  | {
+      type: "agent.status";
+      phase: "listening" | "thinking" | "tool" | "speaking" | "waiting_approval";
+      label?: string;
+      runId?: string;
+    }
+  | { type: "tts.segment_start"; segmentId: number; text: string; sampleRate: number }
+  | { type: "tts.segment_end"; segmentId: number; samples: number }
+  | { type: "tts.clear"; reason: "barge_in" | "interrupt" | "abort" }
+  | { type: "session.ended"; reason: "user" | "farewell" | "silence_timeout" | "error"; message?: string }
+  | { type: "error"; code: string; message: string };
+
 export interface Settings {
   /** 開いた直後に会話を表示する Bot。メイングループの中から選ぶ */
   mainBotId?: string;
@@ -259,10 +375,14 @@ export interface Settings {
   defaultAgentId?: string;
   /** 自動登録済みのローカルプロバイダー（削除後に再登録しないため） */
   seededProviders?: string[];
+  /** ローカル speech.cpp の自動検出を済ませたか */
+  seededVoice?: boolean;
   /** モデルに渡す日時のタイムゾーン（IANA 名）。既定はサーバーのもの */
   timezone?: string;
   /** 自動判定。modelId を省略すると、呼び出した Bot と同じモデルを使う */
   approvalJudge?: { modelId?: string; guide?: string };
+  /** 音声対話モードの全体設定 */
+  voice?: VoiceSettings;
 }
 
 export interface Session {
@@ -519,6 +639,10 @@ export interface ChatMessage {
     usage?: Usage;
     stopReason?: string;
     error?: string;
+    /** 音声通話モードでのユーザー発言か */
+    voice?: boolean;
+    /** 画面タイムライン表示用の通話開始・終了レコード（モデルや記憶には渡さない） */
+    call?: { event: "started" } | { event: "ended"; durationSeconds: number };
   };
   /** エンジン固有の元データ。同じエンジンなら完全に復元できるよう保持する */
   native?: { engine: string; payload: unknown };
@@ -546,6 +670,8 @@ export interface InboxItem {
   images?: { mimeType: string; data: string }[];
   /** Bot Chat で一時的に指定したモデル設定 */
   override?: ModelOverride;
+  /** 音声通話からの発言か */
+  voice?: boolean;
   status: "queued" | "running" | "done" | "failed";
   /** 最終回答を送信元の Bot に返すか */
   expectsReply: boolean;
@@ -726,6 +852,8 @@ export type ServerEvent =
   | { agentId: string; event: { type: "chat.reset"; sessionId: string } }
   /** 会話（話題ごとのチャットか、Bot の削除に伴う Bot Chat）を消した */
   | { agentId: string; event: { type: "session.deleted"; sessionId: string } }
+  /** 音声通話の開始・終了を会話履歴に追加した */
+  | { agentId: string; event: { type: "call.marker"; sessionId: string; message: ChatMessage } }
   | { agentId: string; event: { type: "memory.updating" } }
   | { agentId: string; event: { type: "memory.updated"; revisionId?: string } }
   | { agentId: string; event: { type: "memory.failed"; error: string } };

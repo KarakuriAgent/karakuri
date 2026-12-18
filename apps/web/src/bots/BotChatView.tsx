@@ -6,6 +6,7 @@ import { useApp } from "../lib/store";
 import { thinkingLabel } from "../lib/thinking";
 import { Conversation } from "../chat/Conversation";
 import { ModelOverridePicker } from "../chat/ModelOverridePicker";
+import type { VoiceCallController } from "../chat/useVoiceCall";
 import { AgentForm } from "../settings/AgentForm";
 import { JobsPanel, useJobs } from "./JobsPanel";
 import { MemoryPanel } from "./MemoryPanel";
@@ -16,8 +17,16 @@ import { useSeen, useVisible } from "../lib/attention";
 import { useClearNotifications } from "../lib/push";
 import { useWaitingBots, WaitingBots } from "./WaitingBots";
 
-export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSidebar(): void }) {
-  const { bots, models, groups, settings, toolProviders, report } = useApp();
+export function BotChatView({
+  botId,
+  onOpenSidebar,
+  voice,
+}: {
+  botId: string;
+  onOpenSidebar(): void;
+  voice: VoiceCallController;
+}) {
+  const { bots, models, groups, settings, voiceStatus, toolProviders, report } = useApp();
   const bot = bots.find((b) => b.id === botId)!;
   // 画面を離れる（別 Bot・別画面・リロード）と既定へ戻る一時上書き。Bot 編集で既定を変えたときもリセットする
   const [override, setOverride] = useState<ModelOverride | undefined>(undefined);
@@ -79,6 +88,10 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
     </div>
   );
 
+  const voiceAvailable = Boolean(voiceStatus?.enabled && voiceStatus.connected);
+  const hereInCall = voice.isForTarget({ kind: "bot", botId });
+  const pendingTexts = new Set(chat.pending.map((i) => i.text.trim()));
+
   return (
     <>
       <Conversation
@@ -86,6 +99,26 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
         onOpenSidebar={onOpenSidebar}
         agent={bot}
         onAgent={() => setPanel("edit")}
+        voiceCall={{
+          available: voiceAvailable,
+          active: hereInCall && voice.status === "active",
+          connecting: hereInCall && voice.status === "connecting",
+          phase: voice.phase,
+          phaseLabel: voice.phaseLabel,
+          userSpeaking: voice.userSpeaking,
+          liveTranscript: pendingTexts.has(voice.liveTranscript.trim()) ? "" : voice.liveTranscript,
+          micMuted: voice.micMuted,
+          speakerMuted: voice.speakerMuted,
+          elapsedSeconds: voice.elapsedSeconds,
+          level: voice.level,
+          onStart: () => {
+            const sendOverride = override && !effective.missingModelId ? override : undefined;
+            void voice.start({ kind: "bot", botId }, sendOverride);
+          },
+          onStop: () => voice.stop(),
+          onToggleMic: () => voice.toggleMicMute(),
+          onToggleSpeaker: () => voice.toggleSpeakerMute(),
+        }}
         info={`${groups.find((g) => g.id === bot.groupId)?.name} · ${model?.name ?? bot.modelId} · 思考 ${thinkingLabel(model, effective.thinkingLevel)}${effective.isOverridden ? "（一時変更中）" : ""}`}
         note={chat.organizing ? "記憶を整理しています…" : undefined}
         status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onClick: () => setPanel("jobs") } : undefined}

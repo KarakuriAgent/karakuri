@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { refreshPush } from "./push";
 import { withColors } from "./avatar";
-import { api, ApiError, type BotGroup, type BotView, type PluginListResponse, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type SkillView, type ToolApproval, type ToolProviderView, type ToolQuestion } from "./api";
+import { api, ApiError, type BotGroup, type BotView, type PluginListResponse, type ServerEvent, type AgentProfile, type Me, type ModelConfig, type ProviderConfig, type Session, type Settings, type SkillView, type ToolApproval, type ToolProviderView, type ToolQuestion, type VoiceStatus } from "./api";
 
 type Toast = { id: number; kind: "info" | "error" | "success"; text: string };
 
@@ -25,6 +25,8 @@ interface AppState {
   /** 道具の途中で、答えを待っている質問（すべての会話の分。古い順） */
   questions: ToolQuestion[];
   reloadQuestions(): Promise<void>;
+  voiceStatus?: VoiceStatus;
+  reloadVoiceStatus(): Promise<VoiceStatus | undefined>;
   loaded: boolean;
   reloadConfig(): Promise<void>;
   reloadSessions(): Promise<void>;
@@ -56,6 +58,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [approvals, setApprovals] = useState<ToolApproval[]>([]);
   const [questions, setQuestions] = useState<ToolQuestion[]>([]);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>();
   const [loaded, setLoaded] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const seq = useRef(0);
@@ -75,8 +78,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [toast],
   );
 
+  const reloadVoiceStatus = useCallback(async () => {
+    const v = await api.voiceStatus().catch(() => undefined);
+    if (v) setVoiceStatus(v);
+    return v;
+  }, []);
+
   const reloadConfig = useCallback(async () => {
-    const [s, p, m, a, g, b, t, k, pl] = await Promise.all([api.settings(), api.providers(), api.models(), api.agents(), api.groups(), api.bots(), api.toolProviders(), api.skills(), api.plugins()]);
+    const [s, p, m, a, g, b, t, k, pl, vs] = await Promise.all([
+      api.settings(),
+      api.providers(),
+      api.models(),
+      api.agents(),
+      api.groups(),
+      api.bots(),
+      api.toolProviders(),
+      api.skills(),
+      api.plugins(),
+      api.voiceStatus().catch(() => undefined),
+    ]);
     setSettings(s);
     setProviders(p);
     setModels(m);
@@ -86,6 +106,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSkills(k);
     setPlugins(pl);
     setBots(await withColors(b));
+    if (vs) setVoiceStatus(vs);
   }, []);
 
   const reloadApprovals = useCallback(async () => setApprovals(await api.approvals()), []);
@@ -185,8 +206,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [reloadConfig, reloadSessions, report, toast]);
 
   const value = useMemo(
-    () => ({ me, settings, providers, models, agents, groups, toolProviders, plugins, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
-    [me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
+    () => ({ me, settings, providers, models, agents, groups, toolProviders, plugins, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
+    [me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
   );
 
   return (

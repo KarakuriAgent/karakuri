@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { AlertTriangle, ArrowDown, Hand, Loader2, Menu, MoreHorizontal, SquareTerminal, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowDown, Hand, Loader2, Menu, Mic, MicOff, MoreHorizontal, Phone, PhoneOff, SquareTerminal, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { cx } from "../components/ui";
 import { accentOf } from "../lib/avatar";
@@ -8,18 +8,39 @@ import { useSeen } from "../lib/attention";
 import { useApp } from "../lib/store";
 import { Composer } from "./Composer";
 import { QuestionCard } from "./QuestionCard";
-import { DraftView, MessageView } from "./Messages";
+import { DraftView, LiveVoiceTranscript, MessageView } from "./Messages";
+import type { VoiceAgentPhase } from "./useVoiceCall";
 import { AskContext } from "./ToolCard";
 import { AppHostContext, withAttached, type AppHost } from "./appContext";
 import { canInnerScroll, createScrollFollow, handleScroll, jumpToBottom, onUserScrollIntent, syncLayout, syncResize } from "./scrollFollow";
 import { toolCallViews } from "./toolCalls";
 import type { Draft, ToolActivity } from "./useRunView";
 
+export interface ConversationVoiceProps {
+  available: boolean;
+  active: boolean;
+  connecting: boolean;
+  phase: VoiceAgentPhase;
+  phaseLabel?: string;
+  userSpeaking: boolean;
+  liveTranscript: string;
+  micMuted: boolean;
+  speakerMuted: boolean;
+  elapsedSeconds: number;
+  level: number;
+  onStart(): void;
+  onStop(): void;
+  onToggleMic(): void;
+  onToggleSpeaker(): void;
+}
+
 export interface ConversationProps {
   onOpenSidebar(): void;
   /** 上の中央に出す相手。running の間はアイコンが動く */
   agent?: AgentProfile;
   onAgent(): void;
+  /** リアルタイム音声通話の状態と操作 */
+  voiceCall?: ConversationVoiceProps;
   /** 名前の下に一時的に出す説明 */
   note?: string;
   /** 名前の下に出し、押すと詳しく見られるもの */
@@ -58,8 +79,26 @@ export interface ConversationProps {
 
 const round = "flex size-10 items-center justify-center rounded-full bg-zinc-200/80 backdrop-blur hover:bg-zinc-300/80 dark:bg-[#34383c]/80 dark:hover:bg-[#44484c]";
 
+function formatCallTimer(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function callStatusText(v: ConversationVoiceProps): string {
+  if (v.connecting) return "接続中…";
+  if (v.phase === "speaking") return v.speakerMuted ? "話し中（スピーカー消音）" : "話し中";
+  if (v.phase === "thinking") return "考えています…";
+  if (v.phase === "tool") return v.phaseLabel ? `道具を実行中: ${v.phaseLabel}` : "道具を実行中…";
+  if (v.phase === "waiting_approval") return "画面で確認待ち";
+  if (v.micMuted) return "マイク消音中";
+  if (v.userSpeaking) return "聞き取り中…";
+  return "聴いています";
+}
+
 /** 前の発言から間が空いたときに出す日時。今日なら時刻だけ */
 function timeLabel(m: ChatMessage, prev?: ChatMessage): string | undefined {
+  if (m.meta.call) return undefined;
   const at = new Date(m.createdAt);
   if (prev && at.getTime() - Date.parse(prev.createdAt) < 30 * 60_000) return undefined;
   const time = at.toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" });
@@ -115,6 +154,20 @@ export function Conversation(p: ConversationProps) {
     [],
   );
   const first = p.messages[0]?.id;
+  const inCall = Boolean(p.voiceCall?.active || p.voiceCall?.connecting);
+  const lastUserText = useMemo(() => {
+    for (let i = p.messages.length - 1; i >= 0; i--) {
+      const m = p.messages[i]!;
+      if (m.role === "user") {
+        return m.parts.flatMap((pt) => (pt.type === "text" ? [pt.text] : [])).join("\n\n").trim();
+      }
+    }
+    return "";
+  }, [p.messages]);
+  const liveTranscript =
+    inCall && p.voiceCall?.liveTranscript.trim() && p.voiceCall.liveTranscript.trim() !== lastUserText
+      ? p.voiceCall.liveTranscript
+      : "";
 
   // 末尾にいるときは追従する。上に足されたときは、読んでいた位置を保つ
   useLayoutEffect(() => {
@@ -123,7 +176,7 @@ export function Conversation(p: ConversationProps) {
     const res = syncLayout(scroll.current, el, first);
     if (res.nextScrollTop !== undefined) applyScrollTop(el, res.nextScrollTop);
     setAtBottom(res.following);
-  }, [p.messages, p.draft, p.tools, p.running, p.tail, approvals, questions, first]);
+  }, [p.messages, p.draft, p.tools, p.running, p.tail, approvals, questions, first, inCall, liveTranscript]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -140,7 +193,7 @@ export function Conversation(p: ConversationProps) {
   const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running, approvals, questions), [p.messages, p.tools, p.running, approvals, questions]);
   const toolRunning = [...calls.values()].some((cs) => cs.some((c) => c.status === "running"));
 
-  const isEmpty = !p.loading && p.messages.length === 0 && !p.running && !p.tail;
+  const isEmpty = !p.loading && p.messages.length === 0 && !p.running && !p.tail && !inCall;
   const errorBanner = p.error && (
     <div className="mb-2 flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
       <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -191,7 +244,14 @@ export function Conversation(p: ConversationProps) {
     <AppHostContext.Provider value={apps}>
     <AskContext.Provider value={(a) => setAskingId(a.id)}>
       {/* 会話の上に浮かせる。後ろの文字は薄れて消える */}
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-32 items-start justify-between bg-linear-to-b from-white via-white/70 to-transparent px-3 pt-3 *:pointer-events-auto dark:from-[#191919] dark:via-[#191919]/70">
+      <header
+        className={cx(
+          "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between bg-linear-to-b px-3 pt-3 transition-[height] duration-300 *:pointer-events-auto",
+          inCall
+            ? "h-60 from-white via-white/90 to-transparent dark:from-[#191919] dark:via-[#191919]/90"
+            : "h-32 from-white via-white/70 to-transparent dark:from-[#191919] dark:via-[#191919]/70",
+        )}
+      >
         <button className={cx(round, "relative md:invisible")} onClick={p.onOpenSidebar} aria-label="メニューを開く">
           <Menu className="size-5" />
           {approvals.length + questions.length > waiting.length + asked.length ? (
@@ -201,13 +261,97 @@ export function Conversation(p: ConversationProps) {
           )}
         </button>
         {p.agent && (
-          <button className="absolute top-3 left-1/2 flex max-w-[55%] -translate-x-1/2 flex-col items-center" onClick={p.onAgent} title={`${p.agent.name} の設定`}>
-            <Avatar agent={p.agent} working={p.running} className="size-14 text-2xl" />
-            <span className="relative -mt-1.5 max-w-full truncate rounded-full bg-zinc-200/90 px-3 py-0.5 text-[13px] font-medium backdrop-blur dark:bg-[#34383c]/90">{p.agent.name}</span>
-            {p.note && <span className="mt-1 animate-pulse text-xs text-zinc-500">{p.note}</span>}
-          </button>
+          <div className="absolute top-3 left-1/2 flex max-w-[70%] -translate-x-1/2 flex-col items-center">
+            <button className="flex flex-col items-center" onClick={p.onAgent} title={`${p.agent.name} の設定`}>
+              <span className="relative inline-flex items-center justify-center">
+                {inCall && p.voiceCall && (
+                  <span
+                    className={cx(
+                      "pointer-events-none absolute -inset-1.5 rounded-full transition-transform duration-75",
+                      p.voiceCall.userSpeaking
+                        ? "bg-emerald-500/25 ring-2 ring-emerald-500/60"
+                        : p.voiceCall.phase === "speaking"
+                          ? "bg-(--accent)/25 ring-2 ring-(--accent)/60"
+                          : "bg-zinc-400/15 ring-1 ring-zinc-400/35",
+                    )}
+                    style={{
+                      transform: `scale(${(1 + p.voiceCall.level * 0.24).toFixed(3)})`,
+                    }}
+                  />
+                )}
+                <Avatar
+                  agent={p.agent}
+                  working={p.running || (inCall && (p.voiceCall?.phase === "thinking" || p.voiceCall?.phase === "tool"))}
+                  className={cx("transition-all duration-300", inCall ? "size-20 text-3xl sm:size-24" : "size-14 text-2xl")}
+                />
+              </span>
+              <span className="relative -mt-1.5 max-w-full truncate rounded-full bg-zinc-200/90 px-3 py-0.5 text-[13px] font-medium backdrop-blur dark:bg-[#34383c]/90">
+                {p.agent.name}
+              </span>
+            </button>
+
+            {inCall && p.voiceCall ? (
+              <>
+                <span className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                  <span
+                    className={cx(
+                      "size-2 rounded-full",
+                      p.voiceCall.connecting
+                        ? "animate-pulse bg-amber-500"
+                        : p.voiceCall.micMuted
+                          ? "bg-zinc-400"
+                          : "animate-pulse bg-emerald-500",
+                    )}
+                  />
+                  {callStatusText(p.voiceCall)}
+                  {p.voiceCall.active && <span className="font-mono text-zinc-500">· {formatCallTimer(p.voiceCall.elapsedSeconds)}</span>}
+                </span>
+                <div className="mt-2 inline-flex items-center gap-2 rounded-full border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 shadow-lg backdrop-blur dark:border-zinc-700/80 dark:bg-[#2a2d30]/95">
+                  <button
+                    type="button"
+                    onClick={p.voiceCall.onToggleSpeaker}
+                    aria-label={p.voiceCall.speakerMuted ? "スピーカー消音を解除" : "スピーカーを消音"}
+                    title={p.voiceCall.speakerMuted ? "スピーカー消音を解除" : "スピーカーを消音"}
+                    className={cx(
+                      "flex size-9 items-center justify-center rounded-full transition-colors",
+                      p.voiceCall.speakerMuted
+                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                        : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-700/70",
+                    )}
+                  >
+                    {p.voiceCall.speakerMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={p.voiceCall.onToggleMic}
+                    aria-label={p.voiceCall.micMuted ? "マイク消音を解除" : "マイクを消音"}
+                    title={p.voiceCall.micMuted ? "マイク消音を解除" : "マイクを消音"}
+                    className={cx(
+                      "flex size-9 items-center justify-center rounded-full transition-colors",
+                      p.voiceCall.micMuted
+                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                        : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-700/70",
+                    )}
+                  >
+                    {p.voiceCall.micMuted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={p.voiceCall.onStop}
+                    aria-label="通話を終了"
+                    title="通話を終了"
+                    className="flex size-9 items-center justify-center rounded-full bg-red-500 text-white transition-colors hover:bg-red-600"
+                  >
+                    <PhoneOff className="size-4" />
+                  </button>
+                </div>
+              </>
+            ) : (
+              p.note && <span className="mt-1 animate-pulse text-xs text-zinc-500">{p.note}</span>
+            )}
+          </div>
         )}
-        {p.agent && p.status && (
+        {p.agent && p.status && !inCall && (
           <button
             className={cx("absolute left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-zinc-200/90 px-3 py-1 text-xs text-zinc-700 backdrop-blur hover:bg-zinc-300 dark:bg-[#34383c]/90 dark:text-zinc-300 dark:hover:bg-[#44484c]", p.note ? "top-[7.25rem]" : "top-[5.75rem]")}
             onClick={p.status.onClick}
@@ -215,7 +359,17 @@ export function Conversation(p: ConversationProps) {
             <SquareTerminal className="size-3.5" /> {p.status.label}
           </button>
         )}
-        <div className="relative">
+        <div className="relative flex items-center gap-2">
+          {p.voiceCall?.available && !inCall && (
+            <button
+              className={round}
+              onClick={p.voiceCall.onStart}
+              aria-label="音声通話を開始"
+              title="音声通話を開始"
+            >
+              <Phone className="size-4.5" />
+            </button>
+          )}
           <button className={round} onClick={() => setMenu((m) => !m)} aria-label="会話のメニュー" aria-expanded={menu}>
             <MoreHorizontal className="size-5" />
           </button>
@@ -296,7 +450,7 @@ export function Conversation(p: ConversationProps) {
             )}
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-3xl space-y-4 px-4 pt-32 pb-8">
+          <div className={cx("mx-auto w-full max-w-3xl space-y-4 px-4 pb-8 transition-[padding-top] duration-300", inCall ? "pt-60" : "pt-32")}>
             {p.older?.hasMore && (
               <div className="flex justify-center">
                 <button className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" onClick={p.older.load} disabled={p.older.loading}>
@@ -313,6 +467,7 @@ export function Conversation(p: ConversationProps) {
                 </Fragment>
               );
             })}
+            {liveTranscript && <LiveVoiceTranscript text={liveTranscript} />}
             {p.running && <DraftView draft={p.draft} toolRunning={toolRunning} />}
             {p.tail}
             {asked.filter((q) => q.background).map((q) => (

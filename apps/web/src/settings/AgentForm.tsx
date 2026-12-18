@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Camera, Trash2 } from "lucide-react";
+import { Camera, Trash2, Volume2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { readAvatar } from "../lib/avatar";
 import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/api";
@@ -39,7 +39,7 @@ export function AgentForm({
   asMain?: boolean;
   onClose(): void;
 }) {
-  const { agents, bots, groups, models, settings, toolProviders, reloadConfig, toast, report } = useApp();
+  const { agents, bots, groups, models, settings, voiceStatus, toolProviders, reloadConfig, toast, report } = useApp();
   const isBot = kind === "bot";
   const isMain = !!initial && initial.id === settings.mainBotId;
   const [id, setId] = useState(initial?.id ?? "");
@@ -60,6 +60,12 @@ export function AgentForm({
   const [skills, setSkills] = useState(initial?.skills ?? []);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [judge, setJudge] = useState(initial?.approvalJudge ?? {});
+  const [customVoice, setCustomVoice] = useState(Boolean(initial?.voice));
+  const [voiceName, setVoiceName] = useState(initial?.voice?.voice ?? settings.voice?.tts.voice ?? voiceStatus?.voices[0] ?? "none");
+  const [voiceCaption, setVoiceCaption] = useState(initial?.voice?.voiceCaption ?? "");
+  const [voiceInstructions, setVoiceInstructions] = useState(initial?.voice?.instructions ?? "");
+  const [voiceSpeed, setVoiceSpeed] = useState(String(initial?.voice?.speed ?? ""));
+  const [previewingVoice, setPreviewingVoice] = useState(false);
   const [busy, setBusy] = useState(false);
   const model = models.find((m) => m.id === modelId);
 
@@ -97,6 +103,14 @@ export function AgentForm({
           ...(b.settings && toolProviders.find((p) => p.id === b.providerId)?.kind === "command" ? { settings: cleanCommandSettings(b.settings) } : {}),
         })),
         approvalJudge: judge.modelId !== undefined || judge.guide?.trim() ? judge : null,
+        voice: customVoice
+          ? {
+              ...(voiceName.trim() ? { voice: voiceName.trim() } : {}),
+              ...(voiceCaption.trim() ? { voiceCaption: voiceCaption.trim() } : {}),
+              ...(voiceInstructions.trim() ? { instructions: voiceInstructions.trim() } : {}),
+              ...(numOrUndef(voiceSpeed) !== undefined ? { speed: numOrUndef(voiceSpeed) } : {}),
+            }
+          : null,
         skills,
         notify,
         ...(isBot ? { description: description.trim(), groupId, messaging } : {}),
@@ -239,6 +253,76 @@ export function AgentForm({
           <Input inputMode="numeric" value={maxTok} onChange={(e) => setMaxTok(e.target.value)} />
         </Field>
       </div>
+      {(settings.voice?.enabled || initial?.voice) && (
+        <div className="space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium">音声通話の声</p>
+              <p className="text-xs text-zinc-500">オフにすると、設定の「音声」で選んだ既定の声を使います</p>
+            </div>
+            <Checkbox label="このエージェント専用の声を使う" checked={customVoice} onChange={setCustomVoice} />
+          </div>
+          {customVoice && (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="声（voice）">
+                  <Select value={voiceName} onChange={(e) => setVoiceName(e.target.value)}>
+                    {[...new Set([...(voiceStatus?.voices ?? []), ...(voiceName ? [voiceName] : []), "none"])].map((v) => (
+                      <option key={v} value={v}>
+                        {v === "none" ? "none（モデル既定／キャプション指定）" : v}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="話す速さ（任意）" hint="空なら全体設定の値">
+                  <Input inputMode="decimal" value={voiceSpeed} onChange={(e) => setVoiceSpeed(e.target.value)} placeholder="1.0" />
+                </Field>
+              </div>
+              {(voiceStatus?.capabilities.voiceCaption || voiceCaption.trim().length > 0) && (
+                <Field label="声質の説明（voice_caption・任意）">
+                  <Input value={voiceCaption} onChange={(e) => setVoiceCaption(e.target.value)} placeholder="落ち着いた穏やかな声" />
+                </Field>
+              )}
+              {(voiceStatus?.capabilities.instructions || voiceInstructions.trim().length > 0) && (
+                <Field label="話し方の指示（instructions・任意）">
+                  <Input value={voiceInstructions} onChange={(e) => setVoiceInstructions(e.target.value)} placeholder="親しみやすい会話調で" />
+                </Field>
+              )}
+              <div>
+                <Button
+                  size="sm"
+                  icon={<Volume2 className="size-3.5" />}
+                  loading={previewingVoice}
+                  onClick={async () => {
+                    setPreviewingVoice(true);
+                    try {
+                      const blob = await api.previewVoiceTts({
+                        text: `こんにちは、${name.trim() || "アシスタント"}です。よろしくお願いします。`,
+                        tts: {
+                          ...(voiceName.trim() ? { voice: voiceName.trim() } : {}),
+                          ...(voiceCaption.trim() ? { voiceCaption: voiceCaption.trim() } : {}),
+                          ...(voiceInstructions.trim() ? { instructions: voiceInstructions.trim() } : {}),
+                          ...(numOrUndef(voiceSpeed) !== undefined ? { speed: numOrUndef(voiceSpeed) } : {}),
+                        },
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const audio = new Audio(url);
+                      audio.onended = () => URL.revokeObjectURL(url);
+                      await audio.play();
+                    } catch (e) {
+                      report(e);
+                    } finally {
+                      setPreviewingVoice(false);
+                    }
+                  }}
+                >
+                  試しに聴く
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       <ToolPicker value={tools} onChange={setTools} agentId={initial?.id} secrets={secrets} onSecrets={setSecrets} />
       {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
       <SkillPicker value={skills} onChange={setSkills} canRun={tools.some((b) => b.include.includes("run_command"))} />

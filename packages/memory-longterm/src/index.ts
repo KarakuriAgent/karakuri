@@ -234,6 +234,8 @@ export interface LongTermMemory {
   /** イベントの購読を始める */
   start(): void;
   stop(): Promise<void>;
+  /** 音声通話中など、LLM を使う裏の要約取り込みを一時保留・再開する */
+  setIngestPaused?(paused: boolean): void;
   /** 裏の作業（索引づくり）が終わるまで待つ。テスト用 */
   idle(): Promise<void>;
   /** 夜の整理を今すぐする。ふだんは 1 日 1 回、自動で動く */
@@ -401,6 +403,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
   /** 取り込みはモデルを呼ぶので遅い。索引づくりを待たせないよう、別の列にする */
   let ingestQueue: Promise<void> = Promise.resolve();
   let ingestQueued = false;
+  let ingestPaused = false;
 
   const timezone = async () => (await d.stores.settings.get()).timezone ?? defaultTimezone();
 
@@ -697,19 +700,19 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
 
   /** まだ取り込んでいない実行を、古い順に取り込む。古い事実を新しい発言で置き換えられるよう、順番を守る */
   const catchUpIngest = () => {
-    if (!d.callModel || ingestQueued) return;
+    if (!d.callModel || ingestQueued || ingestPaused) return;
     ingestQueued = true;
     ingestQueue = ingestQueue
       .then(async () => {
         ingestQueued = false;
         const a = active;
         const call = d.callModel;
-        if (stopped || !a?.s.ingestModel || !call) return;
+        if (stopped || ingestPaused || !a?.s.ingestModel || !call) return;
         const s = { ...a.s, ingestModel: a.s.ingestModel };
         const myEpoch = epoch;
         const cache = new Map<string, ChatMessage[]>();
         for (const run of index.pendingIngest()) {
-          if (stopped || active !== a || myEpoch !== epoch) return;
+          if (stopped || ingestPaused || active !== a || myEpoch !== epoch) return;
           await ingestRun(run, s, call, cache, myEpoch);
         }
       })
@@ -1529,6 +1532,10 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     admin,
     turn,
     consolidate,
+    setIngestPaused: (paused: boolean) => {
+      ingestPaused = paused;
+      if (!paused) catchUpIngest();
+    },
     start: () => {
       void listen().catch((e) => {
         if (!ac.signal.aborted) d.logger.error("long-term memory stopped listening", { error: String(e) });

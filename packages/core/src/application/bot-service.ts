@@ -75,6 +75,9 @@ export class BotService {
   private readonly asked = new Map<string, { input: UserInput; receivedAt: string }>();
   /** 返信の後に裏で動く記憶の更新。実行中とは扱わず、新しい実行が始まるときに中断する */
   private readonly maintenance = new Map<string, AbortController>();
+  /** 音声通話中の Bot（ターン間の裏記憶整理を通話終了まで保留し、ローカル LLM の KV キャッシュを守る） */
+  private readonly activeCalls = new Set<string>();
+  private readonly deferredMaintenance = new Set<string>();
   /** 裏の更新は、全体で同時に 1 つだけ */
   private readonly background = new KeyedLock();
   /** すべて止めている間は、新しい実行も返信も始めない */
@@ -212,7 +215,7 @@ export class BotService {
   }
 
   /** ユーザーからの送信。実行中でモデル設定が同じかつ先行待ちがなければ、その会話に追加する */
-  async send(botId: string, input: UserInput, opts: { override?: ModelOverride } = {}): Promise<SendResult> {
+  async send(botId: string, input: UserInput, opts: { override?: ModelOverride; voice?: boolean } = {}): Promise<SendResult> {
     return this.lock.run(botId, async () => {
       const bot = await this.getBot(botId);
       const chat = await this.ensureChat(botId);
@@ -230,6 +233,7 @@ export class BotService {
         text: input.text,
         ...(input.images?.length ? { images: input.images } : {}),
         ...(target.override ? { override: target.override } : {}),
+        ...(opts.voice ? { voice: true } : {}),
         status: "queued",
         expectsReply: false,
         chainId: id,
@@ -243,7 +247,7 @@ export class BotService {
         !!active?.resolved &&
         active.resolved.modelId === target.modelId &&
         active.resolved.thinkingLevel === target.thinkingLevel;
-      if (!hasQueuedUser && sameTarget && (await this.d.executor.steer(chat.id, id, input, item.createdAt))) {
+      if (!hasQueuedUser && sameTarget && (await this.d.executor.steer(chat.id, id, input, item.createdAt, opts.voice))) {
         return { inboxId: id, status: "steering", runId: this.d.runs.activeRunOf(chat.id)?.runId };
       }
 
@@ -465,6 +469,7 @@ export class BotService {
         author: item.author,
         fromOutsider: isOutsider(root),
         receivedAt: item.createdAt,
+        ...(item.voice ? { voice: true } : {}),
         override: target.override,
         fallbackMissingOverrideModel: true,
         extras: () => this.extras(bot, item),
@@ -508,7 +513,7 @@ export class BotService {
   }
 
   /** steer した入力が会話に入った */
-  private async consume(inboxId: string, active: ActiveRun): Promise<{ input: UserInput; receivedAt: string } | undefined> {
+  private async consume(inboxId: string, active: ActiveRun): Promise<{ input: UserInput; receivedAt: string; voice?: boolean } | undefined> {
     const asked = this.asked.get(inboxId);
     if (asked) {
       this.asked.delete(inboxId);
@@ -523,7 +528,7 @@ export class BotService {
     active.notify = true;
     active.joined = true;
     await this.save([{ ...rest, status: "done", runId: active.run?.runId }]);
-    return { input: { text: item.text, images }, receivedAt: item.createdAt };
+    return { input: { text: item.text, images }, receivedAt: item.createdAt, ...(item.voice ? { voice: true } : {}) };
   }
 
   private async finish(active: ActiveRun, sessionId: string, runId: string | undefined, r: { text?: string; error?: string; aborted?: boolean }): Promise<void> {
@@ -596,8 +601,25 @@ export class BotService {
     this.maintenance.delete(botId);
   }
 
+  /** 音声通話の開始・終了を知らせる。通話中は裏の自動記憶整理を保留し、終話後にまとめて走らせる */
+  setCallActive(botId: string, active: boolean): void {
+    if (active) {
+      this.activeCalls.add(botId);
+      this.cancelMaintenance(botId);
+    } else {
+      this.activeCalls.delete(botId);
+      if (this.deferredMaintenance.delete(botId)) {
+        this.maintain(botId, "auto");
+      }
+    }
+  }
+
   /** 会話が長くなっていれば（manual なら必ず）、裏で記憶を更新して切り詰める */
   private maintain(botId: string, trigger: "auto" | "manual"): void {
+    if (trigger === "auto" && this.activeCalls.has(botId)) {
+      this.deferredMaintenance.add(botId);
+      return;
+    }
     if (this.active.has(botId) || this.maintenance.has(botId) || this.stopping) return;
     const ac = new AbortController();
     const { signal } = ac;

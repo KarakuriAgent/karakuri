@@ -103,8 +103,10 @@ export interface RunStartRequest {
   sliceHistory?(p: PreparedRun, inputText: string): ChatMessage[];
   /** 本人以外が発端の実行。履歴に添えてある過去の記録を見せない */
   fromOutsider?: boolean;
+  /** 音声通話モードでの発言か */
+  voice?: boolean;
   /** steer した入力が会話に入ったとき。戻り値を履歴に保存する */
-  onInputConsumed?(inputId: string): Promise<{ input: UserInput; receivedAt: string } | undefined>;
+  onInputConsumed?(inputId: string): Promise<{ input: UserInput; receivedAt: string; voice?: boolean } | undefined>;
 }
 
 /**
@@ -132,8 +134,8 @@ export class RunExecutor {
   }
 
   /** 実行中の会話に追加する。できなければ false */
-  async steer(sessionId: string, inputId: string, input: UserInput, receivedAt: string): Promise<boolean> {
-    const text = renderMessage({ text: input.text, receivedAt }, await this.timezone());
+  async steer(sessionId: string, inputId: string, input: UserInput, receivedAt: string, voice?: boolean): Promise<boolean> {
+    const text = renderMessage({ text: input.text, receivedAt, ...(voice ? { voice: true } : {}) }, await this.timezone());
     return this.d.runs.steer(sessionId, inputId, { ...input, text });
   }
 
@@ -153,7 +155,7 @@ export class RunExecutor {
       if (input.images?.length && !prepared.spec.model.input.includes("image")) {
         throw invalid(`モデル '${prepared.spec.model.name ?? prepared.spec.model.modelId}' は画像入力に対応していません`);
       }
-      const userMessage = { ...this.userMessage(sessionId, runId, input, req.author, req.receivedAt), ...(recall ? { recall } : {}) };
+      const userMessage = { ...this.userMessage(sessionId, runId, input, req.author, req.receivedAt, req.voice), ...(recall ? { recall } : {}) };
       await stores.messages.append([userMessage]);
       await stores.sessions.patch(sessionId, {
         ...(session.kind === "chat" && !session.title ? { title: input.text.slice(0, 40) } : {}),
@@ -202,7 +204,7 @@ export class RunExecutor {
     }
   }
 
-  private userMessage(sessionId: string, runId: string, input: UserInput, author?: MessageAuthor, receivedAt?: string): ChatMessage {
+  private userMessage(sessionId: string, runId: string, input: UserInput, author?: MessageAuthor, receivedAt?: string, voice?: boolean): ChatMessage {
     const now = this.d.clock.now().toISOString();
     return {
       id: this.d.ids.next("msg"),
@@ -210,7 +212,7 @@ export class RunExecutor {
       role: "user",
       ...(author ? { author } : {}),
       parts: [{ type: "text", text: input.text }, ...(input.images ?? []).map((i) => ({ type: "image" as const, ...i }))],
-      meta: { runId },
+      meta: { runId, ...(voice ? { voice: true } : {}) },
       createdAt: now,
       receivedAt: receivedAt ?? now,
     };
@@ -231,7 +233,7 @@ export class RunExecutor {
       if (ac.signal.aborted) return undefined;
     }
     const history = req.sliceHistory ? req.sliceHistory(p, inputForFit) : p.history;
-    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}) }, p.timezone);
+    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}), ...(req.voice ? { voice: true } : {}) }, p.timezone);
     const handle = engine.start({ runId, sessionId, spec: p.spec, history: history.map((m) => forModel(m, p.timezone, !req.fromOutsider)), input: { ...req.input, text } });
     runs.attach(runId, handle);
     return { handle, spec: p.spec };
@@ -263,7 +265,7 @@ export class RunExecutor {
           this.d.runs.inputConsumed(runId, e.inputId);
           const consumed = await req.onInputConsumed?.(e.inputId);
           if (!consumed) continue;
-          const message = this.userMessage(sessionId, runId, consumed.input, { type: "user" }, consumed.receivedAt);
+          const message = this.userMessage(sessionId, runId, consumed.input, { type: "user" }, consumed.receivedAt, consumed.voice);
           await stores.messages.append([message]);
           emit({ type: "message.injected", runId, inboxId: e.inputId, message });
           continue;

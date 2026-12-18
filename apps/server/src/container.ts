@@ -13,6 +13,7 @@ import {
   QuestionService,
   RemoteTaskService,
   ScheduleService,
+  SkillService,
   SubscriptionService,
   BotService,
   ChatService,
@@ -32,12 +33,13 @@ import {
   type Logger,
   type ModelCatalog,
   type PromptContributor,
-  SkillService,
+  type SpeechBackend,
   type Stores,
   ToolGate,
   ToolService,
   type ToolDriver,
   type TurnRecall,
+  VoiceSessionService,
 } from "@karakuri/core";
 import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { longTermMemory, type LongTermMemory } from "@karakuri/memory-longterm";
@@ -50,8 +52,10 @@ import { commandTools } from "@karakuri/tools-command";
 import { imageTools } from "@karakuri/tools-image";
 import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
 import { webTools } from "@karakuri/tools-web";
+import { createSpeechCppBackend } from "@karakuri/voice-speechcpp";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
+import { MemoryApiTokenStore, SqliteApiTokenStore, type ApiTokenStore } from "./auth/tokens.js";
 import { pluginDataDir, pluginsConfigPath, pluginsDir, skillsDir, type ServerConfig } from "./config.js";
 
 export interface Container {
@@ -77,6 +81,7 @@ export interface Container {
   plugins?: PluginManager;
   hub: EventHub;
   seeder: LocalProviderSeeder;
+  voice: VoiceSessionService;
   auth: OidcAuth;
 }
 
@@ -88,6 +93,8 @@ export interface ContainerOverrides {
   /** 予定の時刻の判断に使う */
   clock?: Clock;
   authSessions?: AuthSessionStore;
+  apiTokens?: ApiTokenStore;
+  speech?: SpeechBackend;
   /** 道具の種類。省略時は組み込みのもの */
   toolDrivers?: ToolDriver[];
   /** 通知の届け方。省略時は Web Push */
@@ -130,6 +137,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const db = o.stores && o.authSessions ? undefined : openDatabase(cfg.dbPath);
   const stores = o.stores ?? createSqliteStores(db!, cfg.secretKey);
   const authSessions = o.authSessions ?? (db ? new SqliteAuthSessionStore(db) : new MemoryAuthSessionStore());
+  const apiTokens = o.apiTokens ?? (db ? new SqliteApiTokenStore(db) : new MemoryApiTokenStore());
   const engine = o.engine ?? new PiAgentEngine({ ids: randomIds });
   const catalog = o.catalog ?? new PiModelCatalog();
 
@@ -241,6 +249,19 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   });
   const seeder = new LocalProviderSeeder(stores, config, logger);
+  const voice = new VoiceSessionService({
+    stores,
+    speech: o.speech ?? createSpeechCppBackend(),
+    bots,
+    chat,
+    approvals,
+    questions,
+    hub,
+    ids: randomIds,
+    clock: o.clock ?? systemClock,
+    logger,
+    setLongTermIngestPaused: (paused) => longTerm.setIngestPaused?.(paused),
+  });
 
   const auth = new OidcAuth(
     {
@@ -251,6 +272,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     },
     authSessions,
     logger,
+    apiTokens,
   );
 
   o.plugins?.attachRuntime(
@@ -264,5 +286,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     stores,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, longTerm, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, longTerm, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, voice, auth };
 }

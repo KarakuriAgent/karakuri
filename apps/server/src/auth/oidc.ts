@@ -6,6 +6,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, getSignedCookie, setCookie, setSignedCookie } from "hono/cookie";
 import type { Logger } from "@karakuri/core";
 import type { AuthSessionStore, AuthUser } from "./sessions.js";
+import { isPersonalApiToken, MemoryApiTokenStore, type ApiTokenStore } from "./tokens.js";
 
 export interface OidcSettings {
   issuer: string;
@@ -37,7 +38,12 @@ export class OidcAuth {
     private readonly s: OidcSettings,
     private readonly sessions: AuthSessionStore,
     private readonly logger: Logger,
+    private readonly tokens: ApiTokenStore = new MemoryApiTokenStore(),
   ) {}
+
+  tokenStore(): ApiTokenStore {
+    return this.tokens;
+  }
 
   /** discovery は最初のログイン時に行い、失敗したら次回やり直す（IdP が一時的に落ちていても起動できる） */
   private config(): Promise<oidc.Configuration> {
@@ -162,8 +168,7 @@ export class OidcAuth {
 
   // ── 認証 ─────────────────────────────────────────────
 
-  private async userFromSession(c: Context): Promise<AuthUser | null> {
-    const token = getCookie(c, SESSION_COOKIE);
+  private async userFromSessionToken(token: string | undefined): Promise<AuthUser | null> {
     if (!token) return null;
     const s = await this.sessions.get(token);
     if (!s) return null;
@@ -174,19 +179,32 @@ export class OidcAuth {
     return { sub: s.sub, email: s.email, name: s.name };
   }
 
+  private async userFromSession(c: Context): Promise<AuthUser | null> {
+    return this.userFromSessionToken(getCookie(c, SESSION_COOKIE));
+  }
+
   /**
-   * 同じ IdP が発行した JWT（ID トークン / アクセストークン）を Bearer で受け付ける。
-   * 将来のモバイルアプリや CLI 用（Hermes のモバイルと同じ方式）。
+   * 個人用 API トークン（krk_...）または同じ IdP が発行した JWT を Bearer で受け付ける。
    */
-  private async userFromBearer(c: Context): Promise<AuthUser | null> {
-    const h = c.req.header("authorization");
+  private async verifyBearerHeader(h: string | undefined): Promise<AuthUser | null> {
     if (!h?.toLowerCase().startsWith("bearer ")) return null;
+    const raw = h.slice(7).trim();
+    if (!raw) return null;
+
+    if (isPersonalApiToken(raw) || raw.startsWith("krk_")) {
+      const t = await this.tokens.verify(raw);
+      if (!t) throw new AuthRejected("API トークンが無効です");
+      if (!this.isAllowed(t.email)) throw new AuthRejected(`許可されていないユーザーです: ${t.email}`);
+      if (!t.lastUsedAt || Date.now() - Date.parse(t.lastUsedAt) > 60_000) await this.tokens.touch(raw);
+      return { sub: t.sub, email: t.email, ...(t.name ? { name: t.name } : {}) };
+    }
+
     const config = await this.config();
     const meta = config.serverMetadata();
     if (!meta.jwks_uri) throw new AuthRejected("IdP に jwks_uri がありません");
     this.jwks ??= createRemoteJWKSet(new URL(meta.jwks_uri));
     try {
-      const { payload } = await jwtVerify(h.slice(7).trim(), this.jwks, { issuer: meta.issuer, audience: this.s.clientId });
+      const { payload } = await jwtVerify(raw, this.jwks, { issuer: meta.issuer, audience: this.s.clientId });
       const email = typeof payload.email === "string" ? payload.email.toLowerCase() : undefined;
       if (!this.isAllowed(email)) throw new AuthRejected(`許可されていないユーザーです: ${email ?? "メール不明"}`);
       return { sub: String(payload.sub), email };
@@ -194,6 +212,33 @@ export class OidcAuth {
       if (e instanceof AuthRejected) throw e;
       throw new AuthRejected(`トークンが不正です: ${(e as Error).message}`);
     }
+  }
+
+  private async userFromBearer(c: Context): Promise<AuthUser | null> {
+    return this.verifyBearerHeader(c.req.header("authorization"));
+  }
+
+  /** WebSocket Upgrade リクエストの認証（Bearer または セッション Cookie + Origin 検査） */
+  async authenticateUpgrade(headers: {
+    authorization?: string;
+    cookie?: string;
+    origin?: string;
+  }): Promise<{ ok: true; user: AuthUser; authVia: "session" | "bearer" } | { ok: false; status: 401 | 403; message: string }> {
+    try {
+      const bearer = await this.verifyBearerHeader(headers.authorization);
+      if (bearer) return { ok: true, user: bearer, authVia: "bearer" };
+    } catch (e) {
+      if (e instanceof AuthRejected) return { ok: false, status: 401, message: e.message };
+      throw e;
+    }
+
+    const sessionToken = parseCookieValue(headers.cookie, SESSION_COOKIE);
+    const user = await this.userFromSessionToken(sessionToken);
+    if (!user) return { ok: false, status: 401, message: "ログインが必要です" };
+    if (!headers.origin || !this.s.publicUrls.includes(headers.origin)) {
+      return { ok: false, status: 403, message: "Origin が一致しません" };
+    }
+    return { ok: true, user, authVia: "session" };
   }
 
   /** クッキー認証で状態を変えるリクエストは、Origin が公開 URL と一致することを要求する（CSRF 対策） */
@@ -251,4 +296,21 @@ export class OidcAuth {
 export function safeReturnTo(v: string | undefined): string {
   if (!v || !v.startsWith("/") || v.startsWith("//") || v.startsWith("/\\")) return "/";
   return v;
+}
+
+function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    if (trimmed.slice(0, eq).trim() === name) {
+      try {
+        return decodeURIComponent(trimmed.slice(eq + 1).trim());
+      } catch {
+        return trimmed.slice(eq + 1).trim();
+      }
+    }
+  }
+  return undefined;
 }

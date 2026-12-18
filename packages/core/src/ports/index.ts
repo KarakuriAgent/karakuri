@@ -44,6 +44,9 @@ import type { AppView, AppViewData,
   ToolProviderConfig,
   Usage,
   UserInput,
+  VoiceModelSummary,
+  VoiceSettings,
+  VoiceStatus,
 } from "../domain/types.js";
 
 // ── エンジン ────────────────────────────────────────────────
@@ -624,6 +627,66 @@ export interface TurnRecall {
   recall(q: { agentId: string; sessionId: string; text: string; signal: AbortSignal }): Promise<string | undefined>;
   /** 入力中の下書き。送信より前に探しておく。結果は待たない */
   draft(q: { agentId: string; sessionId: string; text: string }): void;
+}
+
+// ── 音声エンジン（speech.cpp など） ─────────────────────────
+
+export interface SpeechProbeResult {
+  connected: boolean;
+  models?: {
+    tts?: VoiceModelSummary;
+    asr?: VoiceModelSummary;
+    vad?: VoiceModelSummary;
+  };
+  voices: string[];
+  capabilities: VoiceStatus["capabilities"];
+  /** 合成モデルが受け付けるオプション名一覧 */
+  ttsOptions?: string[];
+  /** 認識モデルが受け付けるオプション名一覧 */
+  asrOptions?: string[];
+  error?: string;
+}
+
+export interface RealtimeTranscriptionEvents {
+  onSpeechStarted(): void;
+  onSpeechStopped?(): void;
+  onTranscript(text: string, final: boolean): void;
+  onError(error: Error): void;
+}
+
+export interface RealtimeTranscriptionSession {
+  /** sampleRate (16000 or 24000) の s16le mono PCM を追加する */
+  appendAudio(pcm: Uint8Array, sampleRate: 16000 | 24000): void;
+  commit(): void;
+  clear(): void;
+  close(): void;
+}
+
+export interface SynthesizeRequest {
+  baseUrl: string;
+  text: string;
+  tts: VoiceSettings["tts"];
+  responseFormat: "wav" | "pcm";
+  signal?: AbortSignal;
+}
+
+export interface SynthesizedStream {
+  sampleRate: number;
+  chunks: AsyncIterable<Uint8Array>;
+}
+
+export interface SpeechBackend {
+  readonly kind: "speech.cpp";
+  probe(baseUrl: string, signal?: AbortSignal): Promise<SpeechProbeResult>;
+  openTranscription(
+    opts: {
+      baseUrl: string;
+      asr: VoiceSettings["asr"];
+      keywords?: string[];
+    },
+    events: RealtimeTranscriptionEvents,
+  ): Promise<RealtimeTranscriptionSession>;
+  synthesize(req: SynthesizeRequest): Promise<SynthesizedStream>;
 }
 
 // ── その他 ──────────────────────────────────────────────────

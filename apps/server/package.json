@@ -25,6 +25,7 @@
     "@karakuri/tools-image": "workspace:*",
     "@karakuri/tools-mcp": "workspace:*",
     "@karakuri/tools-web": "workspace:*",
+    "@karakuri/voice-speechcpp": "workspace:*",
     "hono": "^4.13.27",
     "jose": "^6.3.1",
     "openid-client": "^6.9.1",

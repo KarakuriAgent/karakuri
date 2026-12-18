@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ArrowLeft, BookOpen, Bot, Brain, CalendarClock, Boxes, Plug, Puzzle, SlidersHorizontal, Wrench } from "lucide-react";
+import { ArrowLeft, BookOpen, Bot, Brain, CalendarClock, Boxes, Mic, Plug, Puzzle, SlidersHorizontal, Wrench } from "lucide-react";
 import { backToChat, navigate, type SettingsTab } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
@@ -7,6 +7,7 @@ import { PluginFrame } from "../components/PluginFrame";
 import { GeneralTab } from "./GeneralTab";
 import { ProvidersTab } from "./ProvidersTab";
 import { ModelsTab } from "./ModelsTab";
+import { VoiceTab } from "./VoiceTab";
 import { ToolsTab } from "./ToolsTab";
 import { SkillsTab } from "./SkillsTab";
 import { ScheduleList } from "../bots/SchedulesPanel";
@@ -18,6 +19,7 @@ const TABS: { id: Exclude<SettingsTab, "plugin">; label: string; icon: typeof Bo
   { id: "general", label: "一般", icon: SlidersHorizontal, desc: "タイムゾーン・通知・アカウント" },
   { id: "providers", label: "プロバイダー", icon: Plug, desc: "LLM の接続先と API キー" },
   { id: "models", label: "モデル", icon: Boxes, desc: "利用するモデルの登録" },
+  { id: "voice", label: "音声", icon: Mic, desc: "リアルタイム音声通話と speech.cpp の連携設定" },
   { id: "tools", label: "道具", icon: Wrench, desc: "Bot に使わせる道具の登録" },
   { id: "skills", label: "スキル", icon: BookOpen, desc: "Bot に持たせる手順書" },
   { id: "agents", label: "エージェント", icon: Bot, desc: "システムプロンプトやモデルの組み合わせ" },
@@ -27,11 +29,12 @@ const TABS: { id: Exclude<SettingsTab, "plugin">; label: string; icon: typeof Bo
 ];
 
 export function SettingsPage({ tab, pluginId }: { tab: SettingsTab; pluginId?: string }) {
-  const { toolProviders, plugins, reloadConfig, report } = useApp();
+  const { toolProviders, plugins, voiceStatus, reloadConfig, report } = useApp();
   // ログイン切れなど、画面の外で変わったものも出す
   useEffect(() => void reloadConfig().catch(report), [reloadConfig, report]);
   const loginNeeded = toolProviders.some((p) => p.enabled && p.login?.state === "required");
   const pluginProblem = !!plugins.configError || plugins.plugins.some((p) => p.status === "failed" || p.status === "degraded");
+  const voiceProblem = !!voiceStatus?.enabled && !voiceStatus.connected;
   const pluginTabs = plugins.plugins.filter((p) => p.ui?.settingsTab && p.uiEntries?.settingsTab);
   const activePlugin = tab === "plugin" && pluginId ? pluginTabs.find((p) => p.id === pluginId) : undefined;
   const current = tab !== "plugin" ? TABS.find((t) => t.id === tab) : undefined;
@@ -58,6 +61,7 @@ export function SettingsPage({ tab, pluginId }: { tab: SettingsTab; pluginId?: s
               )}
             >
               <t.icon className="size-4" /> {t.label}
+              {t.id === "voice" && voiceProblem && <span className="size-2 rounded-full bg-amber-500" role="img" aria-label="speech.cpp に接続できません" />}
               {t.id === "tools" && loginNeeded && <span className="size-2 rounded-full bg-amber-500" role="img" aria-label="ログインが必要なものがあります" />}
               {t.id === "plugins" && pluginProblem && <span className="size-2 rounded-full bg-amber-500" role="img" aria-label="エラーのあるプラグインがあります" />}
             </button>
@@ -113,6 +117,7 @@ export function SettingsPage({ tab, pluginId }: { tab: SettingsTab; pluginId?: s
               {tab === "general" && <GeneralTab />}
               {tab === "providers" && <ProvidersTab />}
               {tab === "models" && <ModelsTab />}
+              {tab === "voice" && <VoiceTab />}
               {tab === "tools" && <ToolsTab />}
               {tab === "skills" && <SkillsTab />}
               {tab === "agents" && <AgentsTab />}

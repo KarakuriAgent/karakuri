@@ -87,6 +87,7 @@ const sameModel = (msg: AssistantMessage, target: TargetModel) =>
  */
 export function toPiMessages(history: ChatMessage[], target?: TargetModel): Message[] {
   return history.flatMap((m): Message[] => {
+    if (m.meta.call) return [];
     if (m.native?.engine === ENGINE_ID) {
       const msg = m.native.payload as Message;
       if (target && msg.role === "assistant" && !sameModel(msg, target)) {

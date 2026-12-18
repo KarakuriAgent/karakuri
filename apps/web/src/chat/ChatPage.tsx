@@ -14,9 +14,11 @@ import { Conversation } from "./Conversation";
 import { ModelOverridePicker } from "./ModelOverridePicker";
 import { Sidebar } from "./Sidebar";
 import { pendingSends, useChat } from "./useChat";
+import { useVoiceCall, type VoiceCallController } from "./useVoiceCall";
 
 export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }> }) {
-  const { settings, bots, plugins } = useApp();
+  const { settings, bots, plugins, toast, report } = useApp();
+  const voice = useVoiceCall({ onError: report, onToast: (m) => toast(m, "info") });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const botId = route.name === "bot" ? route.botId : undefined;
   const pluginPage = route.name === "plugin" ? { pluginId: route.pluginId, pageId: route.pageId } : undefined;
@@ -66,8 +68,8 @@ export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }
           sidebarOpen && "overflow-hidden max-md:translate-x-[min(82vw,20rem)] max-md:rounded-l-[2.5rem] max-md:shadow-2xl",
         )}
       >
-        {route.name === "chat" && <ChatView key={route.sessionId ?? "new"} sessionId={route.sessionId} onOpenSidebar={open} />}
-        {botId && !lost && <BotChatView key={botId} botId={botId} onOpenSidebar={open} />}
+        {route.name === "chat" && <ChatView key={route.sessionId ?? "new"} sessionId={route.sessionId} onOpenSidebar={open} voice={voice} />}
+        {botId && !lost && <BotChatView key={botId} botId={botId} onOpenSidebar={open} voice={voice} />}
         {route.name === "plugin" && (
           <div className="flex h-full flex-col">
             <header className="flex items-center gap-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
@@ -102,8 +104,16 @@ export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }
   );
 }
 
-function ChatView({ sessionId, onOpenSidebar }: { sessionId?: string; onOpenSidebar(): void }) {
-  const { agents, models, settings, sessions, loaded, reloadSessions, report } = useApp();
+function ChatView({
+  sessionId,
+  onOpenSidebar,
+  voice,
+}: {
+  sessionId?: string;
+  onOpenSidebar(): void;
+  voice: VoiceCallController;
+}) {
+  const { agents, models, settings, voiceStatus, sessions, loaded, reloadSessions, report } = useApp();
   // チャットの相手は、チャット用エージェント 1 体で固定
   const agent = agents.find((a) => a.id === settings.defaultAgentId);
   const session = sessionId ? sessions.find((s) => s.id === sessionId) : undefined;
@@ -176,12 +186,50 @@ function ChatView({ sessionId, onOpenSidebar }: { sessionId?: string; onOpenSide
     }
   };
 
+  const voiceAvailable = Boolean(agent && voiceStatus?.enabled && voiceStatus.connected);
+  const hereInCall = sessionId ? voice.isForTarget({ kind: "chat", sessionId }) : false;
+
+  const startVoiceCall = async () => {
+    if (!agent) return;
+    const sendOverride = override && !effective.missingModelId ? override : undefined;
+    if (sessionId) {
+      await patchChainRef.current;
+      await voice.start({ kind: "chat", sessionId }, sendOverride);
+      return;
+    }
+    try {
+      const s = await api.createSession(sendOverride ? { override: sendOverride } : {});
+      await reloadSessions();
+      navigate(`/c/${s.id}`);
+      await voice.start({ kind: "chat", sessionId: s.id }, sendOverride);
+    } catch (e) {
+      report(e);
+    }
+  };
+
   return (
     <Conversation
       {...chat}
       onOpenSidebar={onOpenSidebar}
       agent={agent}
       onAgent={() => navigate("/settings/agents")}
+      voiceCall={{
+        available: voiceAvailable,
+        active: hereInCall && voice.status === "active",
+        connecting: hereInCall && voice.status === "connecting",
+        phase: voice.phase,
+        phaseLabel: voice.phaseLabel,
+        userSpeaking: voice.userSpeaking,
+        liveTranscript: voice.liveTranscript,
+        micMuted: voice.micMuted,
+        speakerMuted: voice.speakerMuted,
+        elapsedSeconds: voice.elapsedSeconds,
+        level: voice.level,
+        onStart: () => void startVoiceCall(),
+        onStop: () => voice.stop(),
+        onToggleMic: () => voice.toggleMicMute(),
+        onToggleSpeaker: () => voice.toggleSpeakerMute(),
+      }}
       info={
         model && agent
           ? `${model.name ?? model.modelId} · 思考 ${thinkingLabel(model, effective.thinkingLevel)}${effective.isOverridden ? "（このチャットで変更中）" : ""}`

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type UserInput } from "../lib/api";
 import { reportSeen } from "../lib/attention";
+import { useApp } from "../lib/store";
 import { useRunView } from "./useRunView";
 
 /** 新しいチャットで作ったセッションへ、遷移後に送る入力 */
 export const pendingSends = new Map<string, UserInput>();
 
 export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
+  const { onEvent } = useApp();
   const { messages, setMessages, draft, setDraft, tools, setTools, runId, setRunId, error, setError, consume } = useRunView();
   const [loading, setLoading] = useState(false);
   /** 届かなかった入力。入力欄に戻す */
@@ -14,6 +16,8 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
   const known = useRef(new Set<string>());
   known.current = new Set(messages.map((m) => m.id));
   const streamAbort = useRef<AbortController | null>(null);
+  const sendingLocal = useRef(false);
+  const followedRuns = useRef(new Set<string>());
   const onRunEndRef = useRef(onRunEnd);
   onRunEndRef.current = onRunEnd;
 
@@ -51,6 +55,7 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
     setTools([]);
     setError(null);
     setRunId(null);
+    followedRuns.current.clear();
     if (!sessionId) return;
     const ac = new AbortController();
     streamAbort.current = ac;
@@ -67,6 +72,7 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
           pendingSends.delete(sessionId);
           void sendInner(sessionId, pending, ac);
         } else if (detail.activeRunId) {
+          followedRuns.current.add(detail.activeRunId);
           // 既に保存済みのものと重複しないよう、そのまま流す（id で重複排除）
           const r = await consume(api.runEvents(detail.activeRunId, ac.signal));
           if (!r.ended) await recover(sessionId, ac.signal);
@@ -81,12 +87,49 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
         }
       }
     })();
-    return () => ac.abort(); // 画面を離れても実行はサーバーで続く
+
+    const off = onEvent((e) => {
+      if (ac.signal.aborted) return;
+      if (e === "ready") {
+        if (!sendingLocal.current) {
+          void api
+            .messages(sessionId)
+            .then((saved) => !ac.signal.aborted && setMessages(saved))
+            .catch(() => {});
+        }
+        return;
+      }
+      if (e.event.type === "call.marker" && e.event.sessionId === sessionId) {
+        const marker = e.event.message;
+        setMessages((cur) => (cur.some((m) => m.id === marker.id) ? cur : [...cur, marker]));
+        return;
+      }
+      if (!("sessionId" in e) || e.sessionId !== sessionId) return;
+      if (e.event.type === "run.started" && !sendingLocal.current && !followedRuns.current.has(e.event.runId)) {
+        const rid = e.event.runId;
+        followedRuns.current.add(rid);
+        void (async () => {
+          setRunId(rid);
+          const r = await consume(api.runEvents(rid, ac.signal));
+          if (!r.ended && !ac.signal.aborted) await recover(sessionId, ac.signal);
+          if (ac.signal.aborted) return;
+          setRunId(null);
+          setDraft(null);
+          onRunEndRef.current();
+        })();
+      }
+    });
+
+    return () => {
+      off();
+      ac.abort(); // 画面を離れても実行はサーバーで続く
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
   const sendInner = useCallback(
     async (sid: string, input: UserInput, ac: AbortController) => {
+      sendingLocal.current = true;
       setError(null);
       setRejected(null);
       const before = known.current;
@@ -103,26 +146,32 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
         },
       ]);
       setRunId("pending");
-      const r = await consume(api.send(sid, input, ac.signal), optimisticId);
-      if (ac.signal.aborted) return;
-      let delivered = r.started;
-      if (!r.started && !(r.failure instanceof ApiError)) {
-        // 応答を受け取れなかっただけで、届いていることもある
-        const saved = await api.messages(sid).catch(() => undefined);
-        delivered = !!saved?.some((m) => m.role === "user" && !before.has(m.id));
-        if (delivered) setMessages(saved!);
+      try {
+        const r = await consume(api.send(sid, input, ac.signal), optimisticId, (ev) => {
+          if (ev.type === "run.started") followedRuns.current.add(ev.runId);
+        });
+        if (ac.signal.aborted) return;
+        let delivered = r.started;
+        if (!r.started && !(r.failure instanceof ApiError)) {
+          // 応答を受け取れなかっただけで、届いていることもある
+          const saved = await api.messages(sid).catch(() => undefined);
+          delivered = !!saved?.some((m) => m.role === "user" && !before.has(m.id));
+          if (delivered) setMessages(saved!);
+        }
+        if (!delivered) {
+          setMessages((m) => m.filter((x) => x.id !== optimisticId));
+          setRejected(input);
+          setError(r.failure?.message ?? "送信できませんでした");
+        } else if (!r.ended) {
+          await recover(sid, ac.signal);
+        }
+        if (ac.signal.aborted) return;
+        setRunId(null);
+        setDraft(null);
+        onRunEndRef.current();
+      } finally {
+        sendingLocal.current = false;
       }
-      if (!delivered) {
-        setMessages((m) => m.filter((x) => x.id !== optimisticId));
-        setRejected(input);
-        setError(r.failure?.message ?? "送信できませんでした");
-      } else if (!r.ended) {
-        await recover(sid, ac.signal);
-      }
-      if (ac.signal.aborted) return;
-      setRunId(null);
-      setDraft(null);
-      onRunEndRef.current();
     },
     [consume, recover],
   );

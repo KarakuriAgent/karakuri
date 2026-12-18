@@ -6,8 +6,10 @@ import { PluginManager } from "@karakuri/plugins";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { createApp } from "./app.js";
 import { SqliteAuthSessionStore } from "./auth/sessions.js";
+import { SqliteApiTokenStore } from "./auth/tokens.js";
 import { loadConfig, pluginDataDir, pluginsConfigPath, pluginsDir } from "./config.js";
 import { createContainer } from "./container.js";
+import { attachVoiceWebSocket } from "./ws.js";
 
 const VERSION = "0.1.0";
 
@@ -17,6 +19,7 @@ const logger = consoleLogger(cfg.logLevel);
 const db = openDatabase(cfg.dbPath);
 const stores = createSqliteStores(db, cfg.secretKey);
 const authSessions = new SqliteAuthSessionStore(db);
+const apiTokens = new SqliteApiTokenStore(db);
 
 const plugins = new PluginManager({
   pluginsDir: pluginsDir(cfg.dataDir),
@@ -27,10 +30,11 @@ const plugins = new PluginManager({
 plugins.attachStores(stores);
 await plugins.load();
 
-const c = createContainer(cfg, { stores, authSessions, logger, plugins });
+const c = createContainer(cfg, { stores, authSessions, apiTokens, logger, plugins });
 
 c.auth.startPurge();
 await c.seeder.run(cfg.localProviders);
+await c.voice.seedLocalIfUnconfigured();
 c.longTerm.start();
 await c.tools.registerSystem();
 void c.tools.refreshAll();
@@ -58,6 +62,7 @@ const app = createApp({
   schedules: c.schedules,
   notifications: c.notifications,
   plugins,
+  voice: c.voice,
   hub: c.hub,
   logger,
   auth: c.auth,
@@ -73,6 +78,7 @@ const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (
     web: existsSync(join(cfg.webDir, "index.html")) ? cfg.webDir : "未ビルド（pnpm build:web）",
   });
 });
+attachVoiceWebSocket(server, { auth: c.auth, voice: c.voice, logger });
 
 const shutdown = () => {
   logger.info("shutting down");

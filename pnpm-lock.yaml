@@ -226,6 +226,9 @@ importers:
       '@karakuri/tools-web':
         specifier: workspace:*
         version: link:../../packages/tools-web
+      '@karakuri/voice-speechcpp':
+        specifier: workspace:*
+        version: link:../../packages/voice-speechcpp
       hono:
         specifier: ^4.13.27
         version: 4.13.27
@@ -458,6 +461,12 @@ importers:
       '@types/turndown':
         specifier: ^5.0.6
         version: 5.0.6
+
+  packages/voice-speechcpp:
+    dependencies:
+      '@karakuri/core':
+        specifier: workspace:*
+        version: link:../core
 
 packages:
 

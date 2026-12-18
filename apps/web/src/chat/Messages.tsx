@@ -1,7 +1,7 @@
 import { Fragment, memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2 } from "lucide-react";
+import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2, Mic, Phone, PhoneOff } from "lucide-react";
 import type { ChatMessage, ModelConfig } from "../lib/api";
 import { thinkingLabel } from "../lib/thinking";
 import { AgentMessage, EventMessage, SentToAgent } from "../bots/AgentCards";
@@ -66,6 +66,37 @@ function CopyButton({ text }: { text: string }) {
 
 const textOf = (parts: Part[]) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n");
 
+function formatDurationJa(seconds: number): string {
+  if (seconds < 60) return `${seconds}秒`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s > 0 ? `${m}分${s}秒` : `${m}分`;
+}
+
+function CallMarkerMessage({ m }: { m: ChatMessage }) {
+  const call = m.meta.call;
+  if (!call) return null;
+  const time = new Date(m.createdAt).toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" });
+  const started = call.event === "started";
+  return (
+    <div className="flex justify-center py-1.5">
+      <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400">
+        {started ? (
+          <>
+            <Phone className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>音声通話を開始 · {time}</span>
+          </>
+        ) : (
+          <>
+            <PhoneOff className="size-3.5 text-zinc-400" />
+            <span>音声通話を終了 · {formatDurationJa(call.durationSeconds)}</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function UserMessage({ m }: { m: ChatMessage }) {
   const images = m.parts.filter((p): p is Extract<Part, { type: "image" }> => p.type === "image");
   const ch = m.author?.type === "channel" ? m.author : undefined;
@@ -84,7 +115,23 @@ function UserMessage({ m }: { m: ChatMessage }) {
           ))}
         </div>
       )}
-      <div className="user-bubble max-w-[85%] rounded-3xl bg-(--accent) px-4 py-2 text-[15px] leading-7 whitespace-pre-wrap text-white [overflow-wrap:anywhere]">{textOf(m.parts)}</div>
+      <div className="user-bubble max-w-[85%] rounded-3xl bg-(--accent) px-4 py-2 text-[15px] leading-7 whitespace-pre-wrap text-white [overflow-wrap:anywhere]">
+        {m.meta.voice && <Mic className="mr-1.5 -mt-0.5 inline size-3.5 opacity-80" aria-label="音声入力" />}
+        {textOf(m.parts)}
+      </div>
+    </div>
+  );
+}
+
+export function LiveVoiceTranscript({ text }: { text: string }) {
+  if (!text.trim()) return null;
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="user-bubble max-w-[85%] rounded-3xl bg-(--accent) px-4 py-2 text-[15px] leading-7 whitespace-pre-wrap text-white opacity-75 [overflow-wrap:anywhere]">
+        <Mic className="mr-1.5 -mt-0.5 inline size-3.5 animate-pulse" />
+        {text}
+      </div>
+      <span className="pr-2 text-xs text-zinc-400">聞き取り中…</span>
     </div>
   );
 }
@@ -147,6 +194,7 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
 }
 
 export const MessageView = memo(function MessageView({ m, calls, model }: { m: ChatMessage; calls?: ToolCallView[]; model?: ModelConfig }) {
+  if (m.meta.call) return <CallMarkerMessage m={m} />;
   if (m.role === "user" && m.author?.type === "event") return <EventMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user" && m.author?.type === "agent") return <AgentMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user") return <UserMessage m={m} />;

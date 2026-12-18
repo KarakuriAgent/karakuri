@@ -57,11 +57,12 @@ function partTokens(p: Part): number {
 const messageTokens = (m: ChatMessage) => m.parts.reduce((n, p) => n + partTokens(p), m.role === "user" ? 40 + (m.recall ? estimateTokens(m.recall) + 10 : 0) : 5);
 const sum = (ms: ChatMessage[]) => ms.reduce((n, m) => n + messageTokens(m), 0);
 
-/** 切り詰めた後の会話。先頭のメッセージが見つからなければ全部を返す */
+/** 切り詰めた後の会話。先頭のメッセージが見つからなければ全部を返す（通話開始・終了の表示用レコードはモデルに渡さない） */
 export function visibleHistory(history: ChatMessage[], context: Session["context"]): ChatMessage[] {
-  if (!context) return history;
-  const i = history.findIndex((m) => m.id === context.startMessageId);
-  return i < 0 ? history : history.slice(i);
+  const clean = history.filter((m) => !m.meta.call);
+  if (!context) return clean;
+  const i = clean.findIndex((m) => m.id === context.startMessageId);
+  return i < 0 ? clean : clean.slice(i);
 }
 
 export function splitExchanges(history: ChatMessage[]): ChatMessage[][] {

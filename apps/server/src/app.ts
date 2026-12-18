@@ -49,10 +49,13 @@ import {
   toolPromptSchema,
   toolSecretSchema,
   userInputSchema,
+  apiTokenCreateSchema,
   botMessageInputSchema,
   draftSchema,
   notificationsSeenSchema,
   pushDeviceInputSchema,
+  voiceTestSchema,
+  voiceTtsSchema,
   type NotificationService,
   type ApprovalService,
   type QuestionService,
@@ -70,6 +73,7 @@ import {
   type ServerEvent,
   type SkillService,
   type ToolService,
+  type VoiceSessionService,
 } from "@karakuri/core";
 import type { MemoryAdmin } from "@karakuri/memory-longterm";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
@@ -92,6 +96,7 @@ export interface AppDeps {
   schedules: ScheduleService;
   notifications: NotificationService;
   plugins?: PluginManager;
+  voice?: VoiceSessionService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -185,6 +190,62 @@ export function createApp(d: AppDeps) {
   });
 
   app.get("/v1/me", (c) => c.json({ ...c.get("user"), via: c.get("authVia") }));
+
+  // ── personal api tokens ──────────────────────────────
+  app.get("/v1/tokens", async (c) => c.json({ tokens: await d.auth.tokenStore().list() }));
+  app.post("/v1/tokens", async (c) => {
+    const input = await body(c, apiTokenCreateSchema);
+    const user = c.get("user");
+    if (!user.email) throw new KarakuriError("invalid", "メールアドレスのないアカウントではトークンを発行できません");
+    return c.json(await d.auth.tokenStore().create({ ...user, email: user.email }, input.label), 201);
+  });
+  app.delete("/v1/tokens/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!(await d.auth.tokenStore().delete(id))) throw notFound("token", id);
+    return c.body(null, 204);
+  });
+
+  // ── voice (speech.cpp) ───────────────────────────────
+  const requireVoice = () => {
+    if (!d.voice) throw new KarakuriError("invalid", "音声機能が初期化されていません");
+    return d.voice;
+  };
+  app.get("/v1/voice/status", async (c) => c.json(await requireVoice().status()));
+  app.post("/v1/voice/test", async (c) => {
+    const input = await body(c, voiceTestSchema);
+    return c.json(await requireVoice().status(input.baseUrl));
+  });
+  app.post("/v1/voice/tts", async (c) => {
+    const input = await body(c, voiceTtsSchema);
+    const stream = await requireVoice().synthesizePreview({
+      text: input.text,
+      agentId: input.agentId,
+      baseUrlOverride: input.baseUrl,
+      ttsOverride: input.tts,
+      responseFormat: input.responseFormat,
+      signal: c.req.raw.signal,
+    });
+    const readable = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          for await (const chunk of stream.chunks) {
+            controller.enqueue(chunk);
+          }
+          controller.close();
+        } catch (err) {
+          controller.error(err);
+        }
+      },
+    });
+    return new Response(readable, {
+      status: 200,
+      headers: {
+        "Content-Type": input.responseFormat === "pcm" ? "audio/pcm" : "audio/wav",
+        "X-Sample-Rate": String(stream.sampleRate),
+        "Cache-Control": "no-store",
+      },
+    });
+  });
 
   // ── settings ─────────────────────────────────────────
   app.get("/v1/settings", async (c) => c.json(await d.config.getSettings()));

@@ -1,15 +1,19 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
+import type { AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceClientEvent, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
+export type { AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceClientEvent, VoiceServerEvent, VoiceSettings, VoiceStatus };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
 export type Me = { sub: string; email?: string; name?: string; via: string };
 export type SessionDetail = Session & { activeRunId: string | null };
-/** avatar は、省略すると今のままで、null で外す */
-export type AgentBody = Partial<Omit<AgentProfile, "avatar" | "approvalJudge">> & { avatar?: AgentProfile["avatar"] | null; approvalJudge?: AgentProfile["approvalJudge"] | null };
+/** avatar / approvalJudge / voice は、省略すると今のままで、null で外す */
+export type AgentBody = Partial<Omit<AgentProfile, "avatar" | "approvalJudge" | "voice">> & {
+  avatar?: AgentProfile["avatar"] | null;
+  approvalJudge?: AgentProfile["approvalJudge"] | null;
+  voice?: AgentVoiceConfig | null;
+};
 export type BotView = AgentProfile & { state: BotState };
 export type BotChat = Session & { activeRunId: string | null; pending: InboxItem[] };
 export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
@@ -138,7 +142,16 @@ export const api = {
   logout: () => json<{ ok: boolean }>("POST", "/auth/logout"),
 
   settings: () => json<Settings>("GET", "/v1/settings"),
-  updateSettings: (s: { timezone?: string; mainBotId?: string | null; approvalJudge?: Settings["approvalJudge"] | null }) => json<Settings>("PUT", "/v1/settings", s),
+  updateSettings: (s: { timezone?: string; mainBotId?: string | null; approvalJudge?: Settings["approvalJudge"] | null; voice?: VoiceSettings | null }) => json<Settings>("PUT", "/v1/settings", s),
+
+  tokens: () => json<{ tokens: ApiTokenView[] }>("GET", "/v1/tokens"),
+  createToken: (label: string) => json<{ token: string; item: ApiTokenView }>("POST", "/v1/tokens", { label }),
+  deleteToken: (id: string) => json<void>("DELETE", `/v1/tokens/${enc(id)}`),
+
+  voiceStatus: () => json<VoiceStatus>("GET", "/v1/voice/status"),
+  testVoice: (baseUrl?: string) => json<VoiceStatus>("POST", "/v1/voice/test", baseUrl ? { baseUrl } : {}),
+  previewVoiceTts: async (b: { text: string; agentId?: string; baseUrl?: string; tts?: AgentVoiceConfig }) =>
+    (await raw("POST", "/v1/voice/tts", { ...b, responseFormat: "wav" })).blob(),
 
   catalogProviders: () => json<CatalogProvider[]>("GET", "/v1/catalog/providers"),
 

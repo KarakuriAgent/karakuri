@@ -91,6 +91,9 @@ export function useBotChat(botId: string) {
           if (s?.ready) follow(ev.runId);
           else if (s) s.missed = ev.runId;
           break;
+        case "call.marker":
+          setMessages((cur) => (cur.some((m) => m.id === ev.message.id) ? cur : [...cur, ev.message]));
+          break;
         case "inbox.updated": {
           const { item } = ev;
           const isNew = !seen.current.has(item.id);

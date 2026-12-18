@@ -7,6 +7,7 @@ export const defaultTimezone = () => Intl.DateTimeFormat().resolvedOptions().tim
 export const MESSAGE_FORMAT_GUIDE = [
   "# メッセージの形式",
   "届くメッセージは <message> で囲まれています。from は送信者の種類（user はユーザー、bot はほかの Bot）、at は受信日時です。",
+  'mode="voice" が付いたメッセージは音声通話での発言です。耳で聞いてすぐ分かるよう、前置き・長文の列挙・Markdown 記号や URL の読み上げは省き、結論と要点だけを短く自然な話し言葉（原則 1〜3 文程度）で返答してください。詳しく聞かれたときだけ詳しく答えてください。',
   "返答は本文だけを書き、<message> は付けないでください。",
 ].join("\n");
 
@@ -44,7 +45,7 @@ export function formatTimestamp(iso: string, timezone: string): string {
 }
 
 /** 値のない属性は書かない（後から属性を足しても、過去のメッセージの文字列を変えないため） */
-export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string; recall?: string }, timezone: string): string {
+export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string; recall?: string; voice?: boolean }, timezone: string): string {
   const a = m.author?.type === "agent" ? m.author : undefined;
   const e = m.author?.type === "event" ? m.author : undefined;
   const ch = m.author?.type === "channel" ? m.author : undefined;
@@ -53,6 +54,7 @@ export function renderMessage(m: { text: string; author?: MessageAuthor; receive
     ["id", a?.agentId ?? ch?.senderId],
     ["name", a?.name ?? e?.name ?? ch?.senderName ?? ch?.name],
     ["kind", a && (a.reply ? "reply" : a.expectsReply === false ? "notice" : "request")],
+    ["mode", m.voice ? "voice" : undefined],
     ["at", formatTimestamp(m.receivedAt, timezone)],
   ];
   const head = attrs.flatMap(([k, v]) => (v === undefined ? [] : [`${k}="${escapeAttr(v)}"`])).join(" ");
@@ -70,6 +72,22 @@ export function forModel(m: ChatMessage, timezone: string, withRecall = true): C
   const recall = withRecall ? m.recall : undefined;
   return {
     ...m,
-    parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: renderMessage({ text: p.text, author: m.author, receivedAt: m.receivedAt ?? m.createdAt, ...(recall ? { recall } : {}) }, timezone) } : p)),
+    parts: m.parts.map((p) =>
+      p.type === "text"
+        ? {
+            ...p,
+            text: renderMessage(
+              {
+                text: p.text,
+                author: m.author,
+                receivedAt: m.receivedAt ?? m.createdAt,
+                ...(recall ? { recall } : {}),
+                ...(m.meta.voice ? { voice: true } : {}),
+              },
+              timezone,
+            ),
+          }
+        : p,
+    ),
   };
 }

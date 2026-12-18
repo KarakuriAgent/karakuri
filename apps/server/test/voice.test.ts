@@ -1,0 +1,404 @@
+import { serve, type ServerType } from "@hono/node-server";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fauxAssistantMessage, registerFauxProvider, type FauxProviderRegistration } from "@mariozechner/pi-ai";
+import type {
+  RealtimeTranscriptionEvents,
+  RealtimeTranscriptionSession,
+  SpeechBackend,
+  VoiceServerEvent,
+} from "@karakuri/core";
+import { createMemoryStores } from "@karakuri/store-memory";
+import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
+import { createApp } from "../src/app.js";
+import { createContainer } from "../src/container.js";
+import { SESSION_COOKIE } from "../src/auth/oidc.js";
+import { MemoryAuthSessionStore } from "../src/auth/sessions.js";
+import { SqliteApiTokenStore } from "../src/auth/tokens.js";
+import type { ServerConfig } from "../src/config.js";
+import { attachVoiceWebSocket } from "../src/ws.js";
+
+const ORIGIN = "http://karakuri.test";
+const silent = { debug() {}, info() {}, warn() {}, error() {} };
+
+const cfg: ServerConfig = {
+  host: "127.0.0.1",
+  port: 0,
+  dataDir: "/nonexistent",
+  dbPath: ":memory:",
+  logLevel: "error",
+  secretKey: Buffer.alloc(32, 9),
+  publicUrls: [ORIGIN],
+  oidc: {
+    issuer: "http://idp.invalid",
+    clientId: "x",
+    scopes: "openid email",
+    allowedEmails: ["me@example.com"],
+    sessionTtlMs: 3_600_000,
+    allowInsecure: true,
+  },
+  webDir: "/nonexistent",
+  localProviders: [],
+};
+
+class FakeSpeechBackend implements SpeechBackend {
+  readonly kind = "speech.cpp" as const;
+  events: RealtimeTranscriptionEvents | null = null;
+  appendedBytes = 0;
+  lastKeywords: string[] = [];
+  synthesizedTexts: string[] = [];
+  ttsDelayMs = 0;
+
+  async probe() {
+    return {
+      connected: true,
+      models: {
+        tts: { id: "irodori-v5", name: "Irodori-TTS-v5", sampleRate: 48_000 },
+        asr: { id: "haas-ja", name: "Haas-ja-v1.5", sampleRate: 16_000 },
+        vad: { id: "silero-vad", name: "silero-vad", sampleRate: 16_000 },
+      },
+      voices: ["none", "assistant_a"],
+      capabilities: {
+        serverVad: true,
+        transcriptMode: true,
+        focusVoice: true,
+        voiceCaption: true,
+        instructions: true,
+        speed: true,
+        keywords: true,
+      },
+    };
+  }
+
+  async openTranscription(
+    opts: { baseUrl: string; asr: unknown; keywords?: string[] },
+    events: RealtimeTranscriptionEvents,
+  ): Promise<RealtimeTranscriptionSession> {
+    this.events = events;
+    this.lastKeywords = opts.keywords ?? [];
+    return {
+      appendAudio: (pcm) => {
+        this.appendedBytes += pcm.byteLength;
+      },
+      commit: () => {},
+      clear: () => {},
+      close: () => {
+        if (this.events === events) this.events = null;
+      },
+    };
+  }
+
+  async synthesize(req: { text: string; signal?: AbortSignal }) {
+    this.synthesizedTexts.push(req.text);
+    const delay = this.ttsDelayMs;
+    async function* gen() {
+      if (delay > 0) {
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, delay);
+          req.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(t);
+              reject(new Error("aborted"));
+            },
+            { once: true },
+          );
+        });
+      }
+      if (req.signal?.aborted) return;
+      // 480 samples @ 48kHz = 10ms = 960 bytes
+      yield new Uint8Array(960);
+    }
+    return { sampleRate: 48_000, chunks: gen() };
+  }
+}
+
+describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
+  let faux: FauxProviderRegistration;
+  let server: ServerType | null = null;
+
+  beforeEach(() => {
+    faux = registerFauxProvider({
+      api: "faux-voice",
+      provider: "faux",
+      models: [{ id: "faux-1" }],
+      tokensPerSecond: 100_000,
+    });
+  });
+
+  afterEach(async () => {
+    faux.unregister();
+    if (server) {
+      const s = server;
+      server = null;
+      await new Promise<void>((r) => s.close(() => r()));
+    }
+  });
+
+  it("issues, verifies, and revokes Personal API Tokens (krk_...) across SQLite and HTTP", async () => {
+    const db = openDatabase(":memory:");
+    const stores = createSqliteStores(db, cfg.secretKey);
+    const authSessions = new MemoryAuthSessionStore();
+    const apiTokens = new SqliteApiTokenStore(db);
+    const speech = new FakeSpeechBackend();
+    const c = createContainer(cfg, { stores, authSessions, apiTokens, speech, logger: silent });
+    const app = createApp({
+      config: c.config,
+      chat: c.chat,
+      bots: c.bots,
+      memory: c.memory,
+      tools: c.tools,
+      skills: c.skills,
+      approvals: c.approvals,
+      questions: c.questions,
+      apps: c.apps,
+      subscriptions: c.subscriptions,
+      schedules: c.schedules,
+      notifications: c.notifications,
+      voice: c.voice,
+      hub: c.hub,
+      logger: silent,
+      auth: c.auth,
+      version: "test",
+    });
+
+    const session = await authSessions.create({ sub: "u1", email: "me@example.com", name: "Kohei" }, 3_600_000);
+    const created = await app.request("/v1/tokens", {
+      method: "POST",
+      headers: {
+        cookie: `${SESSION_COOKIE}=${session.token}`,
+        origin: ORIGIN,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ label: "Pixel 9 + G2" }),
+    });
+    expect(created.status).toBe(201);
+    const { token, item } = (await created.json()) as { token: string; item: { id: string; label: string } };
+    expect(token.startsWith("krk_")).toBe(true);
+    expect(item.label).toBe("Pixel 9 + G2");
+
+    // Verify Bearer auth works WITHOUT Origin header (native mobile client)
+    const meRes = await app.request("/v1/me", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(meRes.status).toBe(200);
+    expect(await meRes.json()).toMatchObject({ email: "me@example.com", via: "bearer" });
+
+    // State-changing POST with Bearer also works without Origin header
+    const probeRes = await app.request("/v1/voice/test", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(probeRes.status).toBe(200);
+    expect(((await probeRes.json()) as { connected: boolean }).connected).toBe(true);
+
+    // Revoke token and verify immediate 401
+    const delRes = await app.request(`/v1/tokens/${item.id}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(delRes.status).toBe(204);
+
+    const afterDel = await app.request("/v1/me", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(afterDel.status).toBe(401);
+  });
+
+  it("streams full-duplex voice call over WS /v1/voice, preserves systemPrompt cache, handles 2-stage barge-in, and records call markers", async () => {
+    const stores = createMemoryStores();
+    const authSessions = new MemoryAuthSessionStore();
+    const speech = new FakeSpeechBackend();
+    const c = createContainer(cfg, { stores, authSessions, speech, logger: silent });
+    await c.voice.seedLocalIfUnconfigured();
+
+    const app = createApp({
+      config: c.config,
+      chat: c.chat,
+      bots: c.bots,
+      memory: c.memory,
+      tools: c.tools,
+      skills: c.skills,
+      approvals: c.approvals,
+      questions: c.questions,
+      apps: c.apps,
+      subscriptions: c.subscriptions,
+      schedules: c.schedules,
+      notifications: c.notifications,
+      voice: c.voice,
+      hub: c.hub,
+      logger: silent,
+      auth: c.auth,
+      version: "test",
+    });
+
+    const session = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3_600_000);
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await app.request(path, {
+        method,
+        headers: {
+          cookie: `${SESSION_COOKIE}=${session.token}`,
+          origin: ORIGIN,
+          "content-type": "application/json",
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const txt = await res.text();
+      return { status: res.status, json: txt ? JSON.parse(txt) : undefined };
+    };
+
+    await call("POST", "/v1/providers", { id: "faux", kind: "faux-voice", baseUrl: "http://faux.invalid" });
+    await call("POST", "/v1/models", { providerId: "faux", modelId: "faux-1", contextWindow: 16_000, maxTokens: 1000 });
+    await call("POST", "/v1/agents", { id: "chat", name: "Chat", modelId: "faux/faux-1" });
+    await call("POST", "/v1/agents", { id: "dog", name: "アルゴリズムの犬", modelId: "faux/faux-1", systemPrompt: "犬の秘書です。" });
+
+    const { token: apiToken } = (await call("POST", "/v1/tokens", { label: "Android" })).json;
+
+    // Start real HTTP + WS server
+    server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+    attachVoiceWebSocket(server, { auth: c.auth, voice: c.voice, logger: silent });
+    await new Promise((r) => server!.once("listening", r));
+    const port = (server.address() as AddressInfo).port;
+
+    // Capture LLM system prompts & messages to prove systemPrompt prefix cache stability and mode="voice" tag
+    const seenSystemPrompts: string[] = [];
+    const seenLastUserTexts: string[] = [];
+
+    const extractText = (content: unknown) =>
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.map((p: { text?: string }) => p.text ?? "").join("")
+          : String(content);
+
+    // 1) Normal text turn before voice call
+    faux.setResponses([
+      (ctx) => {
+        seenSystemPrompts.push(ctx.systemPrompt ?? "");
+        const last = ctx.messages.at(-1) as { content: unknown };
+        seenLastUserTexts.push(extractText(last.content));
+        return fauxAssistantMessage("テキストの返事です。");
+      },
+      // 2) Voice turn 1 (2 sentences to verify sentence-level ahead-of-time TTS + 48k->24k downsampling)
+      (ctx) => {
+        seenSystemPrompts.push(ctx.systemPrompt ?? "");
+        const last = ctx.messages.at(-1) as { content: unknown };
+        seenLastUserTexts.push(extractText(last.content));
+        // Ensure call.started marker is NOT sent to LLM!
+        expect(ctx.messages.length).toBe(3); // user1, assistant1, user2(voice)
+        return fauxAssistantMessage("一文目の返答です。二文目の返答です。");
+      },
+      // 3) Voice turn 2 after barge-in
+      (ctx) => {
+        seenSystemPrompts.push(ctx.systemPrompt ?? "");
+        return fauxAssistantMessage("大阪の天気に切り替えますね。");
+      },
+    ]);
+
+    await call("POST", "/v1/bots/dog/chat/messages", { text: "事前のテキスト発言" });
+    await vi.waitFor(async () => {
+      expect((await call("GET", "/v1/bots/dog/chat")).json.activeRunId).toBeNull();
+    });
+
+    // Connect WebSocket with Bearer token
+    const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts?: unknown) => any }).WebSocket;
+    const ws = new WsCtor(`ws://127.0.0.1:${port}/v1/voice`, {
+      headers: { Authorization: `Bearer ${apiToken}` },
+    });
+    ws.binaryType = "arraybuffer";
+
+    const receivedEvents: VoiceServerEvent[] = [];
+    let receivedBinaryBytes = 0;
+
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", (e: unknown) => reject(e));
+    });
+
+    ws.addEventListener("message", (ev: { data: unknown }) => {
+      if (ev.data instanceof ArrayBuffer) {
+        receivedBinaryBytes += ev.data.byteLength;
+      } else if (typeof ev.data === "string") {
+        receivedEvents.push(JSON.parse(ev.data) as VoiceServerEvent);
+      }
+    });
+
+    ws.send(
+      JSON.stringify({
+        type: "session.start",
+        target: { kind: "bot", botId: "dog" },
+        inputSampleRate: 16_000,
+        preferredOutputSampleRate: 24_000,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(receivedEvents.some((e) => e.type === "session.ready")).toBe(true);
+    });
+    const readyEv = receivedEvents.find((e) => e.type === "session.ready") as Extract<
+      VoiceServerEvent,
+      { type: "session.ready" }
+    >;
+    expect(readyEv.agentName).toBe("アルゴリズムの犬");
+    expect(readyEv.outputSampleRate).toBe(24_000);
+    expect(speech.lastKeywords).toContain("アルゴリズムの犬");
+
+    // Stream binary 16kHz PCM audio
+    ws.send(new Uint8Array(640));
+    await vi.waitFor(() => expect(speech.appendedBytes).toBe(640));
+
+    // Simulate user speaking turn 1
+    speech.events!.onSpeechStarted();
+    speech.events!.onTranscript("今日の東京の", false);
+    speech.events!.onTranscript("今日の東京の天気は？", true);
+
+    await vi.waitFor(() => {
+      const ends = receivedEvents.filter((e) => e.type === "tts.segment_end");
+      expect(ends.length).toBe(2);
+    });
+
+    expect(speech.synthesizedTexts).toEqual(["一文目の返答です。", "二文目の返答です。"]);
+    // 2 segments * (480 samples @ 48k -> ~240 samples @ 24k = ~480 bytes each)
+    expect(receivedBinaryBytes).toBeGreaterThan(800);
+    expect(receivedBinaryBytes % 2).toBe(0);
+
+    // Verify systemPrompt stayed 100% identical between text mode and voice mode (omlx KV cache safe!)
+    expect(seenSystemPrompts[1]).toBe(seenSystemPrompts[0]);
+    expect(seenLastUserTexts[0]).not.toContain('mode="voice"');
+    expect(seenLastUserTexts[1]).toContain('mode="voice"');
+
+    // Simulate 2-stage barge-in while client is still playing segment 2 (before playback_finished):
+    // Stage 1: Cough / noise triggers speech_started -> tts.clear, then empty transcript "" -> NO LLM turn!
+    const synthCountBeforeNoise = speech.synthesizedTexts.length;
+    speech.events!.onSpeechStarted();
+    await vi.waitFor(() => {
+      expect(receivedEvents.some((e) => e.type === "tts.clear" && e.reason === "barge_in")).toBe(true);
+    });
+    speech.events!.onTranscript("   ", true);
+
+    // Stage 2: Real barge-in speech
+    speech.events!.onSpeechStarted();
+    speech.events!.onTranscript("やっぱり大阪で教えて", true);
+    await vi.waitFor(() => {
+      expect(speech.synthesizedTexts.length).toBe(synthCountBeforeNoise + 1);
+    });
+    expect(speech.synthesizedTexts.at(-1)).toBe("大阪の天気に切り替えますね。");
+
+    // Hang up and verify call start & end markers are saved in chat history
+    ws.send(JSON.stringify({ type: "session.stop" }));
+    await vi.waitFor(() => {
+      expect(c.voice.hasActiveSession()).toBe(false);
+    });
+    ws.close();
+
+    const msgs = (await call("GET", "/v1/bots/dog/chat/messages")).json.messages as Array<{
+      role: string;
+      meta: { voice?: boolean; call?: { event: string; durationSeconds?: number } };
+    }>;
+    const callMarkers = msgs.filter((m) => m.meta.call);
+    expect(callMarkers.map((m) => m.meta.call?.event)).toEqual(["started", "ended"]);
+    const voiceUserMsgs = msgs.filter((m) => m.role === "user" && m.meta.voice);
+    expect(voiceUserMsgs.length).toBe(2);
+  });
+});

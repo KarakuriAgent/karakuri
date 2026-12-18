@@ -67,3 +67,4 @@ apps/
 - [docs/webhooks.md](webhooks.md) — 外からの合図（webhook）で Bot を動かす設計
 - [docs/notifications.md](notifications.md) — スマホへの通知の設計
 - [docs/plugins.md](plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・保存・HTTP API・Web 画面）
+- [docs/voice.md](voice.md) — 音声対話モード（リアルタイム音声通話・speech.cpp 連携）の設計

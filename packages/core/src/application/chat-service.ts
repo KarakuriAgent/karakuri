@@ -17,8 +17,8 @@ export interface ChatServiceDeps {
 
 /** 話題ごとに作るチャット。相手は常にチャット用エージェント（Bot Chat は BotService） */
 export class ChatService {
-  /** 実行中の会話に足した質問のうち、まだ会話に入っていないもの */
-  private readonly asked = new Map<string, { input: UserInput; receivedAt: string }>();
+  /** 実行中の会話に足した質問・音声言い足しのうち、まだ会話に入っていないもの */
+  private readonly asked = new Map<string, { input: UserInput; receivedAt: string; voice?: boolean }>();
 
   constructor(private readonly d: ChatServiceDeps) {}
 
@@ -83,12 +83,13 @@ export class ChatService {
 
   // ── chat ───────────────────────────────────────────────
 
-  async send(sessionId: string, input: UserInput): Promise<StartedRun> {
+  async send(sessionId: string, input: UserInput, opts: { voice?: boolean } = {}): Promise<StartedRun> {
     const session = await this.getSession(sessionId);
     return this.d.executor.start({
       session,
       agent: await this.chatAgent(),
       input,
+      ...(opts.voice ? { voice: true } : {}),
       override: session.override,
       fallbackMissingOverrideModel: true,
       onInputConsumed: async (id) => {
@@ -97,6 +98,21 @@ export class ChatService {
         return q;
       },
     });
+  }
+
+  /** 音声通話中に実行中のチャットへ追加発言を差し込む。できなければ false */
+  async steer(sessionId: string, input: UserInput, opts: { voice?: boolean } = {}): Promise<boolean> {
+    await this.getSession(sessionId);
+    const channel = this.d.runs.activeRunOf(sessionId);
+    if (!channel) return false;
+    const id = this.d.ids.next("inb");
+    const receivedAt = this.d.clock.now().toISOString();
+    this.asked.set(id, { input, receivedAt, ...(opts.voice ? { voice: true } : {}) });
+    if (!(await this.d.executor.steer(sessionId, id, input, receivedAt, opts.voice))) {
+      this.asked.delete(id);
+      return false;
+    }
+    return true;
   }
 
   /** 入力中の下書き。送信より前に、長期記憶を探しておく */

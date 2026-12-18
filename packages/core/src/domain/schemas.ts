@@ -104,6 +104,75 @@ export const agentSkillsSchema = z.object({ skills: skillNames });
 export const skillCreateSchema = z.object({ name: z.string().min(1), content: z.string() });
 export const skillUpdateSchema = z.object({ content: z.string(), revision: z.string().optional() });
 
+export const agentVoiceSchema = z.object({
+  voice: z.string().trim().min(1).max(200).optional(),
+  voiceCaption: z.string().trim().max(500).optional(),
+  instructions: z.string().trim().max(500).optional(),
+  speed: z.number().min(0.25).max(4).optional(),
+});
+
+export const voiceSettingsSchema = z.object({
+  enabled: z.boolean(),
+  kind: z.literal("speech.cpp").default("speech.cpp"),
+  baseUrl: z.url({ protocol: /^https?$/ }),
+  asr: z
+    .object({
+      silenceDurationMs: z.number().int().min(200).max(5000).optional(),
+      threshold: z.number().min(0.05).max(0.95).optional(),
+      transcriptMode: z.enum(["verbatim", "intended"]).optional(),
+      focusVoice: z.string().trim().max(200).optional(),
+      autoBotKeywords: z.boolean().optional(),
+      customKeywords: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+    })
+    .default({}),
+  tts: z
+    .object({
+      voice: z.string().trim().min(1).max(200).default("none"),
+      voiceCaption: z.string().trim().max(500).optional(),
+      instructions: z.string().trim().max(500).optional(),
+      speed: z.number().min(0.25).max(4).optional(),
+    })
+    .default({ voice: "none" }),
+});
+
+export const apiTokenCreateSchema = z.object({
+  label: z.string().trim().min(1).max(100),
+});
+
+export const voiceTestSchema = z.object({
+  baseUrl: z.url({ protocol: /^https?$/ }).optional(),
+  tts: agentVoiceSchema.optional(),
+  text: z.string().trim().min(1).max(500).optional(),
+});
+
+export const voiceTtsSchema = z.object({
+  text: z.string().trim().min(1).max(4000),
+  agentId: id.optional(),
+  baseUrl: z.url({ protocol: /^https?$/ }).optional(),
+  tts: agentVoiceSchema.optional(),
+  responseFormat: z.enum(["wav", "pcm"]).default("wav"),
+});
+
+export const voiceClientEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("session.start"),
+    target: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("bot"), botId: id }),
+      z.object({ kind: z.literal("chat"), sessionId: id.optional() }),
+    ]),
+    inputSampleRate: z.union([z.literal(16000), z.literal(24000)]),
+    preferredOutputSampleRate: z.union([z.literal(24000), z.literal(48000)]).optional(),
+    override: modelOverrideSchema.optional(),
+    handsFree: z.boolean().optional(),
+    silenceTimeoutSeconds: z.number().int().min(5).max(3600).optional(),
+  }),
+  z.object({ type: z.literal("tts.played"), segmentId: z.number().int().min(0) }),
+  z.object({ type: z.literal("tts.playback_finished"), segmentId: z.number().int().min(0) }),
+  z.object({ type: z.literal("input.mute"), muted: z.boolean() }),
+  z.object({ type: z.literal("input.interrupt") }),
+  z.object({ type: z.literal("session.stop") }),
+]);
+
 export const agentInputSchema = z.object({
   id,
   name: z.string().min(1),
@@ -113,6 +182,8 @@ export const agentInputSchema = z.object({
   avatar: avatarSchema.nullable().optional(),
   messaging: z.boolean().optional(),
   notify: z.boolean().optional(),
+  /** 省略時は今の値を保ち、null で共通設定に戻す */
+  voice: agentVoiceSchema.nullable().optional(),
   groupId: id.optional(),
   modelId: id,
   thinkingLevel: thinkingLevelSchema.default("off"),
@@ -217,6 +288,8 @@ export const settingsInputSchema = z.object({
   defaultAgentId: id.optional(),
   /** null で既定（Bot と同じモデル、目安なし）に戻す */
   approvalJudge: z.object({ modelId: id.optional(), guide: z.string().trim().max(4000).optional() }).nullable().optional(),
+  /** 音声対話の全体設定。null で無効化・削除 */
+  voice: voiceSettingsSchema.nullable().optional(),
   timezone: z
     .string()
     .refine((tz) => {
