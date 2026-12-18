@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AlertTriangle, ArrowDown, Hand, Loader2, Menu, MoreHorizontal, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { cx } from "../components/ui";
@@ -11,6 +11,7 @@ import { QuestionCard } from "./QuestionCard";
 import { DraftView, MessageView } from "./Messages";
 import { AskContext } from "./ToolCard";
 import { AppHostContext, withAttached, type AppHost } from "./appContext";
+import { canInnerScroll, createScrollFollow, handleScroll, jumpToBottom, onUserScrollIntent, syncLayout, syncResize } from "./scrollFollow";
 import { toolCallViews } from "./toolCalls";
 import type { Draft, ToolActivity } from "./useRunView";
 
@@ -81,30 +82,57 @@ export function Conversation(p: ConversationProps) {
   const [unsent, setUnsent] = useState<UserInput | null>(null);
   const [insertion, setInsertion] = useState<{ text: string }>();
   const [attached, setAttached] = useState<{ id: string; name: string; text: string }[]>([]);
-  const bottom = useRef(atBottom);
-  bottom.current = atBottom;
+  const scroll = useRef(createScrollFollow());
+  const touchY = useRef<number | null>(null);
+  const applyScrollTop = (el: HTMLDivElement, top: number) => {
+    el.scrollTop = top;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    scroll.current.lastScrollTop = Math.min(Math.max(0, el.scrollTop), max);
+    scroll.current.fromBottom = el.scrollHeight - el.scrollTop;
+  };
+  const followBottom = () => {
+    const el = scroller.current;
+    if (el) applyScrollTop(el, jumpToBottom(scroll.current, el));
+    else scroll.current.following = true;
+    setAtBottom(true);
+  };
   const detach = (id: string) => setAttached((cur) => (cur.some((a) => a.id === id) ? cur.filter((a) => a.id !== id) : cur));
   const apps = useMemo<AppHost>(
     () => ({
       insert: (text) => setInsertion({ text }),
       attach: (id, name, text) => (text ? setAttached((cur) => [...cur.filter((a) => a.id !== id), { id, name, text }]) : detach(id)),
       resized: () => {
-        if (bottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+        const el = scroller.current;
+        if (!el) return;
+        const res = syncResize(scroll.current, el);
+        if (res.nextScrollTop !== undefined) applyScrollTop(el, res.nextScrollTop);
+        setAtBottom(res.following);
       },
     }),
     [],
   );
   const first = p.messages[0]?.id;
-  const anchor = useRef<{ first?: string; fromBottom: number }>({ fromBottom: 0 });
 
   // 末尾にいるときは追従する。上に足されたときは、読んでいた位置を保つ
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (atBottom) el.scrollTop = el.scrollHeight;
-    else if (anchor.current.first !== first) el.scrollTop = el.scrollHeight - anchor.current.fromBottom;
-    anchor.current = { first, fromBottom: el.scrollHeight - el.scrollTop };
-  }, [p.messages, p.draft, p.tools, p.tail, approvals, questions, first, atBottom]);
+    const res = syncLayout(scroll.current, el, first);
+    if (res.nextScrollTop !== undefined) applyScrollTop(el, res.nextScrollTop);
+    setAtBottom(res.following);
+  }, [p.messages, p.draft, p.tools, p.running, p.tail, approvals, questions, first]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const res = syncResize(scroll.current, el);
+      if (res.nextScrollTop !== undefined) applyScrollTop(el, res.nextScrollTop);
+      setAtBottom(res.following);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running, approvals, questions), [p.messages, p.tools, p.running, approvals, questions]);
   const toolRunning = [...calls.values()].some((cs) => cs.some((c) => c.status === "running"));
@@ -139,11 +167,15 @@ export function Conversation(p: ConversationProps) {
       attached={attached.map((a) => ({ ...a, remove: () => detach(a.id) }))}
       onSend={(i) => {
         setUnsent(null);
+        followBottom();
         p.composer.onSend({ ...i, text: withAttached(i.text, attached) });
         setAttached([]);
       }}
       {...(asking && {
-        onSend: (i: UserInput) => void sendQuestion(i),
+        onSend: (i: UserInput) => {
+          followBottom();
+          void sendQuestion(i);
+        },
         question: { text: `この操作について質問します。${together > 1 ? `承認待ちの ${together} 件は` : ""}実行せずに、Bot が答えます`, onCancel: () => setAskingId(undefined) },
       })}
       restore={unsent ?? p.composer.restore}
@@ -211,10 +243,41 @@ export function Conversation(p: ConversationProps) {
         ref={scroller}
         className="relative flex-1 overflow-y-auto [overflow-anchor:none]"
         style={{ "--accent": accentOf(p.agent) } as CSSProperties}
+        onWheel={(e) => {
+          if (e.deltaY === 0 || e.ctrlKey) return;
+          const dir = e.deltaY < 0 ? "up" : "down";
+          const el = e.currentTarget;
+          if (canInnerScroll(e.target, el, dir)) return;
+          setAtBottom(onUserScrollIntent(scroll.current, el, dir));
+        }}
+        onTouchStart={(e) => {
+          touchY.current = e.touches.length === 1 ? (e.touches[0]?.clientY ?? null) : null;
+        }}
+        onTouchMove={(e) => {
+          if (e.touches.length !== 1) {
+            touchY.current = null;
+            return;
+          }
+          const y = e.touches[0]?.clientY;
+          const prev = touchY.current;
+          if (y === undefined || prev === null) return;
+          const dy = y - prev;
+          if (Math.abs(dy) < 2) return;
+          touchY.current = y;
+          const dir = dy > 0 ? "up" : "down";
+          const el = e.currentTarget;
+          if (canInnerScroll(e.target, el, dir)) return;
+          setAtBottom(onUserScrollIntent(scroll.current, el, dir));
+        }}
+        onTouchEnd={() => {
+          touchY.current = null;
+        }}
+        onTouchCancel={() => {
+          touchY.current = null;
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
-          anchor.current.fromBottom = el.scrollHeight - el.scrollTop;
-          setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+          setAtBottom(handleScroll(scroll.current, el));
           if (el.scrollTop < 200 && p.older?.hasMore && !p.older.loading) p.older.load();
         }}
       >
@@ -263,7 +326,7 @@ export function Conversation(p: ConversationProps) {
           {!atBottom && (
             <button
               className="absolute -top-12 left-1/2 -translate-x-1/2 rounded-full border border-zinc-200 bg-white p-2 shadow-md dark:border-zinc-700 dark:bg-zinc-900"
-              onClick={() => setAtBottom(true)}
+              onClick={followBottom}
               aria-label="最新へ"
             >
               <ArrowDown className="size-4" />
