@@ -380,24 +380,38 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Primary login for Karakuri: Personal API Token (krk_...)
+            // Primary login: RFC 8252 external browser PKCE OAuth (/auth/native/authorize -> /auth/native/token)
             Button(
-                onClick = { showApiTokenDialog = true },
+                onClick = {
+                    if (uiState.isLoggingInBrowser) {
+                        viewModel.cancelBrowserLogin()
+                    } else {
+                        viewModel.loginWithExternalBrowser(serverUrlDraft) { authorizeUrl ->
+                            runCatching {
+                                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(authorizeUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(browserIntent)
+                                true
+                            }.getOrDefault(false)
+                        }
+                    }
+                },
                 enabled = serverUrlDraft.isNotBlank() && !uiState.isLoggingInPassword,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentCyan,
+                    containerColor = if (uiState.isLoggingInBrowser) AccentWarn else AccentCyan,
                     contentColor = BgDark,
                 ),
             ) {
-                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("API トークンでログイン (krk_...)")
+                Text(if (uiState.isLoggingInBrowser) "ブラウザログインをキャンセル" else "ブラウザでログイン (PKCE)")
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Secondary auth options: WebView OIDC login (krk_session + Cloudflare Cookie), Logout
+            // Secondary auth options: WebView (Cloudflare Cookie + PKCE), API Token, Logout
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -415,7 +429,14 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("WebViewログイン (OIDC)", fontSize = 12.sp)
+                    Text("WebViewログイン", fontSize = 12.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { showApiTokenDialog = true },
+                    enabled = serverUrlDraft.isNotBlank() && !uiState.isLoggingInPassword,
+                ) {
+                    Icon(Icons.Rounded.Key, contentDescription = "API トークン認証", modifier = Modifier.size(18.dp))
                 }
 
                 if (authState.hasHermesCredentials || authState.hasCloudflareCookie) {

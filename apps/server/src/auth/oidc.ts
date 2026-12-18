@@ -1,5 +1,6 @@
 // SaaS OIDC（Cloudflare Access の SaaS アプリなど）によるログイン。BFF 方式:
 // サーバーがコードを交換し、ブラウザには HttpOnly のセッションクッキーだけを渡す。
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import * as oidc from "openid-client";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -28,11 +29,23 @@ const LOGIN_COOKIE = "krk_login";
 
 export type AuthVariables = { user: AuthUser; authVia: "session" | "bearer" };
 
+const NATIVE_CODE_TTL_MS = 120_000;
+const MAX_NATIVE_CODES = 256;
+
+interface PendingNativeCode {
+  user: AuthUser & { email: string };
+  codeChallenge: string;
+  redirectUri: string;
+  label: string;
+  expiresAt: number;
+}
+
 class AuthRejected extends Error {}
 
 export class OidcAuth {
   private configPromise?: Promise<oidc.Configuration>;
   private jwks?: JWTVerifyGetKey;
+  private readonly nativeCodes = new Map<string, PendingNativeCode>();
 
   constructor(
     private readonly s: OidcSettings,
@@ -163,6 +176,99 @@ export class OidcAuth {
       return user ? c.json(user) : c.json({ error: { code: "unauthorized", message: "ログインしていません" } }, 401);
     });
 
+    // ── RFC 8252 ネイティブアプリ向け PKCE OAuth ─────────
+    r.get("/native/authorize", async (c) => {
+      c.header("Cache-Control", "no-store");
+      c.header("Referrer-Policy", "no-referrer");
+      const codeChallenge = (c.req.query("code_challenge") ?? "").trim();
+      const method = (c.req.query("code_challenge_method") ?? "").trim();
+      const redirectUri = (c.req.query("redirect_uri") ?? "").trim();
+      const state = (c.req.query("state") ?? "").trim();
+      const label = (c.req.query("label") ?? "").trim().slice(0, 100) || "Karakuri Mobile";
+
+      if (method !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) {
+        return c.text("PKCE code_challenge (S256) が不正です", 400);
+      }
+      if (!state || state.length > 256) {
+        return c.text("state が不正です", 400);
+      }
+      if (!isValidNativeRedirectUri(redirectUri)) {
+        return c.text("redirect_uri はループバック (/callback) のみ許可されます", 400);
+      }
+
+      const user = await this.userFromSession(c);
+      if (!user) {
+        const url = new URL(c.req.url);
+        return c.redirect(`/auth/login?returnTo=${encodeURIComponent(url.pathname + url.search)}`);
+      }
+      if (!user.email || !this.isAllowed(user.email)) {
+        return c.text("このアカウントは許可されていません", 403);
+      }
+
+      const now = Date.now();
+      this.purgeExpiredNativeCodes(now);
+      if (this.nativeCodes.size >= MAX_NATIVE_CODES) {
+        const oldest = this.nativeCodes.keys().next().value;
+        if (oldest) this.nativeCodes.delete(oldest);
+      }
+      const code = randomBytes(32).toString("base64url");
+      this.nativeCodes.set(code, {
+        user: { ...user, email: user.email },
+        codeChallenge,
+        redirectUri,
+        label,
+        expiresAt: now + NATIVE_CODE_TTL_MS,
+      });
+
+      const target = new URL(redirectUri);
+      target.searchParams.set("code", code);
+      target.searchParams.set("state", state);
+      return c.redirect(target.href);
+    });
+
+    r.post("/native/token", async (c) => {
+      c.header("Cache-Control", "no-store");
+      let payload: { code?: unknown; code_verifier?: unknown; label?: unknown };
+      try {
+        payload = (await c.req.json()) as { code?: unknown; code_verifier?: unknown; label?: unknown };
+      } catch {
+        return c.json({ error: { code: "invalid", message: "JSON として解釈できません" } }, 400);
+      }
+      const code = typeof payload.code === "string" ? payload.code.trim() : "";
+      const verifier = typeof payload.code_verifier === "string" ? payload.code_verifier.trim() : "";
+      if (!code || !verifier || verifier.length < 32 || verifier.length > 128) {
+        return c.json({ error: { code: "invalid", message: "code と code_verifier が必要です" } }, 400);
+      }
+
+      const now = Date.now();
+      this.purgeExpiredNativeCodes(now);
+      const entry = this.nativeCodes.get(code);
+      this.nativeCodes.delete(code); // 単発利用（失敗時も即破棄）
+      if (!entry || entry.expiresAt < now) {
+        return c.json({ error: { code: "unauthorized", message: "認証コードが無効または期限切れです" } }, 401);
+      }
+
+      const expected = createHash("sha256").update(verifier, "ascii").digest("base64url");
+      if (!safeEqualAscii(expected, entry.codeChallenge)) {
+        return c.json({ error: { code: "unauthorized", message: "PKCE 検証に失敗しました" } }, 401);
+      }
+      if (!this.isAllowed(entry.user.email)) {
+        return c.json({ error: { code: "unauthorized", message: "このアカウントは許可されていません" } }, 403);
+      }
+
+      const customLabel = typeof payload.label === "string" ? payload.label.trim().slice(0, 100) : "";
+      const { token, item } = await this.tokens.create(entry.user, customLabel || entry.label);
+      this.logger.info("native pkce token issued", { email: entry.user.email, tokenId: item.id });
+      return c.json({
+        access_token: token,
+        token_id: item.id,
+        token_type: "Bearer",
+        provider: "karakuri",
+        user_id: entry.user.email,
+        expires_at: 0,
+      });
+    });
+
     return r;
   }
 
@@ -286,6 +392,12 @@ export class OidcAuth {
     };
   }
 
+  private purgeExpiredNativeCodes(now: number) {
+    for (const [k, v] of this.nativeCodes) {
+      if (v.expiresAt <= now) this.nativeCodes.delete(k);
+    }
+  }
+
   startPurge(): NodeJS.Timeout {
     const t = setInterval(() => void this.sessions.purgeExpired(Date.now()), 60 * 60_000);
     t.unref();
@@ -296,6 +408,27 @@ export class OidcAuth {
 export function safeReturnTo(v: string | undefined): string {
   if (!v || !v.startsWith("/") || v.startsWith("//") || v.startsWith("/\\")) return "/";
   return v;
+}
+
+export function isValidNativeRedirectUri(raw: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "http:") return false;
+  if (u.username || u.password || u.search || u.hash) return false;
+  if (u.hostname !== "127.0.0.1" && u.hostname !== "[::1]" && u.hostname !== "localhost") return false;
+  const port = Number(u.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  return u.pathname === "/callback";
+}
+
+function safeEqualAscii(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "ascii");
+  const bb = Buffer.from(b, "ascii");
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 
 function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {

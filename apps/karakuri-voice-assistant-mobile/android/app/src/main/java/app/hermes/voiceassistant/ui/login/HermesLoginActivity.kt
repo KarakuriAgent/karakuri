@@ -4,10 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -51,13 +49,6 @@ import app.hermes.voiceassistant.hermes.HermesHttpClient
 import app.hermes.voiceassistant.hermes.HermesMobileOAuth
 import app.hermes.voiceassistant.hermes.PkceChallenge
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
 /**
  * In-app WebView login capturing ALL cookies for the target origin (including Cloudflare Access
@@ -77,24 +68,6 @@ class HermesLoginActivity : ComponentActivity() {
 
     private var activePkce: PkceChallenge? = null
     private var pkceAttempted = false
-    private var isKarakuriServer = false
-    private var karakuriTokenMintInFlight = false
-    private var karakuriTokenMinted = false
-    private var finishOnMintFailure = false
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
-
-    private inner class KarakuriAuthJsBridge {
-        @JavascriptInterface
-        fun onKarakuriAuthResult(payloadJson: String) {
-            runOnUiThread {
-                handleKarakuriTokenMintResult(payloadJson)
-            }
-        }
-    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -187,7 +160,6 @@ class HermesLoginActivity : ComponentActivity() {
                                 settings.loadWithOverviewMode = true
                                 // Use standard mobile Chrome UA string without "; wv" token
                                 settings.userAgentString = settings.userAgentString.replace("; wv", "")
-                                addJavascriptInterface(KarakuriAuthJsBridge(), JS_BRIDGE_NAME)
 
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -295,11 +267,6 @@ class HermesLoginActivity : ComponentActivity() {
         val (originCookies, hermesCookies) = collectAllOriginCookies()
         val wv = webViewRef
         if (wv != null && isOnTargetHermesApp(currentUrl)) {
-            if (!verified && !karakuriTokenMinted && !karakuriTokenMintInFlight) {
-                persistCapturedAuth(originCookies, hermesCookies, null)
-                mintKarakuriApiTokenInWebView(wv, finishOnFailure = true)
-                return
-            }
             wv.evaluateJavascript(
                 "(function(){ return window.__HERMES_SESSION_TOKEN__ || ''; })();",
             ) { rawResult ->
@@ -310,115 +277,6 @@ class HermesLoginActivity : ComponentActivity() {
             }
         } else {
             persistCapturedAuth(originCookies, hermesCookies, null)
-            setResult(RESULT_OK)
-            finish()
-        }
-    }
-
-    private fun mintKarakuriApiTokenInWebView(view: WebView, finishOnFailure: Boolean = false) {
-        if (karakuriTokenMintInFlight || karakuriTokenMinted) return
-        karakuriTokenMintInFlight = true
-        finishOnMintFailure = finishOnFailure
-        statusMessage = "Karakuri API トークンを発行中…"
-
-        val deviceName = Build.MODEL.orEmpty().trim().ifBlank { "Android" }
-        val label = "Karakuri Voice ($deviceName)".take(100)
-        val bodyJson = buildJsonObject { put("label", label) }.toString()
-        val escapedBody = bodyJson
-            .replace("\\", "\\\\")
-            .replace("'", "\\'")
-
-        val js = """
-            (async function() {
-              try {
-                const meRes = await fetch('/v1/me', { credentials: 'same-origin' });
-                if (!meRes.ok) {
-                  window.$JS_BRIDGE_NAME.onKarakuriAuthResult(JSON.stringify({ ok: false, step: 'me', status: meRes.status }));
-                  return;
-                }
-                const me = await meRes.json();
-                const tokRes = await fetch('/v1/tokens', {
-                  method: 'POST',
-                  credentials: 'same-origin',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: '$escapedBody'
-                });
-                if (!tokRes.ok) {
-                  let errText = '';
-                  try { errText = await tokRes.text(); } catch (_) {}
-                  window.$JS_BRIDGE_NAME.onKarakuriAuthResult(JSON.stringify({ ok: false, step: 'tokens', status: tokRes.status, error: errText }));
-                  return;
-                }
-                const data = await tokRes.json();
-                const email = (data && data.item && data.item.email) || (me && (me.email || me.name || me.sub)) || '';
-                window.$JS_BRIDGE_NAME.onKarakuriAuthResult(JSON.stringify({
-                  ok: true,
-                  token: (data && data.token) || '',
-                  email: email
-                }));
-              } catch (e) {
-                window.$JS_BRIDGE_NAME.onKarakuriAuthResult(JSON.stringify({ ok: false, step: 'exception', error: String(e) }));
-              }
-            })();
-        """.trimIndent()
-
-        view.evaluateJavascript(js, null)
-    }
-
-    private fun handleKarakuriTokenMintResult(payloadJson: String) {
-        val activeUrl = webViewRef?.url.orEmpty().ifBlank { currentUrl }
-        if (!isOnTargetHermesApp(activeUrl)) {
-            karakuriTokenMintInFlight = false
-            return
-        }
-
-        val obj = runCatching { json.parseToJsonElement(payloadJson).jsonObject }.getOrNull()
-        val ok = obj?.get("ok")?.jsonPrimitive?.booleanOrNull == true
-        val token = obj?.get("token")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
-        val email = obj?.get("email")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
-        val shouldFinishOnFailure = finishOnMintFailure
-        finishOnMintFailure = false
-
-        if (!ok || !token.startsWith("krk_")) {
-            karakuriTokenMintInFlight = false
-            val step = obj?.get("step")?.jsonPrimitive?.contentOrNull.orEmpty()
-            val status = obj?.get("status")?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (shouldFinishOnFailure) {
-                val (originCookies, hermesCookies) = collectAllOriginCookies()
-                persistCapturedAuth(originCookies, hermesCookies, null)
-                setResult(RESULT_OK)
-                finish()
-                return
-            }
-            statusMessage = if (step == "tokens" && status.isNotBlank()) {
-                "トークン発行失敗 (HTTP $status)。ログイン後に「完了」を押してください"
-            } else {
-                "Karakuri にログイン後「完了」を押してください"
-            }
-            return
-        }
-
-        karakuriTokenMinted = true
-        karakuriTokenMintInFlight = false
-        val (originCookies, hermesCookies) = collectAllOriginCookies()
-        val app = application as HermesVoiceApplication
-        app.authStore.update { current ->
-            current.copy(
-                baseUrl = targetBaseUrl,
-                authMode = AuthMode.API_TOKEN,
-                apiToken = token,
-                oauthSession = null,
-                userLabel = email.ifBlank { "API Token" },
-                cloudflareCookies = current.cloudflareCookies + originCookies,
-                hermesCookies = current.hermesCookies + hermesCookies,
-            )
-        }
-
-        statusMessage = "接続を確認中…"
-        lifecycleScope.launch {
-            val profilesOk = runCatching { app.hermesHttpClient.listProfiles(targetBaseUrl) }.isSuccess
-            verified = profilesOk
-            statusMessage = if (profilesOk) "ログイン完了！" else "トークン保存済（接続を確認してください）"
             setResult(RESULT_OK)
             finish()
         }
@@ -437,8 +295,8 @@ class HermesLoginActivity : ComponentActivity() {
             val sameBase = current.baseUrl.equals(targetBaseUrl, ignoreCase = true)
             val nextMode = when {
                 sameBase && current.authMode == AuthMode.API_TOKEN && !current.apiToken.isNullOrBlank() -> AuthMode.API_TOKEN
-                hasSessionCookie -> AuthMode.COOKIE_SESSION
                 sameBase && current.authMode == AuthMode.NATIVE_PKCE && current.oauthSession != null -> AuthMode.NATIVE_PKCE
+                hasSessionCookie -> AuthMode.COOKIE_SESSION
                 !pageToken.isNullOrBlank() -> AuthMode.SESSION_TOKEN
                 else -> current.authMode
             }
@@ -459,28 +317,6 @@ class HermesLoginActivity : ComponentActivity() {
             val status = runCatching { app.hermesHttpClient.getStatus(targetBaseUrl) }.getOrNull()
             if (status == null) {
                 statusMessage = "サーバー認証を待機中…"
-                return@launch
-            }
-
-            isKarakuriServer = status.authFlows.contains("karakuri_oidc")
-
-            if (isKarakuriServer) {
-                if (!karakuriTokenMinted && !karakuriTokenMintInFlight && view != null) {
-                    mintKarakuriApiTokenInWebView(view, finishOnFailure = false)
-                    return@launch
-                }
-                val profilesOk = runCatching { app.hermesHttpClient.listProfiles(targetBaseUrl) }.isSuccess
-                if (profilesOk) {
-                    runCatching { app.hermesHttpClient.getAuthMe(targetBaseUrl) }.getOrNull()?.let { me ->
-                        app.authStore.update { it.copy(userLabel = me.userId.ifBlank { me.provider }) }
-                    }
-                    verified = true
-                    statusMessage = "ログイン完了！"
-                    setResult(RESULT_OK)
-                    finish()
-                    return@launch
-                }
-                statusMessage = "Karakuri にログイン後「完了」を押してください"
                 return@launch
             }
 
@@ -507,7 +343,7 @@ class HermesLoginActivity : ComponentActivity() {
                 return@launch
             }
 
-            // Cloudflare Access passed, now trigger Hermes native PKCE inside this authenticated WebView
+            // Trigger standard Native PKCE (/auth/native/authorize -> /auth/native/token) inside this authenticated WebView
             if (status.supportsNativePkce && !pkceAttempted && view != null) {
                 pkceAttempted = true
                 val pkce = PkceChallenge.generate()
@@ -521,7 +357,6 @@ class HermesLoginActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        webViewRef?.removeJavascriptInterface(JS_BRIDGE_NAME)
         webViewRef?.destroy()
         webViewRef = null
         super.onDestroy()
@@ -530,7 +365,6 @@ class HermesLoginActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_BASE_URL = "extra_base_url"
         private const val WEBVIEW_PKCE_CALLBACK = "http://127.0.0.1:49153/callback"
-        private const val JS_BRIDGE_NAME = "KarakuriAuthBridge"
 
         fun createIntent(context: Context, baseUrl: String): Intent {
             return Intent(context, HermesLoginActivity::class.java).apply {

@@ -1,5 +1,6 @@
 package app.hermes.voiceassistant.hermes
 
+import android.os.Build
 import android.util.Base64
 import android.util.Log
 import app.hermes.voiceassistant.data.AuthMode
@@ -71,7 +72,7 @@ class HermesHttpClient(
                         version = obj["version"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         gatewayRunning = true,
                         authRequired = true,
-                        authFlows = listOf("karakuri_oidc", "api_token"),
+                        authFlows = listOf("karakuri_oidc", "native_pkce", "api_token"),
                     )
                 }
             }
@@ -378,10 +379,23 @@ class HermesHttpClient(
                 baseUrl = cleanBase,
                 authMode = AuthMode.NATIVE_PKCE,
                 oauthSession = session,
+                apiToken = null,
                 userLabel = session.userId.ifBlank { session.provider },
             )
         }
         session
+    }
+
+    suspend fun revokeTokenBestEffort(baseUrl: String, tokenId: String) = withContext(Dispatchers.IO) {
+        val cleanBase = baseUrl.trimEnd('/')
+        val cleanId = tokenId.trim()
+        if (cleanBase.isBlank() || cleanId.isBlank()) return@withContext
+        runCatching {
+            val req = buildRequest("$cleanBase/v1/tokens/${urlEncode(cleanId)}", includeHermesAuth = true)
+                .delete()
+                .build()
+            okHttpClient.newCall(req).execute().use { /* best-effort */ }
+        }
     }
 
     private fun exchangeNativePkceCodeSync(
@@ -389,9 +403,12 @@ class HermesHttpClient(
         code: String,
         codeVerifier: String,
     ): MobileOAuthSession {
+        val deviceModel = Build.MODEL?.trim().orEmpty().ifBlank { "Android" }
+        val tokenLabel = "Karakuri Voice ($deviceModel)".take(100)
         val payload = buildJsonObject {
             put("code", code)
             put("code_verifier", codeVerifier)
+            put("label", tokenLabel)
         }.toString()
         val req = buildRequest("$cleanBase/auth/native/token", includeHermesAuth = false)
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
@@ -399,7 +416,9 @@ class HermesHttpClient(
         okHttpClient.newCall(req).execute().use { res ->
             checkCloudflareIntercept(res)
             if (!res.isSuccessful) {
-                throw HermesAuthException("トークン交換に失敗しました (HTTP ${res.code})", res.code)
+                val detail = extractServerErrorMessage(res.body?.string().orEmpty())
+                val suffix = if (detail != null) ": $detail" else ""
+                throw HermesAuthException("トークン交換に失敗しました (HTTP ${res.code}$suffix)", res.code)
             }
             val obj = json.parseToJsonElement(res.body?.string().orEmpty()).jsonObject
             val accessToken = obj["access_token"]?.jsonPrimitive?.contentOrNull
@@ -411,6 +430,7 @@ class HermesHttpClient(
                 provider = obj["provider"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 userId = obj["user_id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 baseUrl = cleanBase,
+                tokenId = obj["token_id"]?.jsonPrimitive?.contentOrNull,
             )
         }
     }

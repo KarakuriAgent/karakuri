@@ -34,6 +34,7 @@ data class MobileOAuthSession(
     val provider: String = "",
     val userId: String = "",
     val baseUrl: String = "",
+    val tokenId: String? = null,
 )
 
 @Serializable

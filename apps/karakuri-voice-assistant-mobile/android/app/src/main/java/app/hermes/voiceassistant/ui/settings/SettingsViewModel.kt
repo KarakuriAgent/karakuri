@@ -729,12 +729,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun logout() {
         cancelBrowserLogin()
-        authStore.clear()
-        runCatching {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
+        val state = authStore.currentState
+        val tokenIdToRevoke = state.oauthSession?.tokenId
+        val baseUrlToRevoke = state.oauthSession?.baseUrl?.ifBlank { state.baseUrl }.orEmpty()
+        viewModelScope.launch {
+            if (!tokenIdToRevoke.isNullOrBlank() && baseUrlToRevoke.isNotBlank()) {
+                httpClient.revokeTokenBestEffort(baseUrlToRevoke, tokenIdToRevoke)
+            }
+            authStore.clear()
+            runCatching {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+            }
+            _uiState.value = SettingsUiState(infoMessage = "ログアウトしました")
         }
-        _uiState.value = SettingsUiState(infoMessage = "ログアウトしました")
     }
 
     fun onWebViewLoginReturned() {

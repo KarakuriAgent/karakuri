@@ -22,7 +22,12 @@ data class PkceChallenge(
     val state: String,
     val challenge: String,
 ) {
-    fun buildAuthorizeUrl(baseUrl: String, redirectUri: String, provider: String = ""): String {
+    fun buildAuthorizeUrl(
+        baseUrl: String,
+        redirectUri: String,
+        provider: String = "",
+        label: String = "",
+    ): String {
         val clean = baseUrl.trimEnd('/')
         return buildString {
             append("$clean/auth/native/authorize")
@@ -32,6 +37,9 @@ data class PkceChallenge(
             append("&state=${URLEncoder.encode(state, "UTF-8")}")
             if (provider.isNotBlank()) {
                 append("&provider=${URLEncoder.encode(provider, "UTF-8")}")
+            }
+            if (label.isNotBlank()) {
+                append("&label=${URLEncoder.encode(label, "UTF-8")}")
             }
         }
     }
@@ -170,15 +178,15 @@ class HermesMobileOAuth(
                     """
                     <!DOCTYPE html>
                     <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-                    <title>Hermes Voice</title>
+                    <title>Karakuri Voice</title>
                     <style>body{font-family:sans-serif;background:#0B0F1E;color:#F0F0FF;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;}
                     .card{background:#14182C;border-radius:16px;padding:28px;max-width:360px;}h1{color:#22C55E;font-size:20px;margin:0 0 12px;}p{color:#B3F0F0FF;font-size:14px;line-height:1.6;margin:0;}</style>
-                    </head><body><div class="card"><h1>ログイン完了</h1><p>Hermes Voice アプリに戻ってください。</p></div></body></html>
+                    </head><body><div class="card"><h1>ログイン完了</h1><p>Karakuri Voice アプリに戻ってください。</p></div></body></html>
                     """.trimIndent()
                 } else {
                     """
                     <!DOCTYPE html>
-                    <html lang="ja"><head><meta charset="utf-8"><title>Hermes Voice</title></head>
+                    <html lang="ja"><head><meta charset="utf-8"><title>Karakuri Voice</title></head>
                     <body style="font-family:sans-serif;background:#0B0F1E;color:#F0F0FF;padding:24px;">
                     <h2>認証に失敗しました</h2><p>アプリに戻ってやり直してください。</p></body></html>
                     """.trimIndent()
