@@ -659,6 +659,32 @@ describe("夜の整理", () => {
     expect(await t.call("read_memory", { id: "profile" }, t.ctx("alice", "s-alice"))).toContain("まだユーザー像はありません");
     expect(await t.call("recall", { query: "ユーザーは浅煎りのコーヒーが好き" }, t.ctx("alice", "s-alice"))).toMatch(/ユーザーは浅煎りのコーヒーが好き（/);
   });
+
+  it("uses consolidateModel for nightly consolidation and profile when set", async () => {
+    const used: { sessionId: string; modelId: string }[] = [];
+    const call: CallModel = async (c) => {
+      used.push({ sessionId: c.sessionId, modelId: c.modelId });
+      if (c.system.includes("整理する係")) return { text: JSON.stringify({ actions: [{ op: "merge", keep: "F2", drop: ["F1"] }] }), truncated: false };
+      if (c.system.includes("ユーザー像")) return { text: "- 好み：浅煎りのコーヒー", truncated: false };
+      const input = JSON.parse(c.text);
+      const user = input.messages.find((m: { from: string }) => m.from === "ユーザー");
+      return { text: JSON.stringify({ episode: { summary: user.text }, facts: [{ op: "add", scope: "user", kind: "preference", text: user.text.replace("私は", "ユーザーは"), message: user.n, quote: user.text, confidence: 0.9 }] }), truncated: false };
+    };
+    const t = await setup({ callModel: call });
+    await t.stores.models.upsert({ id: "nightly-strong" } as unknown as ModelConfig);
+    await t.stores.messages.append([msg("s-alice", "r1", "user", "私は浅煎りのコーヒーが好き", 0), msg("s-bob", "r2", "user", "私は浅煎りのコーヒーが好きです", 10)]);
+    await expect(
+      t.m.driver.discover(t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud", consolidateModel: "missing" }), AbortSignal.timeout(5000)),
+    ).rejects.toThrow("夜の整理に使うモデル");
+    await t.m.driver.discover(t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud", consolidateModel: "nightly-strong" }), AbortSignal.timeout(5000));
+    await t.m.idle();
+    expect(await t.m.consolidate()).toEqual({ groups: 1, merged: 1, superseded: 0, expired: 0, profile: true });
+    expect(used.filter((u) => u.sessionId.startsWith("memory_alice") || u.sessionId.startsWith("memory_bob")).every((u) => u.modelId === "cloud")).toBe(true);
+    expect(used.filter((u) => u.sessionId === "memory_nightly" || u.sessionId === "memory_profile")).toEqual([
+      { sessionId: "memory_nightly", modelId: "nightly-strong" },
+      { sessionId: "memory_profile", modelId: "nightly-strong" },
+    ]);
+  });
 });
 
 describe("覚える・忘れる・画面から直す", () => {

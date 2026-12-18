@@ -247,6 +247,8 @@ interface Settings extends ClientConfig {
   indexChats: boolean;
   /** 取り込みに使うモデルの ID。なければ取り込まない */
   ingestModel?: string;
+  /** 夜の整理とユーザー像づくりに使うモデルの ID。なければ取り込みのモデルを使う */
+  consolidateModel?: string;
   /** 記憶係（recall で、探して読み、まとめて答える）に使うモデルの ID。なければ探した結果をそのまま返す */
   recallModel?: string;
 }
@@ -337,9 +339,10 @@ function parseConfig(raw: Record<string, unknown>): Record<string, unknown> {
   const documentPrefix = typeof raw.documentPrefix === "string" ? raw.documentPrefix : "";
   const rerankModel = text(raw.rerankModel)?.trim();
   const ingestModel = text(raw.ingestModel)?.trim();
+  const consolidateModel = text(raw.consolidateModel)?.trim();
   const recallModel = text(raw.recallModel)?.trim();
   const indexChats = raw.indexChats === true || raw.indexChats === "true";
-  return { baseUrl: baseUrl.replace(/\/+$/, ""), embedModel, queryPrefix, documentPrefix, ...(rerankModel ? { rerankModel } : {}), ...(ingestModel ? { ingestModel } : {}), ...(recallModel ? { recallModel } : {}), indexChats };
+  return { baseUrl: baseUrl.replace(/\/+$/, ""), embedModel, queryPrefix, documentPrefix, ...(rerankModel ? { rerankModel } : {}), ...(ingestModel ? { ingestModel } : {}), ...(consolidateModel ? { consolidateModel } : {}), ...(recallModel ? { recallModel } : {}), indexChats };
 }
 
 async function settings(p: ToolProviderRuntime): Promise<Settings> {
@@ -355,6 +358,7 @@ async function settings(p: ToolProviderRuntime): Promise<Settings> {
     indexChats: c.indexChats === true,
     ...(c.rerankModel ? { rerankModel: String(c.rerankModel) } : {}),
     ...(c.ingestModel ? { ingestModel: String(c.ingestModel) } : {}),
+    ...(c.consolidateModel ? { consolidateModel: String(c.consolidateModel) } : {}),
     ...(c.recallModel ? { recallModel: String(c.recallModel) } : {}),
     ...(apiKey ? { apiKey } : {}),
   };
@@ -1298,7 +1302,8 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     const job = ingestQueue.then(async () => {
       const a = active;
       const call = d.callModel;
-      if (stopped || !a?.s.ingestModel || !call) return;
+      const modelId = a?.s.consolidateModel ?? a?.s.ingestModel;
+      if (stopped || !modelId || !call) return;
       const myEpoch = epoch;
       const tz = await timezone();
       const signal = () => AbortSignal.any([ac.signal, AbortSignal.timeout(NIGHTLY.timeoutMs)]);
@@ -1312,7 +1317,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
         if (g.facts.some((f) => index.fact(f.id)?.validUntil)) continue;
         const prompt = consolidatePrompt(g, tz);
         // モデルに届かなければ投げる（次の晩にやり直す）
-        const r = await call({ modelId: a.s.ingestModel, purpose: "mem", sessionId: "memory_nightly", system: CONSOLIDATE_SYSTEM, text: prompt.text, maxTokens: 1_000, signal: signal() });
+        const r = await call({ modelId, purpose: "mem", sessionId: "memory_nightly", system: CONSOLIDATE_SYSTEM, text: prompt.text, maxTokens: 1_000, signal: signal() });
         if (stopped || myEpoch !== epoch) return;
         // 待っている間に消えたり変わったりした事実があれば、その組は次の晩に回す（消えた事実へまとめないため）
         const fresh = g.facts.map((f) => index.fact(f.id));
@@ -1341,7 +1346,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
       const prompt = profilePrompt(userFacts, tz);
       const key = createHash("sha256").update(profileKey(userFacts)).digest("hex");
       if (readProfile()?.key === key) return;
-      const r = await call({ modelId: a.s.ingestModel, purpose: "mem", sessionId: "memory_profile", system: PROFILE_SYSTEM, text: prompt.text, maxTokens: 2_000, signal: signal() });
+      const r = await call({ modelId, purpose: "mem", sessionId: "memory_profile", system: PROFILE_SYSTEM, text: prompt.text, maxTokens: 2_000, signal: signal() });
       const text = r.text.trim().slice(0, PROFILE_CHARS);
       if (!text || r.truncated || myEpoch !== epoch) return;
       index.setMeta("profile", JSON.stringify({ text, at: d.clock.now().toISOString(), key, facts: prompt.ids }));
@@ -1365,7 +1370,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     return running.size > 0 || now - lastActivity < NIGHTLY.idleMs;
   };
   const nightlyDue = async () => {
-    if (stopped || !active?.s.ingestModel || !d.callModel) return false;
+    if (stopped || !(active?.s.consolidateModel ?? active?.s.ingestModel) || !d.callModel) return false;
     const now = d.clock.now();
     if (busy() || now.getTime() < retryAt) return false;
     const local = formatTimestamp(now.toISOString(), await timezone());
@@ -1401,6 +1406,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
       { name: "queryPrefix", label: "質問の前置き", type: "text", hint: "空なら、Ruri のときは「検索クエリ: 」" },
       { name: "documentPrefix", label: "文書の前置き", type: "text", hint: "空なら、Ruri のときは「検索文書: 」。変えると索引を作り直します" },
       { name: "ingestModel", label: "記憶の整理に使うモデル", type: "text", hint: "karakuri に登録したモデルの ID。やりとりごとに要約と事実を作ります（クラウドのモデルなら料金がかかります）。空なら会話の索引だけを作ります" },
+      { name: "consolidateModel", label: "夜の整理に使うモデル", type: "text", hint: "karakuri に登録したモデルの ID。毎晩の重複・矛盾の整理とユーザー像づくりに使います。空なら「記憶の整理に使うモデル」を使います" },
       { name: "recallModel", label: "記憶係のモデル", type: "text", hint: "karakuri に登録したモデルの ID。「過去の会話を探す」で、このモデルが何度か探して読み、根拠つきでまとめて答えます（数秒〜数十秒かかります）。空なら探した結果をそのまま返します" },
       { name: "indexChats", label: "チャットの会話も記憶に残す", type: "boolean", hint: "オフでも、チャットから記憶を探して読むことはできます" },
     ],
@@ -1409,6 +1415,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
       const s = await settings(p);
       // 確認に失敗しても動かしておく（起動時に API がまだ立ち上がっていないときなど）。入れ損ねた分は、次の実行の終わりに入れ直す
       if (s.ingestModel && !(await d.stores.models.get(s.ingestModel))) throw invalid(`記憶の整理に使うモデル '${s.ingestModel}' が見つかりません。設定の「モデル」にある ID を入れてください`);
+      if (s.consolidateModel && !(await d.stores.models.get(s.consolidateModel))) throw invalid(`夜の整理に使うモデル '${s.consolidateModel}' が見つかりません。設定の「モデル」にある ID を入れてください`);
       if (s.recallModel && !(await d.stores.models.get(s.recallModel))) throw invalid(`記憶係のモデル '${s.recallModel}' が見つかりません。設定の「モデル」にある ID を入れてください`);
       const myEpoch = ++epoch;
       active = { providerId: p.id, s };
