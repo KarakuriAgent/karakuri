@@ -1,5 +1,5 @@
 import { conflict, invalid, notFound } from "../domain/errors.js";
-import type { AgentProfile, ChatMessage, Session, UserInput } from "../domain/types.js";
+import { normalizeModelOverride, type AgentProfile, type ChatMessage, type ModelOverride, type Session, type UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, Stores } from "../ports/index.js";
 import type { EventHub } from "./event-hub.js";
 import type { RunExecutor, StartedRun } from "./run-executor.js";
@@ -34,16 +34,38 @@ export class ChatService {
     return s;
   }
 
-  async createSession(input: { agentId?: string; title?: string }): Promise<Session> {
+  async createSession(input: { agentId?: string; title?: string; override?: ModelOverride }): Promise<Session> {
     const agent = await this.chatAgent(input.agentId);
+    const override = normalizeModelOverride(input.override);
+    if (override?.modelId && !(await this.d.stores.models.get(override.modelId))) throw notFound("model", override.modelId);
     const now = this.d.clock.now().toISOString();
-    return this.d.stores.sessions.upsert({ id: this.d.ids.next("ses"), kind: "chat", agentId: agent.id, title: input.title, createdAt: now, updatedAt: now });
+    return this.d.stores.sessions.upsert({
+      id: this.d.ids.next("ses"),
+      kind: "chat",
+      agentId: agent.id,
+      title: input.title,
+      ...(override ? { override } : {}),
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
-  async updateSession(id: string, patch: { agentId?: string; title?: string }): Promise<Session> {
-    const s = await this.getSession(id);
+  async updateSession(id: string, patch: { agentId?: string; title?: string; override?: ModelOverride | null }): Promise<Session> {
+    await this.getSession(id);
     if (patch.agentId) await this.chatAgent(patch.agentId);
-    return this.d.stores.sessions.upsert({ ...s, ...patch, updatedAt: this.d.clock.now().toISOString() });
+    const nextPatch: Partial<Session> = {};
+    if (patch.agentId !== undefined) nextPatch.agentId = patch.agentId;
+    if (patch.title !== undefined) nextPatch.title = patch.title;
+    if (patch.override !== undefined) {
+      const override = normalizeModelOverride(patch.override);
+      if (override?.modelId && !(await this.d.stores.models.get(override.modelId))) throw notFound("model", override.modelId);
+      nextPatch.override = override;
+    }
+    // モデル設定だけの変更ではサイドバーの並び順を変えない
+    if (patch.agentId !== undefined || patch.title !== undefined) nextPatch.updatedAt = this.d.clock.now().toISOString();
+    const updated = await this.d.stores.sessions.patch(id, nextPatch);
+    if (!updated) throw notFound("session", id);
+    return updated;
   }
 
   async deleteSession(id: string): Promise<void> {
@@ -67,6 +89,8 @@ export class ChatService {
       session,
       agent: await this.chatAgent(),
       input,
+      override: session.override,
+      fallbackMissingOverrideModel: true,
       onInputConsumed: async (id) => {
         const q = this.asked.get(id);
         this.asked.delete(id);

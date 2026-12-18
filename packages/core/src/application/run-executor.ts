@@ -1,5 +1,5 @@
-import { notFound } from "../domain/errors.js";
-import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type RunEvent, type Session, type UserInput } from "../domain/types.js";
+import { invalid, notFound } from "../domain/errors.js";
+import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type UserInput } from "../domain/types.js";
 import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores, ToolResultMeta, TurnRecall } from "../ports/index.js";
 import { visibleHistory } from "./context-window.js";
 import { defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage } from "./message-format.js";
@@ -92,11 +92,15 @@ export interface RunStartRequest {
   /** 届いた日時。省略時は今 */
   receivedAt?: string;
   extras?: () => Promise<SpecExtras>;
+  override?: ModelOverride;
+  fallbackMissingOverrideModel?: boolean;
   /** 会話が長すぎるとき、モデルに渡す前に縮める。run の後に組み立て直す */
   fit?: {
     needed(p: PreparedRun, inputText: string): boolean;
     run(signal: AbortSignal, prepare: () => Promise<PreparedRun>): Promise<void>;
   };
+  /** 永続コンテキストを変えず、この 1 回の実行に渡す履歴だけを切り出す */
+  sliceHistory?(p: PreparedRun, inputText: string): ChatMessage[];
   /** 本人以外が発端の実行。履歴に添えてある過去の記録を見せない */
   fromOutsider?: boolean;
   /** steer した入力が会話に入ったとき。戻り値を履歴に保存する */
@@ -111,13 +115,15 @@ export class RunExecutor {
   constructor(private readonly d: RunExecutorDeps) {}
 
   /** excludeRunId の実行が保存したメッセージは含めない */
-  async prepare(req: Pick<RunStartRequest, "agent" | "extras"> & { sessionId: string }, excludeRunId?: string): Promise<PreparedRun> {
+  async prepare(req: Pick<RunStartRequest, "agent" | "extras" | "override" | "fallbackMissingOverrideModel"> & { sessionId: string }, excludeRunId?: string): Promise<PreparedRun> {
     const { stores, specBuilder } = this.d;
     const session = await stores.sessions.get(req.sessionId);
     if (!session) throw notFound("session", req.sessionId);
     const extras = await req.extras?.();
     const spec = await specBuilder.resolve(req.agent, session.id, {
       ...extras,
+      override: req.override ?? extras?.override,
+      fallbackMissingOverrideModel: req.fallbackMissingOverrideModel ?? extras?.fallbackMissingOverrideModel,
       prompt: [MESSAGE_FORMAT_GUIDE, extras?.prompt].filter(Boolean).join("\n\n"),
     });
     const all = await stores.messages.listBySession(session.id);
@@ -144,6 +150,9 @@ export class RunExecutor {
 
     try {
       const [prepared, recall] = await Promise.all([this.prepare({ ...req, sessionId }), this.recallFor(req)]);
+      if (input.images?.length && !prepared.spec.model.input.includes("image")) {
+        throw invalid(`モデル '${prepared.spec.model.name ?? prepared.spec.model.modelId}' は画像入力に対応していません`);
+      }
       const userMessage = { ...this.userMessage(sessionId, runId, input, req.author, req.receivedAt), ...(recall ? { recall } : {}) };
       await stores.messages.append([userMessage]);
       await stores.sessions.patch(sessionId, {
@@ -212,7 +221,8 @@ export class RunExecutor {
     const { runs, engine } = this.d;
     const sessionId = prepared.session.id;
     let p = prepared;
-    if (req.fit?.needed(p, userMessage.recall ? `${userMessage.recall}\n${req.input.text}` : req.input.text)) {
+    const inputForFit = userMessage.recall ? `${userMessage.recall}\n${req.input.text}` : req.input.text;
+    if (req.fit?.needed(p, inputForFit)) {
       const ac = new AbortController();
       runs.attach(runId, { abort: () => ac.abort() });
       const again = () => this.prepare({ ...req, sessionId }, runId);
@@ -220,8 +230,9 @@ export class RunExecutor {
       if (!ac.signal.aborted) p = await again();
       if (ac.signal.aborted) return undefined;
     }
+    const history = req.sliceHistory ? req.sliceHistory(p, inputForFit) : p.history;
     const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}) }, p.timezone);
-    const handle = engine.start({ runId, sessionId, spec: p.spec, history: p.history.map((m) => forModel(m, p.timezone, !req.fromOutsider)), input: { ...req.input, text } });
+    const handle = engine.start({ runId, sessionId, spec: p.spec, history: history.map((m) => forModel(m, p.timezone, !req.fromOutsider)), input: { ...req.input, text } });
     runs.attach(runId, handle);
     return { handle, spec: p.spec };
   }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type InboxItem, type UserInput } from "../lib/api";
+import { api, ApiError, type BotSendInput, type InboxItem, type UserInput } from "../lib/api";
 import { reportSeen } from "../lib/attention";
 import { useApp } from "../lib/store";
 import { useRunView } from "../chat/useRunView";
@@ -125,7 +125,7 @@ export function useBotChat(botId: string) {
     };
   }, [botId, follow, onEvent, setError, setMessages, sync]);
 
-  const send = async (input: UserInput) => {
+  const send = async (input: BotSendInput) => {
     setError(null);
     setRejected(null);
     const before = { messages: ids.current, inbox: new Set(seen.current) };

@@ -56,6 +56,7 @@ apps/
 - [docs/bot-memory.md](bot-memory.md) — 構造化メッセージ・思考の設定・会話の切り詰めと中期記憶
 - [docs/long-term-memory.md](long-term-memory.md) — 長期記憶（過去の会話の索引・検索・今後の取り込みと整理）
 - [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計
+- [docs/model-override.md](model-override.md) — チャット画面からの動的なモデル・思考レベル変更の設計
 - [docs/tools.md](tools.md) — 道具（ツール）の設計
 - [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
 - [docs/image-generation.md](image-generation.md) — 画像の生成の設計
@@ -63,5 +64,6 @@ apps/
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
 - [docs/mcp.md](mcp.md) — MCP 接続の設計
 - [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計
+- [docs/webhooks.md](webhooks.md) — 外からの合図（webhook）で Bot を動かす設計
 - [docs/notifications.md](notifications.md) — スマホへの通知の設計
 - [docs/plugins.md](plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・保存・HTTP API・Web 画面）

@@ -1,5 +1,5 @@
 import { invalid, notFound } from "../domain/errors.js";
-import type { AgentProfile, ProviderConfig } from "../domain/types.js";
+import { closestThinkingLevel, normalizeModelOverride, type AgentProfile, type ModelOverride, type ProviderConfig } from "../domain/types.js";
 import type {
   Clock,
   HookProvider,
@@ -40,6 +40,9 @@ export interface SpecBuilderDeps {
 export interface SpecExtras {
   tools?: ToolSpec[];
   prompt?: string;
+  override?: ModelOverride;
+  /** override.modelId が削除済みなら override を無効化して既定モデルへ戻す（セッション保存分用） */
+  fallbackMissingOverrideModel?: boolean;
 }
 
 /**
@@ -51,8 +54,17 @@ export class AgentSpecBuilder {
 
   async resolve(agent: AgentProfile, sessionId: string, extras: SpecExtras = {}): Promise<ResolvedAgentSpec> {
     const { stores } = this.deps;
-    const model = await stores.models.get(agent.modelId);
-    if (!model) throw notFound("model", agent.modelId);
+    let override = normalizeModelOverride(extras.override);
+    let model = override?.modelId ? await stores.models.get(override.modelId) : null;
+    if (override?.modelId && !model) {
+      if (!extras.fallbackMissingOverrideModel) throw notFound("model", override.modelId);
+      // 削除済みモデルへのフォールバック時は、別モデル前提の思考レベルもリセットする
+      override = undefined;
+    }
+    if (!model) {
+      model = await stores.models.get(agent.modelId);
+      if (!model) throw notFound("model", agent.modelId);
+    }
     const provider = await stores.providers.get(model.providerId);
     if (!provider) throw notFound("provider", model.providerId);
 
@@ -61,14 +73,20 @@ export class AgentSpecBuilder {
     const { ids, clock, logger } = this.deps;
     const runner = new ToolRunner({ outputs: stores.toolOutputs, files: stores.toolFiles, apps: { repo: stores.appViews, agentId: agent.id }, ids, clock, logger }, effectiveWindow(model, provider), this.deps.gate.open(agent.id), this.deps.interactions?.open(agent.id));
 
+    const rawParams = agent.params ?? {};
+    const params =
+      rawParams.maxTokens !== undefined && rawParams.maxTokens > model.maxTokens
+        ? { ...rawParams, maxTokens: model.maxTokens }
+        : rawParams;
+
     return {
       agentId: agent.id,
       model,
       provider,
       getApiKey: makeApiKeyResolver(provider, stores.secrets, this.deps.env ?? process.env),
       systemPrompt: await this.buildSystemPrompt(agent, ctx, extras.prompt),
-      thinkingLevel: model.reasoning ? agent.thinkingLevel : "off",
-      params: agent.params ?? {},
+      thinkingLevel: closestThinkingLevel(model, override?.thinkingLevel ?? agent.thinkingLevel),
+      params,
       tools: (await this.collectTools(agent, extras.tools)).map((t) => runner.wrap(t)),
       resultMeta: runner.resultMeta,
       hooks: await this.collectHooks(ctx),

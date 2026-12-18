@@ -49,6 +49,7 @@ import {
   toolPromptSchema,
   toolSecretSchema,
   userInputSchema,
+  botMessageInputSchema,
   draftSchema,
   notificationsSeenSchema,
   pushDeviceInputSchema,
@@ -472,7 +473,10 @@ export function createApp(d: AppDeps) {
   app.get("/v1/bots/:id/chat", async (c) => c.json(await d.bots.getChat(c.req.param("id"))));
   app.get("/v1/bots/:id/chat/messages", async (c) => c.json(await d.bots.listMessages(c.req.param("id"), messagePageSchema.parse(c.req.query()))));
   /** 受け付けたらすぐ返す。進み具合は /v1/events か /v1/runs/:runId/events で受け取る */
-  app.post("/v1/bots/:id/chat/messages", async (c) => c.json(await d.bots.send(c.req.param("id"), await body(c, userInputSchema)), 202));
+  app.post("/v1/bots/:id/chat/messages", async (c) => {
+    const { override, ...input } = await body(c, botMessageInputSchema);
+    return c.json(await d.bots.send(c.req.param("id"), input, { override }), 202);
+  });
   // 入力中の下書き。長期記憶を先に探しておく。結果は返さない
   app.post("/v1/bots/:id/chat/draft", async (c) => {
     await d.bots.draft(c.req.param("id"), (await body(c, draftSchema)).text);

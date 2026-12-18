@@ -1,10 +1,10 @@
 import { busy, conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
 import { isOutsider } from "../domain/outsider.js";
-import type { AgentProfile, BotState, ChatMessage, InboxItem, MessageAuthor, RunEvent, Session, UserInput } from "../domain/types.js";
+import { closestThinkingLevel, normalizeModelOverride, type AgentProfile, type BotState, type ChatMessage, type InboxItem, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type ThinkingLevel, type UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { isLoopback } from "../util/loopback.js";
-import { planContext } from "./context-window.js";
+import { fitHistoryInMemory, planContext } from "./context-window.js";
 import type { EventHub } from "./event-hub.js";
 import { forModel } from "./message-format.js";
 import type { MemoryService } from "./memory-service.js";
@@ -43,6 +43,10 @@ export interface SendResult {
 
 interface ActiveRun {
   item: InboxItem;
+  /** この実行で実際に使う解決済みのモデル・思考レベル */
+  resolved?: { modelId: string; thinkingLevel: ThinkingLevel };
+  /** 承認カードから steer した質問 ID（未消費のまま終了したら掃除する） */
+  askedIds?: Set<string>;
   run?: StartedRun;
   /** 実行が終わり、結果の記録と返信まで済んだら解決する */
   settled?: Promise<void>;
@@ -67,6 +71,8 @@ export class BotService {
   /** 送信可否の判定から保存までを直列化する（並列のツール呼び出しで上限を超えないように） */
   private readonly sendLock = new KeyedLock();
   private readonly active = new Map<string, ActiveRun>();
+  /** 承認のカードから実行中の会話へ足した質問（inbox には保存せず、消費されたら履歴に残す） */
+  private readonly asked = new Map<string, { input: UserInput; receivedAt: string }>();
   /** 返信の後に裏で動く記憶の更新。実行中とは扱わず、新しい実行が始まるときに中断する */
   private readonly maintenance = new Map<string, AbortController>();
   /** 裏の更新は、全体で同時に 1 つだけ */
@@ -205,10 +211,17 @@ export class BotService {
     return page;
   }
 
-  /** ユーザーからの送信。実行中なら、その会話に追加する */
-  async send(botId: string, input: UserInput): Promise<SendResult> {
+  /** ユーザーからの送信。実行中でモデル設定が同じかつ先行待ちがなければ、その会話に追加する */
+  async send(botId: string, input: UserInput, opts: { override?: ModelOverride } = {}): Promise<SendResult> {
     return this.lock.run(botId, async () => {
+      const bot = await this.getBot(botId);
       const chat = await this.ensureChat(botId);
+      const target = await this.resolveTarget(bot, opts.override, false);
+      if (input.images?.length && target.model && !target.model.input.includes("image")) {
+        throw invalid(`モデル '${target.model.name ?? target.model.modelId}' は画像入力に対応していません`);
+      }
+
+      const hasQueuedUser = (await this.d.stores.inbox.listOpen(botId)).some((i) => i.status === "queued" && i.author.type === "user");
       const id = this.d.ids.next("inb");
       const item: InboxItem = {
         id,
@@ -216,6 +229,7 @@ export class BotService {
         author: { type: "user" },
         text: input.text,
         ...(input.images?.length ? { images: input.images } : {}),
+        ...(target.override ? { override: target.override } : {}),
         status: "queued",
         expectsReply: false,
         chainId: id,
@@ -223,8 +237,15 @@ export class BotService {
       };
       await this.save([item]);
 
-      // 会話に入る前に実行が終わったら queued のまま残り、次の実行になる
-      if (await this.d.executor.steer(chat.id, id, input, item.createdAt)) return { inboxId: id, status: "steering", runId: this.d.runs.activeRunOf(chat.id)?.runId };
+      // 先行の順番待ちがなく、実行中かつ実効モデル・思考レベルが同じなら割り込む
+      const active = this.active.get(botId);
+      const sameTarget =
+        !!active?.resolved &&
+        active.resolved.modelId === target.modelId &&
+        active.resolved.thinkingLevel === target.thinkingLevel;
+      if (!hasQueuedUser && sameTarget && (await this.d.executor.steer(chat.id, id, input, item.createdAt))) {
+        return { inboxId: id, status: "steering", runId: this.d.runs.activeRunOf(chat.id)?.runId };
+      }
 
       const started = await this.startNext(botId);
       if (started?.itemId !== id) return { inboxId: id, status: "queued" };
@@ -234,6 +255,38 @@ export class BotService {
       }
       return { inboxId: id, status: "started", runId: started.runId };
     });
+  }
+
+  /** 承認のカードからの質問を、実行中の会話に足す。実行中のモデル設定のまま割り込む */
+  async ask(botId: string, input: UserInput): Promise<string> {
+    return this.lock.run(botId, async () => {
+      const chat = await this.ensureChat(botId);
+      const active = this.active.get(botId);
+      if (!active) throw conflict("実行が終わっているため、質問を送れません");
+      const id = this.d.ids.next("inb");
+      const receivedAt = this.now();
+      this.asked.set(id, { input, receivedAt });
+      if (!(await this.d.executor.steer(chat.id, id, input, receivedAt))) {
+        this.asked.delete(id);
+        throw conflict("実行が終わっているため、質問を送れません");
+      }
+      (active.askedIds ??= new Set()).add(id);
+      return id;
+    });
+  }
+
+  private async resolveTarget(bot: AgentProfile, rawOverride: ModelOverride | undefined, fallbackMissing: boolean) {
+    const norm = normalizeModelOverride(rawOverride);
+    let model = norm?.modelId ? await this.d.stores.models.get(norm.modelId) : null;
+    let override = norm;
+    if (norm?.modelId && !model) {
+      if (!fallbackMissing) throw notFound("model", norm.modelId);
+      override = undefined;
+    }
+    if (!model) model = await this.d.stores.models.get(bot.modelId);
+    const modelId = model?.id ?? bot.modelId;
+    const thinkingLevel = closestThinkingLevel(model ?? undefined, override?.thinkingLevel ?? bot.thinkingLevel);
+    return { model, modelId, thinkingLevel, override };
   }
 
   /** 外のサーバーからの知らせ。実行中の会話には割り込まない。同じ購読の分が待っていれば、それにまとめて false を返す */
@@ -391,14 +444,20 @@ export class BotService {
     if (!next) return;
 
     const chat = await this.ensureChat(botId);
+    const target = await this.resolveTarget(bot, next.override, true);
     const item: InboxItem = { ...next, status: "running" };
-    const active: ActiveRun = { item, notify: item.author.type !== "agent" || item.author.reply };
+    const active: ActiveRun = {
+      item,
+      resolved: { modelId: target.modelId, thinkingLevel: target.thinkingLevel },
+      notify: item.author.type !== "agent" || item.author.reply,
+    };
     this.cancelMaintenance(botId); // 返信を優先する。更新は次の返信の後にやり直す
     this.active.set(botId, active);
     try {
       await this.save([item]);
       // 連鎖のはじめまでたどって、本人以外が発端かを決める
       const root = ((await this.d.stores.inbox.get(item.chainId)) ?? item).author;
+      const temporaryModel = target.modelId !== bot.modelId;
       const run = await this.d.executor.start({
         session: chat,
         agent: bot,
@@ -406,13 +465,22 @@ export class BotService {
         author: item.author,
         fromOutsider: isOutsider(root),
         receivedAt: item.createdAt,
+        override: target.override,
+        fallbackMissingOverrideModel: true,
         extras: () => this.extras(bot, item),
-        fit: {
-          needed: (p, text) => planContext({ ...p, context: p.session.context }, text).hard,
-          run: async (signal, prepare) => {
-            await this.d.memory.updateFromChat({ agentId: botId, trigger: "forced", prepare, signal, commit: (apply) => apply() });
-          },
-        },
+        ...(temporaryModel
+          ? {
+              // 一時的なモデル変更では DB のコンテキスト・中期記憶を壊さないよう、この実行に渡す履歴だけを一時スライスする
+              sliceHistory: (p, text) => fitHistoryInMemory({ ...p, context: p.session.context }, text),
+            }
+          : {
+              fit: {
+                needed: (p, text) => planContext({ ...p, context: p.session.context }, text).hard,
+                run: async (signal, prepare) => {
+                  await this.d.memory.updateFromChat({ agentId: botId, trigger: "forced", prepare, signal, commit: (apply) => apply() });
+                },
+              },
+            }),
         onInputConsumed: (id) => this.consume(id, active),
       });
       active.run = run;
@@ -423,6 +491,7 @@ export class BotService {
         )
         .catch((e) => this.d.logger.error("bot settle failed", { botId, runId: run.runId, error: String(e) }))
         .finally(() => {
+          for (const id of active.askedIds ?? []) this.asked.delete(id);
           this.active.delete(botId);
           this.publishState(botId);
           this.kick(botId);
@@ -430,6 +499,7 @@ export class BotService {
       return { itemId: item.id, runId: run.runId };
     } catch (e) {
       // モデルが見つからないなど、開始できなかった場合
+      for (const id of active.askedIds ?? []) this.asked.delete(id);
       this.active.delete(botId);
       await this.finish(active, chat.id, undefined, { error: (e as Error).message });
       this.kick(botId);
@@ -439,6 +509,14 @@ export class BotService {
 
   /** steer した入力が会話に入った */
   private async consume(inboxId: string, active: ActiveRun): Promise<{ input: UserInput; receivedAt: string } | undefined> {
+    const asked = this.asked.get(inboxId);
+    if (asked) {
+      this.asked.delete(inboxId);
+      active.askedIds?.delete(inboxId);
+      active.notify = true;
+      active.joined = true;
+      return asked;
+    }
     const item = await this.d.stores.inbox.get(inboxId);
     if (!item || item.status !== "queued") return undefined;
     const { images, ...rest } = item;

@@ -153,7 +153,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET / PUT / DELETE | `/v1/bots/:id` | 取得・更新・削除。削除すると会話・受信箱・中期記憶も消える |
 | GET | `/v1/bots/:id/chat` | Bot の会話（なければ作る）。`activeRunId` と順番待ちの `pending` を含む |
 | GET | `/v1/bots/:id/chat/messages?limit=&before=` | 履歴 `{messages, hasMore}`。`before` はメッセージ ID（`limit` は 1〜200、既定 50） |
-| POST | `/v1/bots/:id/chat/messages` | `{"text","images"?}`。すぐ `202` で `{inboxId, status, runId?}` を返す |
+| POST | `/v1/bots/:id/chat/messages` | `{"text","images"?,"override"?}`。`override`（`{"modelId"?,"thinkingLevel"?}`）でその送信だけモデル・思考レベルを上書きできる。すぐ `202` で `{inboxId, status, runId?}` を返す |
 | POST | `/v1/bots/:id/chat/draft` | 入力中の下書き `{"text"}`。長期記憶を先に探しておく。応答は 204 で、結果は返さない |
 | POST | `/v1/bots/:id/chat/abort` | 今の実行だけを止める。順番待ちは続けて実行される |
 | POST | `/v1/bots/:id/chat/read` | 既読にする |
@@ -197,8 +197,8 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 
 | メソッド | パス | 説明 |
 |---|---|---|
-| GET / POST | `/v1/sessions` | 話題ごとのチャット一覧・作成。相手は常にチャット用エージェント |
-| GET / PATCH / DELETE | `/v1/sessions/:id` | 取得・更新・削除。GET は `activeRunId` を含む |
+| GET / POST | `/v1/sessions` | 話題ごとのチャット一覧・作成（`{"title"?,"override"?}`）。相手は常にチャット用エージェント |
+| GET / PATCH / DELETE | `/v1/sessions/:id` | 取得・更新（`{"title"?,"override"?}`、`override: null` で既定に戻す）・削除。GET は `activeRunId` を含む |
 | GET | `/v1/sessions/:id/messages` | 履歴 |
 | POST | `/v1/sessions/:id/messages` | `{"text","images"?}`。`Accept: text/event-stream`（または `?stream=1`）で SSE、それ以外は完了後に JSON |
 | POST | `/v1/sessions/:id/draft` | 入力中の下書き `{"text"}`（Bot の方と同じ） |
@@ -238,6 +238,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | エージェント | 1 体で固定 | 何体でも |
 | 会話 | 話題ごとに何本でも | Bot ごとに 1 本を続ける |
 | 実行中の送信 | 409 `busy` | 受け付ける |
+| モデルの一時変更 | セッション単位で保存（新規は既定） | 送信単位（画面を離れると既定に戻る） |
 | ほかとのやりとり | なし | `message_agent` ツールで Bot 同士 |
 
 ### Bot の実行と Bot 間メッセージ

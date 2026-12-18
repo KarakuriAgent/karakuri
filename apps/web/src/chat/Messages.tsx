@@ -2,7 +2,8 @@ import { Fragment, memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2 } from "lucide-react";
-import type { ChatMessage } from "../lib/api";
+import type { ChatMessage, ModelConfig } from "../lib/api";
+import { thinkingLabel } from "../lib/thinking";
 import { AgentMessage, EventMessage, SentToAgent } from "../bots/AgentCards";
 import { SavedSchedule } from "../bots/SchedulesPanel";
 import { AppView, ToolCard } from "./ToolCard";
@@ -90,7 +91,7 @@ function UserMessage({ m }: { m: ChatMessage }) {
 
 const bubble = "w-fit max-w-[92%] rounded-3xl bg-zinc-100 px-4 py-2.5 sm:max-w-[85%] dark:bg-[#252525]";
 
-function AssistantMessage({ m, calls }: { m: ChatMessage; calls?: ToolCallView[] }) {
+function AssistantMessage({ m, calls, model }: { m: ChatMessage; calls?: ToolCallView[]; model?: ModelConfig }) {
   const thinking = m.parts.flatMap((p) => (p.type === "thinking" ? [p.text] : [])).join("\n");
   const text = textOf(m.parts);
   const usage = m.meta.usage;
@@ -111,7 +112,12 @@ function AssistantMessage({ m, calls }: { m: ChatMessage; calls?: ToolCallView[]
       {m.meta.stopReason === "aborted" && <div className="mt-2 text-xs text-zinc-500">（中断しました）</div>}
       <div className="mt-0.5 flex items-center gap-2 pl-2 text-xs text-zinc-400 transition-opacity pointer-fine:opacity-0 group-hover:opacity-100">
         {text && <CopyButton text={text} />}
-        {m.meta.modelId && <span>{m.meta.modelId}</span>}
+        {m.meta.modelId && (
+          <span>
+            {m.meta.modelId}
+            {m.meta.thinkingLevel && m.meta.thinkingLevel !== "off" && ` · 思考 ${thinkingLabel(model, m.meta.thinkingLevel)}`}
+          </span>
+        )}
         {usage && usage.totalTokens > 0 && (
           <span>
             {usage.input.toLocaleString()} → {usage.output.toLocaleString()} tok{usage.costUsd > 0 && ` · $${usage.costUsd.toFixed(4)}`}
@@ -140,12 +146,12 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
   );
 }
 
-export const MessageView = memo(function MessageView({ m, calls }: { m: ChatMessage; calls?: ToolCallView[] }) {
+export const MessageView = memo(function MessageView({ m, calls, model }: { m: ChatMessage; calls?: ToolCallView[]; model?: ModelConfig }) {
   if (m.role === "user" && m.author?.type === "event") return <EventMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user" && m.author?.type === "agent") return <AgentMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user") return <UserMessage m={m} />;
   if (m.role === "tool") return calls ? <ToolCalls calls={calls} /> : null; // 普段は呼び出しの側に出す
-  return <AssistantMessage m={m} calls={calls} />;
+  return <AssistantMessage m={m} calls={calls} model={model} />;
 });
 
 /** 道具の実行中は、カードが動いているので「…」を出さない */

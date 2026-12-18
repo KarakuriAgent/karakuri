@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Menu, Pencil, SquarePen } from "lucide-react";
-import { api, type UserInput } from "../lib/api";
+import { api, type ModelOverride, type UserInput } from "../lib/api";
+import { resolveEffectiveModel } from "../lib/modelOverride";
 import { navigate, type Route } from "../lib/router";
 import { useClearNotifications } from "../lib/push";
 import { useApp } from "../lib/store";
-import { closestLevel, thinkingLabel } from "../lib/thinking";
+import { thinkingLabel } from "../lib/thinking";
 import { PluginFrame } from "../components/PluginFrame";
 import { Button, cx } from "../components/ui";
 import { BotChatView } from "../bots/BotChatView";
 import { MainBotSetup } from "../bots/MainBotSetup";
 import { Conversation } from "./Conversation";
+import { ModelOverridePicker } from "./ModelOverridePicker";
 import { Sidebar } from "./Sidebar";
 import { pendingSends, useChat } from "./useChat";
 
@@ -104,7 +106,21 @@ function ChatView({ sessionId, onOpenSidebar }: { sessionId?: string; onOpenSide
   const { agents, models, settings, sessions, loaded, reloadSessions, report } = useApp();
   // チャットの相手は、チャット用エージェント 1 体で固定
   const agent = agents.find((a) => a.id === settings.defaultAgentId);
-  const model = models.find((m) => m.id === agent?.modelId);
+  const session = sessionId ? sessions.find((s) => s.id === sessionId) : undefined;
+  const [override, setOverride] = useState<ModelOverride | undefined>(() => session?.override);
+  const confirmedRef = useRef<ModelOverride | undefined>(session?.override);
+  const genRef = useRef(0);
+  const pendingRef = useRef(0);
+  const patchChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    if (!sessionId) return;
+    confirmedRef.current = session?.override;
+    if (pendingRef.current === 0) setOverride(session?.override);
+  }, [sessionId, session?.override]);
+
+  const effective = useMemo(() => resolveEffectiveModel(agent, models, override), [agent, models, override]);
+  const model = effective.model;
   const chat = useChat(sessionId, () => void reloadSessions());
   useClearNotifications(sessionId && `/c/${encodeURIComponent(sessionId)}`);
   const [unsent, setUnsent] = useState<UserInput | null>(null);
@@ -114,12 +130,43 @@ function ChatView({ sessionId, onOpenSidebar }: { sessionId?: string; onOpenSide
     if (lost) navigate("/new", { replace: true });
   }, [lost]);
 
+  const changeOverride = (next: ModelOverride | undefined) => {
+    if (!sessionId) {
+      setOverride(next);
+      return;
+    }
+    const gen = ++genRef.current;
+    pendingRef.current++;
+    setOverride(next);
+    // 連続変更を直列化し、送信前にも完了を待てるようにする
+    const run = patchChainRef.current.then(async () => {
+      try {
+        const updated = await api.updateSession(sessionId, { override: next ?? null });
+        confirmedRef.current = updated.override;
+        await reloadSessions();
+      } catch (e) {
+        if (genRef.current === gen) setOverride(confirmedRef.current);
+        report(e);
+      } finally {
+        pendingRef.current--;
+        if (pendingRef.current === 0 && genRef.current === gen) {
+          setOverride(confirmedRef.current);
+        }
+      }
+    });
+    patchChainRef.current = run.catch(() => {});
+  };
+
   const send = async (input: UserInput) => {
-    if (sessionId) return chat.send(input);
+    if (sessionId) {
+      await patchChainRef.current;
+      return chat.send(input);
+    }
     if (!agent) return;
     setUnsent(null);
     try {
-      const s = await api.createSession();
+      const sendOverride = override && !effective.missingModelId ? override : undefined;
+      const s = await api.createSession(sendOverride ? { override: sendOverride } : {});
       pendingSends.set(s.id, input);
       await reloadSessions();
       navigate(`/c/${s.id}`);
@@ -135,12 +182,19 @@ function ChatView({ sessionId, onOpenSidebar }: { sessionId?: string; onOpenSide
       onOpenSidebar={onOpenSidebar}
       agent={agent}
       onAgent={() => navigate("/settings/agents")}
-      info={model && agent ? `${model.name ?? model.modelId} · 思考 ${thinkingLabel(model, closestLevel(model, agent.thinkingLevel))}` : undefined}
+      info={
+        model && agent
+          ? `${model.name ?? model.modelId} · 思考 ${thinkingLabel(model, effective.thinkingLevel)}${effective.isOverridden ? "（このチャットで変更中）" : ""}`
+          : undefined
+      }
       menu={[
         { label: "新しいチャット", icon: SquarePen, onClick: () => navigate("/new") },
         { label: "エージェントの設定", icon: Pencil, onClick: () => navigate("/settings/agents") },
       ]}
       noComposer={!agent}
+      modelControl={
+        agent ? <ModelOverridePicker agent={agent} override={override} scope="session" onChange={changeOverride} /> : undefined
+      }
       empty={
         agent ? (
           <h1 className="mb-8 text-2xl font-semibold tracking-tight sm:text-3xl">何をお手伝いしましょう？</h1>

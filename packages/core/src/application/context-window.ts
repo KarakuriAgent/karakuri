@@ -111,3 +111,27 @@ export function planContext(p: { spec: ResolvedAgentSpec; history: ChatMessage[]
     startMessageId: exchanges[exchanges.length - keep]![0]!.id,
   };
 }
+
+/** 永続コンテキストを変えずに、この 1 回の実行のコンテキスト上限に収まる末尾だけを切り出す（Bot の一時モデル変更用） */
+export function fitHistoryInMemory(p: { spec: ResolvedAgentSpec; history: ChatMessage[]; context: Session["context"] }, inputText = ""): ChatMessage[] {
+  const { spec, history } = p;
+  if (!history.length) return history;
+  const window = effectiveWindow(spec.model, spec.provider);
+  const fixed = estimateTokens(spec.systemPrompt) + estimateTokens(JSON.stringify(spec.tools.map((t) => [t.name, t.description, t.inputSchema])));
+  const outputReserve = spec.params.maxTokens ?? spec.model.maxTokens;
+  const inputTokens = estimateTokens(inputText) + 40;
+  const budget = Math.max(0, window - fixed - outputReserve - inputTokens);
+
+  const exchanges = splitExchanges(history);
+  let keep = 0;
+  let kept = 0;
+  for (const ex of [...exchanges].reverse()) {
+    const n = sum(ex);
+    if (kept + n > budget) break;
+    keep++;
+    kept += n;
+  }
+  if (keep === exchanges.length) return history;
+  if (keep === 0) return [];
+  return exchanges.slice(exchanges.length - keep).flat();
+}

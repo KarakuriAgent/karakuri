@@ -5,6 +5,11 @@ const id = z.string().min(1).max(200).regex(/^[A-Za-z0-9._:\/-]+$/, "使える�
 
 export const thinkingLevelSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]);
 
+export const modelOverrideSchema = z.object({
+  modelId: id.optional(),
+  thinkingLevel: thinkingLevelSchema.optional(),
+});
+
 export const thinkingConfigSchema = z.object({
   control: z.enum(["effort", "toggle", "template"]),
   levels: z.partialRecord(thinkingLevelSchema, z.string().min(1).nullable()).optional(),
@@ -228,11 +233,14 @@ export const settingsInputSchema = z.object({
 export const sessionCreateSchema = z.object({
   agentId: id.optional(),
   title: z.string().max(200).optional(),
+  override: modelOverrideSchema.optional(),
 });
 
 export const sessionUpdateSchema = z.object({
   agentId: id.optional(),
   title: z.string().max(200).optional(),
+  /** null でエージェントの既定に戻す */
+  override: modelOverrideSchema.nullable().optional(),
 });
 
 const memoryText = z.string().trim().min(1).max(120);
@@ -250,4 +258,8 @@ export const draftSchema = z.object({ text: z.string().max(4000) });
 export const userInputSchema = z.object({
   text: z.string().min(1),
   images: z.array(z.object({ mimeType: z.string().regex(/^image\//), data: z.string().min(1) })).optional(),
+});
+
+export const botMessageInputSchema = userInputSchema.extend({
+  override: modelOverrideSchema.optional(),
 });

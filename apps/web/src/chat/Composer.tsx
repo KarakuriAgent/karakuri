@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, ImagePlus, MessageCircleQuestion, Plus, Square, X } from "lucide-react";
+import { AlertTriangle, ArrowUp, FileText, ImagePlus, MessageCircleQuestion, Plus, Square, X } from "lucide-react";
 import type { ToolPromptResult, ToolProviderView, UserInput } from "../lib/api";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
@@ -104,7 +104,8 @@ export function Composer({
   }, [insertion]);
 
   const open = !running || sendWhileRunning || !!question;
-  const canSend = open && !disabled && text.trim().length > 0 && !(question && images.length);
+  const imageBlocked = !question && !allowImages && images.length > 0;
+  const canSend = open && !disabled && text.trim().length > 0 && !(question && images.length) && !imageBlocked;
 
   useEffect(() => {
     if (question) ta.current?.focus();
@@ -159,6 +160,12 @@ export function Composer({
           <button onClick={question.onCancel} aria-label="質問をやめる">
             <X className="size-4" />
           </button>
+        </div>
+      )}
+      {imageBlocked && (
+        <div className="flex items-center gap-2 px-4 pt-3 text-xs text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span className="flex-1">このモデルは画像を読めないため、画像を外すか対応モデルを選んでください</span>
         </div>
       )}
       {images.length > 0 && (

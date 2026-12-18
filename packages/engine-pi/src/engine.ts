@@ -43,13 +43,14 @@ export class PiAgentEngine implements AgentEngine {
     const params = spec.params;
     const baseStream = this.baseStream;
 
+    const piModel = toPiModel(spec.model, spec.provider);
     const agent = new Agent({
       initialState: {
         systemPrompt: spec.systemPrompt,
-        model: toPiModel(spec.model, spec.provider),
+        model: piModel,
         thinkingLevel: spec.thinkingLevel,
         tools: spec.tools.map((t) => toPiTool(t, { runId, sessionId })),
-        messages: toPiMessages(req.history),
+        messages: toPiMessages(req.history, piModel),
       },
       getApiKey: () => spec.getApiKey(),
       streamFn: (model, context, options) =>
@@ -80,7 +81,7 @@ export class PiAgentEngine implements AgentEngine {
     let currentAssistantId: string | undefined;
 
     const toChat = (msg: AgentMessage, id: string) =>
-      fromPiMessage(msg as Message, { id, sessionId, runId, modelId: spec.model.id, createdAt: new Date().toISOString() });
+      fromPiMessage(msg as Message, { id, sessionId, runId, modelId: spec.model.id, thinkingLevel: spec.thinkingLevel, createdAt: new Date().toISOString() });
 
     agent.subscribe((e: AgentEvent) => {
       switch (e.type) {

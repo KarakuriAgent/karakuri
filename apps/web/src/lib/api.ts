@@ -1,8 +1,8 @@
-import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
+import type { AgentProfile, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
-export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
+export type { BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -13,6 +13,7 @@ export type AgentBody = Partial<Omit<AgentProfile, "avatar" | "approvalJudge">> 
 export type BotView = AgentProfile & { state: BotState };
 export type BotChat = Session & { activeRunId: string | null; pending: InboxItem[] };
 export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
+export type BotSendInput = UserInput & { override?: ModelOverride };
 export type TestResult = { modelId: string; ok: boolean; latencyMs: number; text?: string; error?: string };
 
 export type SkillView = { name: string; description: string; tokens: number; error?: string; usedBy: string[]; scripts: boolean; from?: string };
@@ -260,7 +261,7 @@ export const api = {
   /** 入力中の下書き。長期記憶を先に探しておく。失敗しても気にしない */
   draftBot: (id: string, text: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/draft`, { text }),
   draftSession: (id: string, text: string) => json<void>("POST", `/v1/sessions/${enc(id)}/draft`, { text }),
-  sendBot: (id: string, input: UserInput) => json<{ inboxId: string; status: string; runId?: string }>("POST", `/v1/bots/${enc(id)}/chat/messages`, input),
+  sendBot: (id: string, input: BotSendInput) => json<{ inboxId: string; status: string; runId?: string }>("POST", `/v1/bots/${enc(id)}/chat/messages`, input),
   abortBot: (id: string) => json<{ aborted: boolean }>("POST", `/v1/bots/${enc(id)}/chat/abort`),
   readBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/read`),
   resetBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/reset`),
@@ -285,8 +286,8 @@ export const api = {
 
   sessions: () => json<Session[]>("GET", "/v1/sessions"),
   session: (id: string) => json<SessionDetail>("GET", `/v1/sessions/${enc(id)}`),
-  createSession: (b: { title?: string } = {}) => json<Session>("POST", "/v1/sessions", b),
-  updateSession: (id: string, b: { title?: string }) => json<Session>("PATCH", `/v1/sessions/${enc(id)}`, b),
+  createSession: (b: { title?: string; override?: ModelOverride } = {}) => json<Session>("POST", "/v1/sessions", b),
+  updateSession: (id: string, b: { title?: string; override?: ModelOverride | null }) => json<Session>("PATCH", `/v1/sessions/${enc(id)}`, b),
   deleteSession: (id: string) => json<void>("DELETE", `/v1/sessions/${enc(id)}`),
   messages: (id: string) => json<ChatMessage[]>("GET", `/v1/sessions/${enc(id)}/messages`),
   abort: (id: string) => json<{ aborted: boolean }>("POST", `/v1/sessions/${enc(id)}/abort`),

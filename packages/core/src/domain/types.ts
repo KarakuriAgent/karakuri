@@ -4,6 +4,12 @@
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
+/** チャット画面からのモデル設定の上書き（通常チャットはセッション単位、Bot は送信単位） */
+export interface ModelOverride {
+  modelId?: string;
+  thinkingLevel?: ThinkingLevel;
+}
+
 /**
  * 思考の切り替え方（OpenAI 互換サーバー用）
  * effort: reasoning_effort / toggle: enable_thinking / template: chat_template_kwargs.enable_thinking
@@ -265,6 +271,8 @@ export interface Session {
   kind: AgentKind;
   agentId: string;
   title?: string;
+  /** 話題ごとのチャット（kind: "chat"）だけ。エージェントの既定を上書きするモデル設定 */
+  override?: ModelOverride;
   /** Bot Chat だけ。モデルに渡す会話の先頭（それより前も DB には残る） */
   context?: { startMessageId: string; trimmedAt: string };
   /** Bot Chat だけ。新着の対象になる最後の実行（ほかの Bot からの依頼と、ユーザーが止めたものは含めない） */
@@ -507,6 +515,7 @@ export interface ChatMessage {
   meta: {
     runId?: string;
     modelId?: string;
+    thinkingLevel?: ThinkingLevel;
     usage?: Usage;
     stopReason?: string;
     error?: string;
@@ -535,6 +544,8 @@ export interface InboxItem {
   text: string;
   /** 処理が終わったら捨てる（本体は ChatMessage 側に残る） */
   images?: { mimeType: string; data: string }[];
+  /** Bot Chat で一時的に指定したモデル設定 */
+  override?: ModelOverride;
   status: "queued" | "running" | "done" | "failed";
   /** 最終回答を送信元の Bot に返すか */
   expectsReply: boolean;
@@ -731,3 +742,33 @@ export const addUsage = (a: Usage, b: Usage): Usage => ({
 });
 
 export const isTerminalEvent = (e: RunEvent) => e.type === "run.completed" || e.type === "run.failed";
+
+export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh"];
+
+const isOnOffThinking = (m: Pick<ModelConfig, "thinking">) => m.thinking?.control === "toggle" || m.thinking?.control === "template";
+
+/** そのモデルで選べる思考の深さ。オン・オフだけのモデルでは high を「オン」とする */
+export function allowedThinkingLevels(model: Pick<ModelConfig, "reasoning" | "thinking"> | undefined): ThinkingLevel[] {
+  if (!model?.reasoning) return ["off"];
+  if (isOnOffThinking(model)) return ["off", "high"];
+  const levels = model.thinking?.levels;
+  return THINKING_LEVELS.filter((l) => levels?.[l] !== null);
+}
+
+/** 選べない深さなら、近いもの（まず深いほう、なければ浅いほう）に寄せる */
+export function closestThinkingLevel(model: Pick<ModelConfig, "reasoning" | "thinking"> | undefined, level: ThinkingLevel): ThinkingLevel {
+  const values = allowedThinkingLevels(model);
+  if (values.includes(level)) return level;
+  const i = THINKING_LEVELS.indexOf(level);
+  return [...THINKING_LEVELS.slice(i), ...THINKING_LEVELS.slice(0, i).reverse()].find((l) => values.includes(l)) ?? "off";
+}
+
+/** 空の上書きは undefined に正規化する */
+export function normalizeModelOverride(override: ModelOverride | null | undefined): ModelOverride | undefined {
+  if (!override) return undefined;
+  const next: ModelOverride = {
+    ...(override.modelId ? { modelId: override.modelId } : {}),
+    ...(override.thinkingLevel ? { thinkingLevel: override.thinkingLevel } : {}),
+  };
+  return Object.keys(next).length ? next : undefined;
+}

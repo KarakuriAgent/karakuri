@@ -42,6 +42,8 @@ export interface ConversationProps {
   /** tail に出している、ほかの Bot の確認待ち */
   elsewhere?: { id: string; label: string };
   older?: { hasMore: boolean; loading: boolean; load(): void };
+  /** 入力欄の直上に出すモデル設定ピッカーなど（承認質問モード中は非表示にする） */
+  modelControl?: ReactNode;
   composer: {
     onSend(input: UserInput): void;
     onStop(): void;
@@ -68,7 +70,8 @@ function timeLabel(m: ChatMessage, prev?: ChatMessage): string | undefined {
 
 /** 見出し・会話・入力欄。チャットと Bot で共通の見た目 */
 export function Conversation(p: ConversationProps) {
-  const { bots, approvals, questions, toolProviders, report } = useApp();
+  const { bots, models, approvals, questions, toolProviders, report } = useApp();
+  const modelsById = useMemo(() => new Map(models.map((m) => [m.id, m])), [models]);
   const promptProviders = toolProviders.filter((x) => x.enabled && x.prompts && p.agent?.tools.some((b) => b.providerId === x.id));
   const sessionId = p.messages[0]?.sessionId;
   const waiting = approvals.filter((a) => a.sessionId === sessionId);
@@ -287,6 +290,7 @@ export function Conversation(p: ConversationProps) {
             {!p.noComposer && (
               <div className="w-full max-w-3xl">
                 {errorBanner}
+                {!asking && p.modelControl && <div className="mb-1.5 flex items-center">{p.modelControl}</div>}
                 {composer}
               </div>
             )}
@@ -305,7 +309,7 @@ export function Conversation(p: ConversationProps) {
               return (
                 <Fragment key={m.id}>
                   {time && <div className="py-2 text-center text-xs text-zinc-500">{time}</div>}
-                  <MessageView m={m} calls={calls.get(m.id)} />
+                  <MessageView m={m} calls={calls.get(m.id)} model={m.meta.modelId ? modelsById.get(m.meta.modelId) : undefined} />
                 </Fragment>
               );
             })}
@@ -343,6 +347,7 @@ export function Conversation(p: ConversationProps) {
                 {!next ? p.elsewhere!.label : waiting.length ? `承認待ちです${waiting.length > 1 ? `（${waiting.length} 件）` : ""}。許可か拒否を選ぶか、質問してください` : `「${asked[0]!.from}」が返事を待っています${asked.length > 1 ? `（ほか ${asked.length - 1} 件）` : ""}`}
               </button>
             )}
+            {!asking && p.modelControl && <div className="mb-1.5 flex items-center">{p.modelControl}</div>}
             {composer}
             <p className="mt-2 hidden text-center text-xs text-zinc-400 sm:block">Enter で送信 · Shift+Enter で改行</p>
           </div>

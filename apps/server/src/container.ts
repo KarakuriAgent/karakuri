@@ -184,7 +184,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     ...common,
     remember: (a, o) => tools.remember(a.agentId, a.origin!, o.change),
     // chat と bots は、この後で作る
-    ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? (await bots.send(a.agentId, { text })).inboxId : chat.ask(a.sessionId, { text })),
+    ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? bots.ask(a.agentId, { text }) : chat.ask(a.sessionId, { text })),
   });
   const questions = new QuestionService({ runs, stores, hub, ids: randomIds, clock: systemClock });
   const basePushSenders = o.pushSenders ?? [webPush({ secrets: stores.secrets })];

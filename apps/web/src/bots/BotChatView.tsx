@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Brain, CalendarClock, Clock, Eye, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
-import { api } from "../lib/api";
+import { api, type ModelOverride } from "../lib/api";
+import { resolveEffectiveModel } from "../lib/modelOverride";
 import { useApp } from "../lib/store";
-import { closestLevel, thinkingLabel } from "../lib/thinking";
+import { thinkingLabel } from "../lib/thinking";
 import { Conversation } from "../chat/Conversation";
+import { ModelOverridePicker } from "../chat/ModelOverridePicker";
 import { AgentForm } from "../settings/AgentForm";
 import { JobsPanel, useJobs } from "./JobsPanel";
 import { MemoryPanel } from "./MemoryPanel";
@@ -17,7 +19,18 @@ import { useWaitingBots, WaitingBots } from "./WaitingBots";
 export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSidebar(): void }) {
   const { bots, models, groups, settings, toolProviders, report } = useApp();
   const bot = bots.find((b) => b.id === botId)!;
-  const model = models.find((m) => m.id === bot.modelId);
+  // 画面を離れる（別 Bot・別画面・リロード）と既定へ戻る一時上書き。Bot 編集で既定を変えたときもリセットする
+  const [override, setOverride] = useState<ModelOverride | undefined>(undefined);
+  const defaultKey = `${bot.modelId}\0${bot.thinkingLevel}`;
+  const prevDefaultKey = useRef(defaultKey);
+  useEffect(() => {
+    if (prevDefaultKey.current !== defaultKey) {
+      prevDefaultKey.current = defaultKey;
+      setOverride(undefined);
+    }
+  }, [defaultKey]);
+  const effective = useMemo(() => resolveEffectiveModel(bot, models, override), [bot, models, override]);
+  const model = effective.model;
   const chat = useBotChat(botId);
   const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | "schedules" | null>(null);
   const visible = useVisible();
@@ -73,9 +86,10 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
         onOpenSidebar={onOpenSidebar}
         agent={bot}
         onAgent={() => setPanel("edit")}
-        info={`${groups.find((g) => g.id === bot.groupId)?.name} · ${model?.name ?? bot.modelId} · 思考 ${thinkingLabel(model, closestLevel(model, bot.thinkingLevel))}`}
+        info={`${groups.find((g) => g.id === bot.groupId)?.name} · ${model?.name ?? bot.modelId} · 思考 ${thinkingLabel(model, effective.thinkingLevel)}${effective.isOverridden ? "（一時変更中）" : ""}`}
         note={chat.organizing ? "記憶を整理しています…" : undefined}
         status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onClick: () => setPanel("jobs") } : undefined}
+        modelControl={<ModelOverridePicker agent={bot} override={override} scope="temporary" onChange={setOverride} />}
         menu={[
           { label: "今やっていること", icon: Brain, onClick: () => setPanel("memory") },
           ...(scheduling || leftover ? [{ label: "予定", icon: CalendarClock, onClick: () => setPanel("schedules") }] : []),
@@ -90,7 +104,10 @@ export function BotChatView({ botId, onOpenSidebar }: { botId: string; onOpenSid
           <p className="mb-8 max-w-md text-center text-sm text-zinc-500">{bot.description || "話しかけてみましょう"}</p>
         }
         composer={{
-          onSend: (i) => void chat.send(i),
+          onSend: (i) => {
+            const sendOverride = override && !effective.missingModelId ? override : undefined;
+            void chat.send({ ...i, ...(sendOverride ? { override: sendOverride } : {}) });
+          },
           onStop: () => void api.abortBot(botId).catch(report),
           restore: chat.rejected,
           sendWhileRunning: true,

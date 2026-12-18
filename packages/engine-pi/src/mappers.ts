@@ -11,7 +11,7 @@ import type {
   Usage as PiUsage,
   UserMessage,
 } from "@mariozechner/pi-ai";
-import type { ChatMessage, ModelConfig, Part, ProviderConfig, ThinkingConfig, ToolResult, ToolSpec, Usage } from "@karakuri/core";
+import type { ChatMessage, ModelConfig, Part, ProviderConfig, ThinkingConfig, ThinkingLevel, ToolResult, ToolSpec, Usage } from "@karakuri/core";
 
 export const ENGINE_ID = "pi";
 
@@ -75,10 +75,26 @@ export function fromPiUsage(u: PiUsage | undefined): Usage | undefined {
 
 // ── messages: karakuri → pi ─────────────────────────────────
 
-/** 履歴を pi の Message に戻す。pi が保存したものは native をそのまま使う */
-export function toPiMessages(history: ChatMessage[]): Message[] {
+type TargetModel = Pick<Model<string>, "api" | "provider" | "id">;
+
+const sameModel = (msg: AssistantMessage, target: TargetModel) =>
+  msg.provider === target.provider && msg.api === target.api && msg.model === target.id;
+
+/**
+ * 履歴を pi の Message に戻す。pi が保存したものは native をそのまま使う。
+ * ただし別モデルの思考（thinking）は、pi-ai が平文 text に変換して他社 API の拒否（reasoning_extraction）や
+ * コンテキスト汚染を起こすため、モデルが変わったターンでは落とす。
+ */
+export function toPiMessages(history: ChatMessage[], target?: TargetModel): Message[] {
   return history.flatMap((m): Message[] => {
-    if (m.native?.engine === ENGINE_ID) return [m.native.payload as Message];
+    if (m.native?.engine === ENGINE_ID) {
+      const msg = m.native.payload as Message;
+      if (target && msg.role === "assistant" && !sameModel(msg, target)) {
+        const content = msg.content.filter((b) => b.type !== "thinking");
+        return content.length ? [{ ...msg, content }] : [];
+      }
+      return [msg];
+    }
     const timestamp = Date.parse(m.createdAt) || Date.now();
     switch (m.role) {
       case "user": {
@@ -88,10 +104,11 @@ export function toPiMessages(history: ChatMessage[]): Message[] {
       case "assistant": {
         const content = m.parts.flatMap((p): AssistantMessage["content"] => {
           if (p.type === "text") return [{ type: "text", text: p.text }];
-          if (p.type === "thinking") return [{ type: "thinking", thinking: p.text }];
+          if (p.type === "thinking" && !target) return [{ type: "thinking", thinking: p.text }];
           if (p.type === "toolCall") return [{ type: "toolCall", id: p.callId, name: p.name, arguments: (p.args ?? {}) as Record<string, unknown> }];
           return [];
         });
+        if (target && content.length === 0) return [];
         return [
           {
             role: "assistant",
@@ -138,6 +155,7 @@ export interface FromPiContext {
   sessionId: string;
   runId: string;
   modelId: string;
+  thinkingLevel?: ThinkingLevel;
   createdAt: string;
 }
 
@@ -156,6 +174,7 @@ export function fromPiMessage(msg: Message, ctx: FromPiContext): ChatMessage | u
         meta: {
           runId: ctx.runId,
           modelId: ctx.modelId,
+          ...(ctx.thinkingLevel && ctx.thinkingLevel !== "off" ? { thinkingLevel: ctx.thinkingLevel } : {}),
           usage: fromPiUsage(msg.usage),
           stopReason: msg.stopReason,
           ...(msg.errorMessage ? { error: msg.errorMessage } : {}),
