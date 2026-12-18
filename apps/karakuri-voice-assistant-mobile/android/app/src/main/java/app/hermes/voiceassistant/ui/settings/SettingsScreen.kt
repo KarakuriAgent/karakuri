@@ -1403,7 +1403,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Companion Bridge に常時接続する", color = Color.White, fontSize = 14.sp)
                     Text(
-                        "選択した Bot Chat の自律発話を通知欄・Even G2・イヤホンへ配信し、Android ツールを Hermes に公開します",
+                        "選択した Bot Chat の自律発話を通知欄・Even G2・イヤホンへ配信し、Android ツールを Karakuri に公開します",
                         color = Color(0x99FFFFFF),
                         fontSize = 11.sp,
                     )
@@ -1436,9 +1436,9 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Medium,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                val effectiveUrl = settings.effectiveCompanionBridgeUrl.ifBlank { "Hermes URL 未設定" }
+                val effectiveUrl = settings.effectiveCompanionBridgeUrl.ifBlank { "Karakuri URL 未設定" }
                 val authModeHint = if (authState.companionBridgeToken.isNullOrBlank()) {
-                    "Hermes ログイン情報を自動使用"
+                    "Karakuri ログイン情報を自動使用"
                 } else {
                     "個別 Bridge トークンを使用"
                 }
@@ -1469,8 +1469,8 @@ fun SettingsScreen(
                             bridgeUrlDraft = it
                             viewModel.updateCompanionBridgeUrl(it)
                         },
-                        label = { Text("カスタム Bridge URL（空欄 = Hermes URL/mobile-bridge）") },
-                        placeholder = { Text("https://hermes.example.com/mobile-bridge") },
+                        label = { Text("カスタム Bridge URL（空欄 = Karakuri URL/mobile-bridge）") },
+                        placeholder = { Text("https://karakuri.example.com/mobile-bridge") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1482,7 +1482,7 @@ fun SettingsScreen(
                             bridgeTokenDraft = it
                             viewModel.updateCompanionBridgeToken(it)
                         },
-                        label = { Text("個別認証トークン（空欄 = Hermes ログインを使用）") },
+                        label = { Text("個別認証トークン（空欄 = Karakuri ログインを使用）") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -1621,7 +1621,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Android ツールを Hermes に公開 (Phase 2)", color = Color.White, fontSize = 13.sp)
+                        Text("Android ツールを Karakuri に公開 (Phase 2)", color = Color.White, fontSize = 13.sp)
                         Text("アプリに登録された Android ツールを MCP 経由で実行可能にします（現在登録ツールなし）", color = Color(0x88FFFFFF), fontSize = 11.sp)
                     }
                     Switch(
@@ -1729,7 +1729,7 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                        exportBackupLauncher.launch("hermes-voice-settings-$stamp.json")
+                        exportBackupLauncher.launch("karakuri-voice-settings-$stamp.json")
                     },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
@@ -1764,7 +1764,7 @@ fun SettingsScreen(
                     onClick = {
                         viewModel.buildSettingsBackupJson(includeAuthCredentials = includeAuthInBackup) { jsonText ->
                             val cm = context.getSystemService(ClipboardManager::class.java)
-                            cm?.setPrimaryClip(ClipData.newPlainText("Hermes Voice Settings", jsonText))
+                            cm?.setPrimaryClip(ClipData.newPlainText("Karakuri Voice Settings", jsonText))
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -1979,11 +1979,11 @@ private fun PasswordLoginDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Hermes パスワード認証") },
+        title = { Text("パスワード認証") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Hermes Dashboard のユーザー名・パスワードでログインします。",
+                    "サーバーのユーザー名・パスワードでログインします。",
                     fontSize = 12.sp,
                 )
                 OutlinedTextField(

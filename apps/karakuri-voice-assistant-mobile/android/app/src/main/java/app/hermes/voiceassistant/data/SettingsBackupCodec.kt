@@ -252,7 +252,8 @@ data class DecodedSettingsBackup(
 
 object SettingsBackupCodec {
 
-    const val APP_IDENTIFIER = "hermes-voice-assistant-mobile"
+    const val APP_IDENTIFIER = "karakuri-voice-assistant-mobile"
+    private val LEGACY_APP_IDENTIFIERS = setOf(APP_IDENTIFIER, "hermes-voice-assistant-mobile")
     const val CURRENT_SCHEMA_VERSION = 1
 
     private val json = Json {
@@ -283,8 +284,8 @@ object SettingsBackupCodec {
         }
         return runCatching {
             val doc = json.decodeFromString<SettingsBackupDocument>(trimmed)
-            require(doc.app == APP_IDENTIFIER) {
-                "Hermes Voice Assistant の設定バックアップではありません (${doc.app.ifBlank { "不明" }})"
+            require(doc.app in LEGACY_APP_IDENTIFIERS) {
+                "Karakuri Voice の設定バックアップではありません (${doc.app.ifBlank { "不明" }})"
             }
             require(doc.schemaVersion in 1..CURRENT_SCHEMA_VERSION) {
                 "未対応のバックアップ形式バージョンです (v${doc.schemaVersion})"

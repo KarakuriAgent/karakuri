@@ -109,7 +109,7 @@ class SpeechRecognizerWrapper(private val context: Context) {
     fun startListeningFromEvenG2(
         languageTag: String = "ja-JP",
         evenG2Manager: EvenG2BleManager,
-        g2Header: String = "Hermes",
+        g2Header: String = "Karakuri",
     ): Flow<SttResult> = callbackFlow {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             trySend(SttResult.Error(SpeechRecognizer.ERROR_CLIENT))

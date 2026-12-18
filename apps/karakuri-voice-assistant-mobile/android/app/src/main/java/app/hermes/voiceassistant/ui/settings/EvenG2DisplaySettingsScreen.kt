@@ -628,7 +628,7 @@ private fun InteractiveG2ViewportPreview(
     val sampleText = remember(layout) {
         EvenG2TextFormatter.formatHudText(
             body = "表示位置と文字サイズを確認できます。ドラッグやスライダーで 1px 単位に調整可能です。",
-            header = "Hermes",
+            header = "Karakuri",
             followTail = false,
             layout = layout,
         )

@@ -733,7 +733,7 @@ class EvenG2BleManager(private val context: Context) {
      * respecting the user's configured [displayLayout].
      * Takes priority over any active notification or preview display.
      */
-    suspend fun startSessionDisplay(initialText: String, header: String? = "Hermes") {
+    suspend fun startSessionDisplay(initialText: String, header: String? = "Karakuri") {
         if (!isReady) return
         notificationDismissJob?.cancel()
         notificationDismissJob = null
@@ -830,7 +830,7 @@ class EvenG2BleManager(private val context: Context) {
             val layout = displayLayout
             val formatted = EvenG2TextFormatter.formatHudText(
                 body = body,
-                header = header.ifBlank { "Hermes" },
+                header = header.ifBlank { "Karakuri" },
                 followTail = false,
                 layout = layout,
             )
@@ -1039,7 +1039,7 @@ class EvenG2BleManager(private val context: Context) {
      */
     fun postLiveText(
         text: String,
-        header: String? = "Hermes",
+        header: String? = "Karakuri",
         followTail: Boolean = false,
     ) {
         if (!isReady) return
@@ -1053,7 +1053,7 @@ class EvenG2BleManager(private val context: Context) {
      */
     suspend fun startMicrophone(
         initialPromptText: String = "聞いています...",
-        header: String? = "Hermes",
+        header: String? = "Karakuri",
     ): Boolean {
         if (!hasAudioStreamCapability) return false
         if (!evenHubSessionActive || displayOwner != DisplayOwner.VOICE_ASSISTANT) {
@@ -1363,7 +1363,7 @@ class EvenG2BleManager(private val context: Context) {
         val previewBody = buildString {
             append("位置 X:${normLayout.x} Y:${normLayout.y}  枠 ${normLayout.width}x${normLayout.height}\n")
             append("高さ:${normHw.displayHeightLevel}/12  距離:$depthLabel  明るさ:$brightLabel\n")
-            append("Hermes 音声アシスタントの表示位置と見え方をリアルタイムで確認できます。")
+            append("Karakuri 音声アシスタントの表示位置と見え方をリアルタイムで確認できます。")
         }
         val formatted = EvenG2TextFormatter.formatHudText(
             body = previewBody,

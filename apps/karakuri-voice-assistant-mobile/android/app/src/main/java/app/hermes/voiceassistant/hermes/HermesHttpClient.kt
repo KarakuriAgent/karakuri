@@ -211,7 +211,7 @@ class HermesHttpClient(
             checkCloudflareIntercept(res)
             ingestSetCookies(res)
             if (res.code in 300..399) {
-                throw HermesAuthException("Hermes へのログインが必要です", res.code, loginRequired = true)
+                throw HermesAuthException("Karakuri へのログインが必要です", res.code, loginRequired = true)
             }
             if (!res.isSuccessful) return@withContext null
             val html = res.body?.string().orEmpty()

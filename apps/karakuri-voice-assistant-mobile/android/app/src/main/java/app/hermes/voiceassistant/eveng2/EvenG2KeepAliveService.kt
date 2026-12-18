@@ -182,7 +182,7 @@ class EvenG2KeepAliveService : LifecycleService() {
             app.earFunClip2SppManager.hasBluetoothConnectPermission()
 
         ensureNotificationChannel()
-        val currentText = lastNotificationText ?: "Hermes 常駐連携を準備中…"
+        val currentText = lastNotificationText ?: "Karakuri 常駐連携を準備中…"
         val notification = buildNotification(currentText)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -895,7 +895,7 @@ class EvenG2KeepAliveService : LifecycleService() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic_notification)
-            .setContentTitle("Hermes Bluetooth 連携")
+            .setContentTitle("Karakuri Bluetooth 連携")
             .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)

@@ -227,7 +227,7 @@ def create_app(config: Optional[BridgeConfig] = None) -> FastAPI:
             await subscriber.stop()
             store.close()
 
-    app = FastAPI(title="Hermes Mobile Companion Bridge", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="Karakuri Mobile Companion Bridge", version=__version__, lifespan=lifespan)
     if cfg.path_prefix:
         app.add_middleware(OptionalPrefixStripMiddleware, prefix=cfg.path_prefix)
     app.state.hub = hub

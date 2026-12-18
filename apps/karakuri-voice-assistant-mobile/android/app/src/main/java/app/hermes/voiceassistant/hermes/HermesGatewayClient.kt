@@ -665,7 +665,7 @@ class HermesGatewayClient(
         params: JsonObject,
         timeoutMs: Long = 20_000L,
     ): JsonElement? {
-        val ws = webSocket ?: throw IllegalStateException("Hermes WebSocket 未接続です")
+        val ws = webSocket ?: throw IllegalStateException("WebSocket 未接続です")
         val id = nextRpcId.getAndIncrement()
         val deferred = CompletableDeferred<JsonElement?>()
         pendingRpc[id] = deferred

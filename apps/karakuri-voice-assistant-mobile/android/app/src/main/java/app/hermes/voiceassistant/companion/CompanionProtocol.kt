@@ -68,7 +68,7 @@ data class CompanionNotification(
     val profileLabel: String = "メイン",
     val sessionId: String = "",
     val source: String = "bot_chat",
-    val title: String = "Hermes",
+    val title: String = "Karakuri",
     val body: String = "",
     val spokenText: String = "",
     val truncated: Boolean = false,

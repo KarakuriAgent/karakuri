@@ -627,7 +627,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update {
                     it.copy(
                         isLoggingInBrowser = false,
-                        infoMessage = "Hermes にログインしました",
+                        infoMessage = "Karakuri にログインしました",
                     )
                 }
                 refreshServerMetadata()
@@ -705,7 +705,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update {
                     it.copy(
                         isLoggingInPassword = false,
-                        infoMessage = "Hermes にログインしました",
+                        infoMessage = "Karakuri にログインしました",
                     )
                 }
                 refreshServerMetadata()
@@ -1068,7 +1068,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val s = settingsRepo.getSettings()
             if (!s.needsCompanionKeepAlive) {
-                _uiState.update { it.copy(errorMessage = "Hermes サーバー URL を設定し、連携を ON にしてください") }
+                _uiState.update { it.copy(errorMessage = "Karakuri サーバー URL を設定し、連携を ON にしてください") }
                 return@launch
             }
             companionClient.disconnect()

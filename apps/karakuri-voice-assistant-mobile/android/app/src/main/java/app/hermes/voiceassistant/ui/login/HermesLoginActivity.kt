@@ -512,7 +512,7 @@ class HermesLoginActivity : ComponentActivity() {
                 pkceAttempted = true
                 val pkce = PkceChallenge.generate()
                 activePkce = pkce
-                statusMessage = "Hermes 認証トークンを取得中…"
+                statusMessage = "認証トークンを取得中…"
                 view.loadUrl(pkce.buildAuthorizeUrl(targetBaseUrl, WEBVIEW_PKCE_CALLBACK))
             } else {
                 statusMessage = "ログイン後「完了」を押してください"

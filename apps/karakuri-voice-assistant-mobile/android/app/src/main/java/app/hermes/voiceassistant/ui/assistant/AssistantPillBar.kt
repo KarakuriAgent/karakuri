@@ -141,7 +141,7 @@ fun AssistantPillBar(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = buildString {
-                                append("Hermes")
+                                append("Karakuri")
                                 if (state.profileLabel.isNotBlank()) {
                                     append(" · ${state.profileLabel}")
                                 }

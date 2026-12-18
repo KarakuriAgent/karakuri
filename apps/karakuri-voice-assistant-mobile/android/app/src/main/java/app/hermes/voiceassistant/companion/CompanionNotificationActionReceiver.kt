@@ -35,7 +35,7 @@ class CompanionNotificationActionReceiver : BroadcastReceiver() {
                 val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
                 val profile = intent.getStringExtra(EXTRA_PROFILE).orEmpty()
                 val sessionId = intent.getStringExtra(EXTRA_SESSION_ID).orEmpty()
-                val label = intent.getStringExtra(EXTRA_PROFILE_LABEL).orEmpty().ifBlank { "Hermes" }
+                val label = intent.getStringExtra(EXTRA_PROFILE_LABEL).orEmpty().ifBlank { "Karakuri" }
 
                 val sent = app.companionNodeClient.sendTextReplyAsync(
                     profile = profile,

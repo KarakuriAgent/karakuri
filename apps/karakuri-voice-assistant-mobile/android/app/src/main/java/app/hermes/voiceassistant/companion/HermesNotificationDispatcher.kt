@@ -178,7 +178,7 @@ class HermesNotificationDispatcher(
             if (target == null) {
                 if (settings.evenG2Enabled && evenG2Manager.isReady) {
                     evenG2Manager.showNotificationDisplayAsync(
-                        appLabel = "Hermes",
+                        appLabel = "Karakuri",
                         body = "Bot Chat の受信履歴はまだありません",
                         durationSeconds = 5,
                         deferForAssistant = false,
@@ -427,10 +427,10 @@ class HermesNotificationDispatcher(
         val nm = appContext.getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Hermes 自律通知 (Bot Chat)",
+            "Karakuri 自律通知 (Bot Chat)",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Hermes エージェントの自律発話・cron 結果を通知欄に保存します"
+            description = "Karakuri エージェントの自律発話・スケジュール結果を通知欄に保存します"
         }
         nm.createNotificationChannel(channel)
     }

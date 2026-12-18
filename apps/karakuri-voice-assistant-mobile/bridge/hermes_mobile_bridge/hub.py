@@ -328,7 +328,7 @@ class NodeHub:
             profile_label=profile_label or norm_profile or "メイン",
             session_id=session_id,
             source=source,
-            title=title or profile_label or norm_profile or "Hermes",
+            title=title or profile_label or norm_profile or "Karakuri",
             body=clean_body,
             spoken_text=spoken_text,
             truncated=truncated,
