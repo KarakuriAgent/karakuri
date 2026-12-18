@@ -241,7 +241,7 @@ export function Conversation(p: ConversationProps) {
 
       <div
         ref={scroller}
-        className="relative flex-1 overflow-y-auto [overflow-anchor:none]"
+        className="relative min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
         style={{ "--accent": accentOf(p.agent) } as CSSProperties}
         onWheel={(e) => {
           if (e.deltaY === 0 || e.ctrlKey) return;
@@ -322,7 +322,7 @@ export function Conversation(p: ConversationProps) {
       </div>
 
       {!isEmpty && (
-        <div className="relative shrink-0 px-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="relative shrink-0 px-3 pb-[max(1rem,env(safe-area-inset-bottom))] focus-within:pb-4">
           {!atBottom && (
             <button
               className="absolute -top-12 left-1/2 -translate-x-1/2 rounded-full border border-zinc-200 bg-white p-2 shadow-md dark:border-zinc-700 dark:bg-zinc-900"
