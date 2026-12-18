@@ -140,7 +140,9 @@ class HermesHttpClient(
                 )
             }
             if (res.code == 401 || res.code == 403) {
-                throw HermesAuthException("認証確認に失敗しました (HTTP ${res.code})", res.code, res.code == 401)
+                val detail = extractServerErrorMessage(res.body?.string().orEmpty())
+                val suffix = if (detail != null) ": $detail" else ""
+                throw HermesAuthException("認証確認に失敗しました (HTTP ${res.code}$suffix)", res.code, res.code == 401)
             }
         }
 
@@ -580,7 +582,9 @@ class HermesHttpClient(
                     return@withContext list
                 }
             } else if (botsRes.code == 401 || botsRes.code == 403) {
-                throw HermesAuthException("Bot 一覧取得失敗 (HTTP ${botsRes.code})", botsRes.code, botsRes.code == 401)
+                val detail = extractServerErrorMessage(botsRes.body?.string().orEmpty())
+                val suffix = if (detail != null) ": $detail" else ""
+                throw HermesAuthException("Bot 一覧取得失敗 (HTTP ${botsRes.code}$suffix)", botsRes.code, botsRes.code == 401)
             }
         }
 
@@ -644,7 +648,9 @@ class HermesHttpClient(
                     }
                 }
             } else if (modelsRes.code == 401 || modelsRes.code == 403) {
-                throw HermesAuthException("モデル一覧取得失敗 (HTTP ${modelsRes.code})", modelsRes.code, modelsRes.code == 401)
+                val detail = extractServerErrorMessage(modelsRes.body?.string().orEmpty())
+                val suffix = if (detail != null) ": $detail" else ""
+                throw HermesAuthException("モデル一覧取得失敗 (HTTP ${modelsRes.code}$suffix)", modelsRes.code, modelsRes.code == 401)
             }
         }
 
@@ -903,6 +909,15 @@ class HermesHttpClient(
     private fun sha256Base64Url(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.US_ASCII))
         return Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
+
+    private fun extractServerErrorMessage(body: String): String? {
+        if (body.isBlank()) return null
+        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val nested = (obj["error"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
+        if (!nested.isNullOrBlank()) return nested
+        return obj["message"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: obj["detail"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
     }
 
     private fun extractOrigin(url: String): String? = runCatching {
