@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - apps/*
+  - '!apps/karakuri-voice-assistant-mobile'
 minimumReleaseAgeExclude:
   - '@hono/node-server@2.1.13'
   - lucide-react@1.92.0

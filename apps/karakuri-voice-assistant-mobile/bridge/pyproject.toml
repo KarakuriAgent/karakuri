@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hermes-mobile-bridge"
+version = "0.1.0"
+description = "Companion Bridge (MCP Server + WebSocket Node Hub) for Hermes Voice Assistant Mobile"
+requires-python = ">=3.9"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "websockets>=13.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.7.0",
+]
+
+[project.scripts]
+hermes-mobile-bridge = "hermes_mobile_bridge.server:main"
+hermes-mobile-bridge-mcp = "hermes_mobile_bridge.mcp_stdio:main"

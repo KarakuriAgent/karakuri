@@ -1,0 +1,380 @@
+package app.hermes.voiceassistant.assistant
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.core.app.NotificationCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import app.hermes.voiceassistant.HermesVoiceApplication
+import app.hermes.voiceassistant.MainActivity
+import app.hermes.voiceassistant.R
+import app.hermes.voiceassistant.data.AgentTriggerSlot
+import app.hermes.voiceassistant.data.MicInputSource
+import app.hermes.voiceassistant.eveng2.EvenG2KeepAliveService
+import app.hermes.voiceassistant.ui.assistant.AssistantPillBar
+import app.hermes.voiceassistant.voice.AudioInputRouter
+import app.hermes.voiceassistant.voice.SpeechRecognizerWrapper
+import app.hermes.voiceassistant.voice.TextToSpeechWrapper
+import app.hermes.voiceassistant.voice.VoiceAssistantController
+import app.hermes.voiceassistant.voice.VoiceModeState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Shared live session state so lockscreen AssistantActivity can render the exact same
+ * AssistantPillBar while AssistantService owns the foreground microphone/Hermes/TTS/G2 loop.
+ */
+object AssistantSessionBridge {
+    private val _isRunning = MutableStateFlow(false)
+    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    @Volatile
+    var controller: VoiceAssistantController? = null
+        internal set
+
+    @Volatile
+    var activeProfileName: String = ""
+        internal set
+
+    @Volatile
+    var activeSessionId: String? = null
+        internal set
+
+    internal fun setRunning(running: Boolean) {
+        _isRunning.value = running
+        if (!running) {
+            activeSessionId = null
+        }
+    }
+}
+
+class AssistantService : LifecycleService(), SavedStateRegistryOwner {
+
+    private val savedStateRegistryController = SavedStateRegistryController.create(this)
+    override val savedStateRegistry: SavedStateRegistry
+        get() = savedStateRegistryController.savedStateRegistry
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var windowManager: WindowManager? = null
+    private var overlayWrapper: TouchPassthroughFrameLayout? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
+    private val isAtTopState = mutableStateOf(false)
+
+    private lateinit var controller: VoiceAssistantController
+    private var renderInActivity = false
+
+    @Volatile
+    private var launchedFromVoiceCommand = false
+
+    @Volatile
+    private var preferredBtAddress = ""
+
+    override fun onCreate() {
+        savedStateRegistryController.performAttach()
+        savedStateRegistryController.performRestore(null)
+        super.onCreate()
+
+        val app = application as HermesVoiceApplication
+        controller = VoiceAssistantController(
+            settingsRepository = app.settingsRepository,
+            httpClient = app.hermesHttpClient,
+            sttWrapper = SpeechRecognizerWrapper(this),
+            ttsWrapper = TextToSpeechWrapper(this),
+            audioRouter = AudioInputRouter(this),
+            evenG2Manager = app.evenG2BleManager,
+            onSessionFinished = { shutdown() },
+        )
+        AssistantSessionBridge.controller = controller
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        if (intent?.action == ACTION_STOP) {
+            controller.stopAndShutdown()
+            return START_NOT_STICKY
+        }
+
+        renderInActivity = intent?.getBooleanExtra(EXTRA_RENDER_IN_ACTIVITY, false) ?: false
+
+        ensureNotificationChannel()
+        val notification = buildForegroundNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+
+        AssistantSessionBridge.setRunning(true)
+        (application as? HermesVoiceApplication)?.let { app ->
+            app.hermesNotificationDispatcher.stopActivePlayback()
+            app.companionNodeClient.sendDeviceStateChangedAsync()
+        }
+
+        val fromVoiceCommand = intent?.getBooleanExtra(EXTRA_FROM_VOICE_COMMAND, false) ?: false
+        if (fromVoiceCommand) {
+            launchedFromVoiceCommand = true
+        }
+
+        serviceScope.launch {
+            val app = application as HermesVoiceApplication
+            val settings = app.settingsRepository.getSettings()
+            preferredBtAddress = settings.earFunDeviceAddress
+            if (fromVoiceCommand && settings.micInputSource != MicInputSource.BLUETOOTH) {
+                // Release HFP VR immediately when not using the Bluetooth mic so A2DP & built-in/G2 mic stay clean
+                app.earFunClip2SppManager.stopHfpVoiceRecognitionBestEffort(settings.earFunDeviceAddress)
+                launchedFromVoiceCommand = false
+            }
+            val hasAnyBtPerm = app.evenG2BleManager.hasBlePermissions() ||
+                app.earFunClip2SppManager.hasBluetoothConnectPermission()
+            if ((settings.needsBluetoothKeepAliveService && hasAnyBtPerm) || settings.needsCompanionKeepAlive) {
+                EvenG2KeepAliveService.start(this@AssistantService)
+            }
+            if (!renderInActivity && overlayWrapper == null && Settings.canDrawOverlays(this@AssistantService)) {
+                isAtTopState.value = settings.overlayAtTop
+                addOverlayWindow(settings.overlayAtTop)
+            }
+        }
+
+        val triggerSlot = AgentTriggerSlot.fromNameOrNull(intent?.getStringExtra(EXTRA_TRIGGER_SLOT))
+            ?: AgentTriggerSlot.VOICE_COMMAND
+        val profileOverride = if (intent?.hasExtra(EXTRA_PROFILE_OVERRIDE) == true) {
+            intent.getStringExtra(EXTRA_PROFILE_OVERRIDE) ?: ""
+        } else {
+            null
+        }
+        controller.start(
+            triggerSlot = triggerSlot,
+            externalProfileOverride = profileOverride,
+        )
+        return START_NOT_STICKY
+    }
+
+    private fun addOverlayWindow(atTop: Boolean) {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        windowManager = wm
+        val density = resources.displayMetrics.density
+        val heightPx = (350 * density).toInt()
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            heightPx,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = if (atTop) Gravity.TOP else Gravity.BOTTOM
+        }
+        overlayParams = lp
+
+        val wrapper = TouchPassthroughFrameLayout(this).apply {
+            setViewTreeLifecycleOwner(this@AssistantService)
+            setViewTreeSavedStateRegistryOwner(this@AssistantService)
+        }
+
+        val composeView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@AssistantService)
+            setViewTreeSavedStateRegistryOwner(this@AssistantService)
+            setContent {
+                val voiceState: VoiceModeState by controller.state.collectAsState()
+                val topMode = isAtTopState.value
+                AssistantPillBar(
+                    state = voiceState,
+                    isAtTop = topMode,
+                    showPositionToggle = true,
+                    onTogglePause = { controller.togglePause() },
+                    onInterrupt = { controller.interrupt() },
+                    onTogglePosition = { toggleOverlayPosition() },
+                    onClose = { controller.stopAndShutdown() },
+                    onBoundsChanged = { top, bottom ->
+                        wrapper.contentTop = top
+                        wrapper.contentBottom = bottom
+                    },
+                )
+            }
+        }
+
+        val childLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            if (atTop) Gravity.TOP else Gravity.BOTTOM,
+        )
+        wrapper.addView(composeView, childLp)
+
+        runCatching {
+            wm.addView(wrapper, lp)
+            overlayWrapper = wrapper
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to attach overlay window", err)
+        }
+    }
+
+    private fun toggleOverlayPosition() {
+        val nextTop = !isAtTopState.value
+        isAtTopState.value = nextTop
+        val lp = overlayParams ?: return
+        val wrapper = overlayWrapper ?: return
+        val wm = windowManager ?: return
+        lp.gravity = if (nextTop) Gravity.TOP else Gravity.BOTTOM
+        val child = wrapper.getChildAt(0)
+        (child?.layoutParams as? FrameLayout.LayoutParams)?.let { childLp ->
+            childLp.gravity = if (nextTop) Gravity.TOP else Gravity.BOTTOM
+            child.layoutParams = childLp
+        }
+        runCatching { wm.updateViewLayout(wrapper, lp) }
+        serviceScope.launch {
+            (application as HermesVoiceApplication).settingsRepository.updateOverlayAtTop(nextTop)
+        }
+    }
+
+    private fun removeOverlayWindow() {
+        val wrapper = overlayWrapper ?: return
+        overlayWrapper = null
+        runCatching { windowManager?.removeView(wrapper) }
+    }
+
+    private fun releaseHfpVrIfNeeded() {
+        if (!launchedFromVoiceCommand) return
+        launchedFromVoiceCommand = false
+        (application as? HermesVoiceApplication)
+            ?.earFunClip2SppManager
+            ?.stopHfpVoiceRecognitionBestEffort(preferredBtAddress)
+    }
+
+    private fun shutdown() {
+        releaseHfpVrIfNeeded()
+        removeOverlayWindow()
+        AssistantSessionBridge.setRunning(false)
+        (application as? HermesVoiceApplication)?.let { app ->
+            app.companionNodeClient.sendDeviceStateChangedAsync()
+            app.hermesNotificationDispatcher.flushDeferredAfterVoiceSession()
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        releaseHfpVrIfNeeded()
+        removeOverlayWindow()
+        AssistantSessionBridge.setRunning(false)
+        if (AssistantSessionBridge.controller === controller) {
+            AssistantSessionBridge.controller = null
+        }
+        (application as? HermesVoiceApplication)?.let { app ->
+            app.companionNodeClient.sendDeviceStateChangedAsync()
+            app.hermesNotificationDispatcher.flushDeferredAfterVoiceSession()
+        }
+        controller.release()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent): IBinder? {
+        super.onBind(intent)
+        return null
+    }
+
+    private fun ensureNotificationChannel() {
+        val nm = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.notification_channel_assistant),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.notification_channel_assistant_desc)
+            setShowBadge(false)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun buildForegroundNotification(): Notification {
+        val openSettingsIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, AssistantService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic_notification)
+            .setContentTitle(getString(R.string.notification_assistant_title))
+            .setContentText(getString(R.string.notification_assistant_text))
+            .setOngoing(true)
+            .setContentIntent(openSettingsIntent)
+            .addAction(0, "終了", stopIntent)
+            .build()
+    }
+
+    /**
+     * ClawDroid touch pass-through wrapper: ignores touches outside the pill bounds so
+     * underlying apps remain interactive.
+     */
+    private class TouchPassthroughFrameLayout(context: Context) : FrameLayout(context) {
+        @Volatile
+        var contentTop: Float = 0f
+
+        @Volatile
+        var contentBottom: Float = 0f
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.action == MotionEvent.ACTION_DOWN) {
+                val y = ev.y
+                if (contentBottom > contentTop && (y < contentTop || y > contentBottom)) {
+                    return false
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
+    }
+
+    companion object {
+        private const val TAG = "AssistantService"
+        private const val CHANNEL_ID = "hermes_voice_assistant"
+        private const val NOTIFICATION_ID = 2001
+        const val EXTRA_RENDER_IN_ACTIVITY = "extra_render_in_activity"
+        const val EXTRA_TRIGGER_SLOT = "extra_trigger_slot"
+        const val EXTRA_PROFILE_OVERRIDE = "extra_profile_override"
+        const val EXTRA_FROM_VOICE_COMMAND = "extra_from_voice_command"
+        const val ACTION_STOP = "app.hermes.voiceassistant.ACTION_STOP"
+    }
+}
