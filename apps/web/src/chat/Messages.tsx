@@ -64,6 +64,8 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+const END_SESSION_TAG_RE = /\[\[?\s*END_SESSION\s*\]?\]/gi;
+const stripVoiceTags = (text: string) => text.replace(END_SESSION_TAG_RE, "").trimEnd();
 const textOf = (parts: Part[]) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n");
 
 function formatDurationJa(seconds: number): string {
@@ -140,7 +142,7 @@ const bubble = "w-fit max-w-[92%] rounded-3xl bg-zinc-100 px-4 py-2.5 sm:max-w-[
 
 function AssistantMessage({ m, calls, model }: { m: ChatMessage; calls?: ToolCallView[]; model?: ModelConfig }) {
   const thinking = m.parts.flatMap((p) => (p.type === "thinking" ? [p.text] : [])).join("\n");
-  const text = textOf(m.parts);
+  const text = stripVoiceTags(textOf(m.parts));
   const usage = m.meta.usage;
   return (
     <div className="group">
@@ -204,13 +206,14 @@ export const MessageView = memo(function MessageView({ m, calls, model }: { m: C
 
 /** 道具の実行中は、カードが動いているので「…」を出さない */
 export function DraftView({ draft, toolRunning }: { draft: Draft | null; toolRunning: boolean }) {
-  const thinkingOnly = !!draft && !draft.text && !!draft.thinking;
+  const displayText = draft ? stripVoiceTags(draft.text) : "";
+  const thinkingOnly = !!draft && !displayText && !!draft.thinking;
   return (
     <div>
       {draft && <Thinking text={draft.thinking} streaming={thinkingOnly} />}
-      {draft?.text ? (
+      {displayText ? (
         <div className={bubble}>
-          <Markdown text={draft.text} />
+          <Markdown text={displayText} />
         </div>
       ) : (
         !thinkingOnly &&

@@ -203,10 +203,13 @@ export class SpeechSentenceSplitter {
   }
 }
 
+const END_SESSION_TAG_RE = /\[\[?\s*END_SESSION\s*\]?\]/gi;
+
 /** 音声合成に渡す前に Markdown 記法・コードブロック・制御マーカーを整形する */
 export function prepareSpeechText(raw: string): { speakText: string; endSession: boolean } {
-  const endSession = raw.includes("[[END_SESSION]]");
-  let text = raw.replace(/\[\[END_SESSION\]\]/g, "");
+  END_SESSION_TAG_RE.lastIndex = 0;
+  const endSession = END_SESSION_TAG_RE.test(raw);
+  let text = raw.replace(END_SESSION_TAG_RE, "");
 
   // フェンス付きコードブロックは読み上げず短い案内にするか除去
   text = text.replace(/```[\s\S]*?```/g, " ");
@@ -384,6 +387,7 @@ export class VoiceSessionService {
     const pendingPlaybackSegments = new Set<number>();
     let estimatedPlaybackEndsAtMs = 0;
     let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+    let farewellTimer: ReturnType<typeof setTimeout> | null = null;
     let silenceTimeoutMs = 0;
 
     // session.start 完了前に届いた初期音声フレームを一時保持（最大 64 チャンク）
@@ -448,6 +452,11 @@ export class VoiceSessionService {
       splitter.reset();
       pendingPlaybackSegments.clear();
       estimatedPlaybackEndsAtMs = 0;
+      sawEndSession = false;
+      if (farewellTimer) {
+        clearTimeout(farewellTimer);
+        farewellTimer = null;
+      }
       if (ttsAbort) {
         ttsAbort.abort();
         ttsAbort = null;
@@ -467,8 +476,10 @@ export class VoiceSessionService {
     };
 
     const endSessionLater = () => {
+      if (farewellTimer) return;
       const waitMs = Math.max(0, estimatedPlaybackEndsAtMs - this.d.clock.now().getTime()) + 150;
-      setTimeout(() => {
+      farewellTimer = setTimeout(() => {
+        farewellTimer = null;
         if (!closed) endSession("farewell");
       }, Math.min(waitMs, 10_000));
     };
@@ -738,7 +749,9 @@ export class VoiceSessionService {
                 interruptedSpeakingRunId = null;
               }
               resetSilenceTimer();
-              if (!isAiSpeaking()) {
+              if (sawEndSession && !ttsRunning && ttsQueue.length === 0) {
+                endSessionLater();
+              } else if (!isAiSpeaking()) {
                 emitStatus("listening");
               }
               break;
@@ -784,6 +797,10 @@ export class VoiceSessionService {
       if (silenceTimer) {
         clearTimeout(silenceTimer);
         silenceTimer = null;
+      }
+      if (farewellTimer) {
+        clearTimeout(farewellTimer);
+        farewellTimer = null;
       }
       hubAbort.abort();
       ttsQueue.length = 0;
@@ -985,7 +1002,11 @@ export class VoiceSessionService {
             pendingPlaybackSegments.delete(ev.segmentId);
             resetSilenceTimer();
             if (!ttsRunning && ttsQueue.length === 0 && currentRunId === null && pendingPlaybackSegments.size === 0) {
-              emitStatus("listening");
+              if (sawEndSession) {
+                endSession("farewell");
+              } else {
+                emitStatus("listening");
+              }
             }
             break;
           case "input.mute":
