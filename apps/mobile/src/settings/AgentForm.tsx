@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { router } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
+import { shrink } from "../platform/image";
 import { Camera, Trash2 } from "lucide-react-native";
 import {
   cleanCommandSettings,
@@ -35,14 +36,14 @@ function makeId(name: string, taken: string[]): string {
   }
 }
 
-/** 画像を選び、正方形に切り抜く。Web と違って縮められないので、画質を下げて大きさを抑える。色は付けない（ID から決まる色になる） */
+/** 画像を選び、正方形に切り抜いて 256px に縮める（Web の readAvatar と同じ大きさ）。色は付けない（ID から決まる色になる） */
 async function pickAvatar(): Promise<NonNullable<AgentProfile["avatar"]> | undefined> {
-  const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.3, base64: true });
+  const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 1 });
   const a = r.canceled ? undefined : r.assets[0];
-  if (!a?.base64) return undefined;
-  const type = a.mimeType && /^image\/(jpeg|png|webp)$/.test(a.mimeType) ? a.mimeType : "image/jpeg";
-  if (a.base64.length > MAX_AVATAR_CHARS) throw new Error("画像が大きすぎます（512KB まで）。もっと狭く切り抜いてください");
-  return { image: `data:${type};base64,${a.base64}` };
+  if (!a) return undefined;
+  const img = await shrink(a.uri, 256, 0.85);
+  if (img.data.length > MAX_AVATAR_CHARS) throw new Error("画像が大きすぎます（512KB まで）");
+  return { image: `data:${img.mimeType};base64,${img.data}` };
 }
 
 /** チャット用エージェントと Bot の作成・編集 */

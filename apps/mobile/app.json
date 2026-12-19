@@ -25,6 +25,19 @@
           "defaultChannel": "default"
         }
       ],
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": [
+            "text/*",
+            "image/*"
+          ],
+          "androidMultiIntentFilters": [
+            "image/*"
+          ],
+          "disableIOS": true
+        }
+      ],
       "./plugins/withReleaseSigning"
     ],
     "experiments": {

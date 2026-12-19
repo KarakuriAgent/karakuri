@@ -4,6 +4,8 @@
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
   try {
     if (/^(app\.karakuri\.mobile:\/*)?\/?oauth\b/.test(path)) return initial ? "/" : null;
+    // 共有メニューから（expo-share-intent）。中身は ShareIntentProvider が受け取る
+    if (path.includes("dataUrl=")) return "/share";
   } catch {
     // 失敗しても、そのままの行き先にする
   }

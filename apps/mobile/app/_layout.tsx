@@ -6,6 +6,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppProvider, ClientProvider } from "@karakuri/client/react";
 import { MenuProvider } from "../src/menu/SideMenu";
 import { PushHooks } from "../src/push/PushHooks";
+import { ShareWatcher } from "../src/push/ShareWatcher";
+import { ShareIntentProvider } from "expo-share-intent";
 import { createMobileClient } from "../src/platform";
 import { touched } from "../src/platform/presence";
 import { SessionProvider, useSession } from "../src/session";
@@ -27,6 +29,7 @@ function Gate() {
         <Stack.Screen name="new" />
         <Stack.Screen name="settings/index" />
         <Stack.Screen name="settings/[tab]" />
+        <Stack.Screen name="share" />
       </Stack.Protected>
       <Stack.Protected guard={!session}>
         <Stack.Screen name="login" />
@@ -40,6 +43,7 @@ function Gate() {
         <MenuProvider>
           {stack}
           <PushHooks />
+          <ShareWatcher />
         </MenuProvider>
       </AppProvider>
     </ClientProvider>
@@ -49,14 +53,16 @@ function Gate() {
 export default function RootLayout() {
   const t = useTheme();
   return (
-    <SafeAreaProvider>
-      <SessionProvider>
-        <View style={{ flex: 1, backgroundColor: t.bg }} onTouchStart={touched}>
-          <Gate />
-          <Toasts />
-        </View>
-        <StatusBar style="auto" />
-      </SessionProvider>
-    </SafeAreaProvider>
+    <ShareIntentProvider>
+      <SafeAreaProvider>
+        <SessionProvider>
+          <View style={{ flex: 1, backgroundColor: t.bg }} onTouchStart={touched}>
+            <Gate />
+            <Toasts />
+          </View>
+          <StatusBar style="auto" />
+        </SessionProvider>
+      </SafeAreaProvider>
+    </ShareIntentProvider>
   );
 }
