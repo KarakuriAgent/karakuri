@@ -13,7 +13,7 @@ import type { VoiceAgentPhase } from "./useVoiceCall";
 import { AskContext } from "./ToolCard";
 import { AppHostContext, withAttached, type AppHost } from "./appContext";
 import { canInnerScroll, createScrollFollow, handleScroll, jumpToBottom, onUserScrollIntent, syncLayout, syncResize } from "./scrollFollow";
-import { toolCallViews } from "@karakuri/client";
+import { timeLabel, toolCallViews } from "@karakuri/client";
 import type { Draft, ToolActivity } from "@karakuri/client";
 
 export interface ConversationVoiceProps {
@@ -94,17 +94,6 @@ function callStatusText(v: ConversationVoiceProps): string {
   if (v.micMuted) return "マイク消音中";
   if (v.userSpeaking) return "聞き取り中…";
   return "聴いています";
-}
-
-/** 前の発言から間が空いたときに出す日時。今日なら時刻だけ */
-function timeLabel(m: ChatMessage, prev?: ChatMessage): string | undefined {
-  if (m.meta.call) return undefined;
-  const at = new Date(m.createdAt);
-  if (prev && at.getTime() - Date.parse(prev.createdAt) < 30 * 60_000) return undefined;
-  const time = at.toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" });
-  const now = new Date();
-  if (at.toDateString() === now.toDateString()) return time;
-  return `${at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()}年`}${at.getMonth() + 1}月${at.getDate()}日 ${time}`;
 }
 
 /** 見出し・会話・入力欄。チャットと Bot で共通の見た目 */

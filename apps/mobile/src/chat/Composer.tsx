@@ -28,6 +28,7 @@ export function Composer({
   promptProviders = [],
   insertion,
   attached = [],
+  placeholder,
 }: {
   running: boolean;
   disabled?: boolean;
@@ -53,6 +54,8 @@ export function Composer({
   insertion?: { text: string };
   /** 発言に添えるもの（MCP Apps の画面の内容） */
   attached?: { id: string; name: string; text: string; remove(): void }[];
+  /** 入力欄の案内（相手の名前など） */
+  placeholder?: string;
 }) {
   const t = useTheme();
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -190,7 +193,7 @@ export function Composer({
           ref={input}
           value={text}
           onChangeText={setText}
-          placeholder={question ? "質問を書く" : "メッセージ"}
+          placeholder={question ? "質問を書く" : (placeholder ?? "メッセージ")}
           placeholderTextColor={t.muted}
           multiline
           editable={!disabled}

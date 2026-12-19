@@ -1,7 +1,8 @@
 // Bot の会話。送信はすぐ終わり、進み具合は全体のイベントで受け取る
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { router } from "expo-router";
 import { Brain, CalendarClock, Eye, Pencil, RotateCcw, SquareTerminal } from "lucide-react-native";
-import { resolveEffectiveModel, type ModelOverride } from "@karakuri/client";
+import { resolveEffectiveModel, thinkingLabel, type ModelOverride } from "@karakuri/client";
 import { useApp, useBotChat, useClient, useVisible } from "@karakuri/client/react";
 import { Conversation } from "../chat/Conversation";
 import { useCall } from "../voice/VoiceCall";
@@ -12,17 +13,32 @@ import { MemoryPanel } from "../bots/MemoryPanel";
 import { canSchedule, SchedulesPanel } from "../bots/SchedulesPanel";
 import { SubscriptionsPanel, WATCH_TOOL } from "../bots/SubscriptionsPanel";
 import { AgentForm } from "../settings/AgentForm";
-import { confirmAsk } from "../ui/kit";
+import { confirmAsk, Hint } from "../ui/kit";
 
 export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: string }) {
   const { api } = useClient();
-  const { bots, models, settings, toolProviders, report } = useApp();
+  const { bots, models, groups, settings, toolProviders, loaded, report } = useApp();
   const bot = bots.find((b) => b.id === botId);
   const chat = useBotChat(botId);
   const visible = useVisible();
   /** 画面を開いている間だけの上書き。予定などの自律動作には効かない */
   const [override, setOverride] = useState<ModelOverride>();
+  // Bot の編集で既定を変えたら、上書きも戻す
+  const defaultKey = `${bot?.modelId}\0${bot?.thinkingLevel}`;
+  const prevDefaultKey = useRef(defaultKey);
+  useEffect(() => {
+    if (prevDefaultKey.current === defaultKey) return;
+    prevDefaultKey.current = defaultKey;
+    setOverride(undefined);
+  }, [defaultKey]);
   const effective = resolveEffectiveModel(bot, models, override);
+  const model = effective.model;
+
+  // 削除された Bot
+  const lost = loaded && !bot;
+  useEffect(() => {
+    if (lost) router.replace("/");
+  }, [lost]);
 
   const unread = !!bot?.state.unread && visible && !chat.loading;
   useEffect(() => {
@@ -67,8 +83,11 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
       call={call}
       focusKey={focusKey}
       sendWhileRunning
-      allowImages={!effective.model || effective.model.input.includes("image")}
+      allowImages={!model || model.input.includes("image")}
       actions={actions}
+      info={bot && `${groups.find((g) => g.id === bot.groupId)?.name} · ${model?.name ?? bot.modelId} · 思考 ${thinkingLabel(model, effective.thinkingLevel)}${effective.isOverridden ? "（一時変更中）" : ""}`}
+      empty={<Hint style={{ textAlign: "center", maxWidth: 360 }}>{bot?.description || "話しかけてみましょう"}</Hint>}
+      placeholder={bot ? `${bot.name} にメッセージを送信` : undefined}
       onAgent={bot ? () => setPanel("edit") : undefined}
       status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onPress: () => setPanel("jobs") } : undefined}
       owns={(x) => x.agentId === botId}
@@ -92,7 +111,7 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
       }}
       onAbort={() => void api.abortBot(botId).catch(report)}
       onDraft={(text) => void api.draftBot(botId, text).catch(() => undefined)}
-      composerExtra={<ModelPicker agent={bot} override={override} onChange={setOverride} note="画面を開いている間だけ変わります。予定などで動くときは既定のままです" />}
+      composerExtra={<ModelPicker agent={bot} override={override} scope="temporary" onChange={setOverride} />}
     />
       {bot && panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}
       {bot && panel === "jobs" && <JobsPanel bot={bot} jobs={jobs.list} reload={jobs.reload} onClose={() => setPanel(null)} />}

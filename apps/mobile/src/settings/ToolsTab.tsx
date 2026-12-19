@@ -4,7 +4,7 @@ import { AppState, Pressable, Text, View } from "react-native";
 import * as Linking from "expo-linking";
 import { router } from "expo-router";
 import { ChevronRight, LogIn, LogOut, Pencil, Plus, Puzzle, RefreshCw, Trash2 } from "lucide-react-native";
-import { ACTION_LABEL, cleanPolicies, describeAction, type ToolAction, type ToolKind, type ToolPolicy, type ToolProviderView } from "@karakuri/client";
+import { ACTION_LABEL, cleanPolicies, describeAction, toolLoginMessage, toolLoginOutcome, type ToolAction, type ToolKind, type ToolPolicy, type ToolProviderView } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { JudgeCard } from "./JudgeCard";
 import { PolicyEditor } from "./PolicyEditor";
@@ -26,7 +26,7 @@ function ErrorNote({ children }: { children: string }) {
 
 export function ToolsTab() {
   const { api } = useClient();
-  const { toolProviders, plugins, settings, reloadConfig, report } = useApp();
+  const { toolProviders, plugins, settings, reloadConfig, toast, report } = useApp();
   const t = useTheme();
   const [kinds, setKinds] = useState<ToolKind[]>([]);
   const [editing, setEditing] = useState<ToolProviderView | "new" | null>(null);
@@ -39,18 +39,25 @@ export function ToolsTab() {
     api.toolKinds().then(setKinds, report);
   }, [report, editing, api]);
 
-  // ブラウザでのログインから戻ってきたら、ログインの状態を読み直す（Web の ?login= の代わり）
-  const loggingIn = useRef(false);
+  // ブラウザでのログインから戻ってきたら、ログインの状態を読み直して結果を知らせる（Web の ?login= の代わり）
+  // サーバーは結果を Web の画面に返すので、断られたのか時間切れなのかまでは分からない
+  const loggingIn = useRef<string | null>(null);
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => {
-      if (s !== "active" || !loggingIn.current) return;
-      loggingIn.current = false;
-      reloadConfig().catch(report);
+      const id = loggingIn.current;
+      if (s !== "active" || !id) return;
+      loggingIn.current = null;
+      (async () => {
+        const after = (await api.toolProviders()).find((p) => p.id === id);
+        const { text, kind } = toolLoginMessage(toolLoginOutcome(after));
+        toast(text, kind);
+        await reloadConfig();
+      })().catch(report);
     });
     return () => sub.remove();
-  }, [reloadConfig, report]);
+  }, [api, reloadConfig, toast, report]);
   const login = async (id: string) => {
-    loggingIn.current = true;
+    loggingIn.current = id;
     await goToLogin(api, id);
   };
 
