@@ -452,7 +452,8 @@ function parseNativeAuthorize(get: (k: string) => string | undefined): NativeAut
 
 function noStore(c: Context) {
   c.header("Cache-Control", "no-store");
-  c.header("Referrer-Policy", "no-referrer");
+  // no-referrer にすると、確認の画面から送ったフォームの Origin が null になり、自分のサイトからの送信と確かめられない
+  c.header("Referrer-Policy", "same-origin");
   // 確認の画面を、ほかのページに埋め込んで押させないようにする
   c.header("X-Frame-Options", "DENY");
   c.header("Content-Security-Policy", "frame-ancestors 'none'");

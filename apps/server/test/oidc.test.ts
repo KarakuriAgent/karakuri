@@ -287,6 +287,8 @@ describe("SaaS OIDC login", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("location")).toBeNull();
     expect(page.headers.get("x-frame-options")).toBe("DENY");
+    // no-referrer だと、ブラウザはこの画面からのフォームの Origin を null にする
+    expect(page.headers.get("referrer-policy")).toBe("same-origin");
     const html = await page.text();
     expect(html).toContain("&lt;b&gt;Pixel&lt;/b&gt;");
     expect(html).not.toContain("<b>Pixel</b>");
