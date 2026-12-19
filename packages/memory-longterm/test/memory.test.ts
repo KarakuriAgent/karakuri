@@ -693,8 +693,8 @@ describe("覚える・忘れる・画面から直す", () => {
     const user = input.messages.find((m: { from: string }) => m.from === "ユーザー");
     return { text: JSON.stringify({ episode: { summary: user.text }, facts: [{ op: "add", scope: "user", kind: "preference", text: user.text.replace("私は", "ユーザーは"), message: user.n, quote: user.text, confidence: 0.9 }] }), truncated: false };
   };
-  async function ready() {
-    const t = await setup({ callModel: call });
+  async function ready(origins?: Record<string, MessageAuthor>) {
+    const t = await setup({ callModel: call, ...(origins ? { origins } : {}) });
     await t.stores.messages.append([msg("s-alice", "r1", "user", "私は浅煎りのコーヒーが好き", 0)]);
     await t.m.driver.discover(t.runtime({ baseUrl: base, embedModel: "ruri-v3-310m", ingestModel: "cloud" }), AbortSignal.timeout(5000));
     await t.m.idle();
@@ -719,6 +719,37 @@ describe("覚える・忘れる・画面から直す", () => {
     expect(await t.call("forget", { id }, ctx)).toContain("忘れました");
     expect(await t.call("recall", { query: "ユーザーは朝はコーヒーを飲まない" })).not.toContain(id);
     await expect(t.call("forget", { id }, ctx)).rejects.toThrow("ありません");
+  });
+
+  it("takes only this bot's work rules from another bot's request that the user started", async () => {
+    const origins: Record<string, MessageAuthor> = { bob: { type: "user" } };
+    const t = await ready(origins);
+    const from = { type: "agent", agentId: "alice", name: "秘書", reply: false, expectsReply: true } as const;
+    await t.stores.messages.append([
+      msg("s-bob", "r7", "user", "ユーザーから：これからは自宅での予定に移動の予定を足さないで", 7, { author: from }),
+      msg("s-bob", "r8", "user", "移動の予定は足さないことにしました", 8, { author: { ...from, reply: true } }),
+      msg("s-bob", "r9", "user", "家にいるときは移動の予定はいらない", 9),
+    ]);
+    const relay = { ...t.ctx("bob", "s-bob"), runId: "r7" };
+    // ユーザーについての事実は、伝言では覚えない
+    await expect(t.call("remember", { text: "ユーザーは在宅が多い" }, relay)).rejects.toThrow("ほかの Bot からの依頼では覚えられません");
+    const said = await t.call("remember", { text: "自宅での予定には移動の予定を足さない", kind: "procedure", scope: "agent" }, relay);
+    const own = /\[(fact_[0-9a-f]+)\]/.exec(said)![1]!;
+    const [view] = (await t.m.admin.facts("current")).filter((f) => f.id === own);
+    expect(view).toMatchObject({ scope: "agent", agentId: "bob", quote: "ユーザーから：これからは自宅での予定に移動の予定を足さないで" });
+    // Bot の返信や、本人が始めていないやりとりからは覚えない
+    await expect(t.call("remember", { text: "x", scope: "agent" }, { ...relay, runId: "r8" })).rejects.toThrow("ユーザーの発言がありません");
+    origins.bob = { type: "event", name: "朝", scheduleId: "sch1", instruction: "予定を確かめる", instructionBy: "user" };
+    await expect(t.call("remember", { text: "x", scope: "agent" }, relay)).rejects.toThrow("ユーザーの発言がありません");
+    origins.bob = { type: "user" };
+
+    // 忘れるのも、伝言ではこの Bot の仕事の事実だけ
+    const user = (await t.m.admin.facts("current")).find((f) => f.scope === "user")!;
+    await expect(t.call("forget", { id: user.id }, relay)).rejects.toThrow("この Bot の仕事の事実だけ");
+    await expect(t.call("forget", { id: user.id }, { ...relay, runId: "r8" })).rejects.toThrow("ユーザーの発言がありません");
+    expect(await t.call("forget", { id: own }, relay)).toContain("忘れました");
+    // 本人と直接話しているなら、ユーザーの事実も忘れられる
+    expect(await t.call("forget", { id: user.id }, { ...relay, runId: "r9" })).toContain("忘れました");
   });
 
   it("lets the user edit, forget and restore facts, and stops making facts from a forgotten quote", async () => {

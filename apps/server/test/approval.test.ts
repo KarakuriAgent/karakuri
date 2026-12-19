@@ -518,6 +518,30 @@ describe.each([
     expect((await call("GET", "/v1/approvals")).json).toEqual([]);
   });
 
+  it("shows the judge what the user said when another Bot passes the request on", async () => {
+    await call("PUT", "/v1/bots/bob", { name: "bob", modelId: "faux/faux-1", systemPrompt: "bob の役割", tools: [{ providerId: "svc", include: ["act"] }] });
+    const route = async (ctx: any) => {
+      if (ctx.systemPrompt?.includes("審査する係")) {
+        const t = ctx.messages[0].content;
+        judged.push(JSON.parse(typeof t === "string" ? t : t[0].text));
+        return fauxAssistantMessage('{"decision":"allow","reason":"頼まれた範囲"}');
+      }
+      if (ctx.messages.at(-1).role === "toolResult") return fauxAssistantMessage("済み");
+      if (ctx.systemPrompt?.includes("bob の役割")) return use(["act", { id: "42" }]);
+      return fauxAssistantMessage([fauxToolCall("message_agent", { target: "bob", message: "42 を片付けて", expects_reply: false })], { stopReason: "toolUse" });
+    };
+    faux.setResponses(Array.from({ length: 20 }, () => route) as any);
+    await send("bob に 42 を消すよう頼んで");
+    await vi.waitFor(() => expect(judged).toHaveLength(1));
+    // Bot が言い換えた依頼だけでなく、本人の原文も渡す
+    expect(judged[0].messages).toEqual([
+      { from: "user (ほかのアシスタントに宛てた発言。この作業は、そこから頼まれたもの)", text: "bob に 42 を消すよう頼んで" },
+      { from: "bot (alice)", text: "42 を片付けて" },
+    ]);
+    await idle();
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses without asking when the judge denies or fails", async () => {
     const answers = ['{"decision":"deny","reason":"頼まれていません"}', "わかりません", new Error("down")];
     for (const a of answers) {

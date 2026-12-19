@@ -1,6 +1,6 @@
 // 新着の発言に、長期記憶から探した記録を添える（docs/long-term-memory.md 4 章 ①）
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fauxAssistantMessage, registerFauxProvider, type FauxProviderRegistration } from "@mariozechner/pi-ai";
+import { fauxAssistantMessage, fauxToolCall, registerFauxProvider, type FauxProviderRegistration } from "@mariozechner/pi-ai";
 import { renderMessage, type TurnRecall } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
 import { createApp } from "../src/app.js";
@@ -117,6 +117,40 @@ describe("recall on new turns", () => {
     seen = [];
     await t.c.bots.deliverPluginEvent("alice", { type: "event", name: "hook", pluginId: "p" }, "外からの知らせ");
     await idle("alice");
+    expect(seen).toEqual([]);
+  });
+
+  it("also adds to requests another Bot passes on from the user, but not to its replies", async () => {
+    for (const id of ["alice", "bob"]) await t.call("PUT", `/v1/bots/${id}`, { name: id, modelId: "faux/faux-1", systemPrompt: `${id} の役割` });
+    answer = async (text) => (text.includes("移動") ? "会話から自動で探した過去の記録です。\n- [fact_2] 自宅での予定には移動を足さない" : undefined);
+    const bob: string[] = [];
+    const route = (ctx: any) => {
+      const last = ctx.messages.at(-1);
+      if (ctx.systemPrompt?.includes("bob の役割")) return (bob.push(textOf(last)), fauxAssistantMessage("入れました"));
+      if (last.role === "toolResult") return fauxAssistantMessage("頼みました");
+      if (textOf(last).includes('kind="reply"')) return fauxAssistantMessage("入れてもらいました");
+      return fauxAssistantMessage([fauxToolCall("message_agent", { target: "bob", message: "明日の移動の予定を入れて" })], { stopReason: "toolUse" });
+    };
+    faux.setResponses(Array.from({ length: 10 }, () => route) as any);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "明日の予定を整えて" });
+    await vi.waitFor(async () => expect((await t.call("GET", "/v1/bots/alice/chat/messages")).json.messages.at(-1).parts[0]?.text).toBe("入れてもらいました"));
+    expect(seen.map((s) => [s.recall.agentId, s.recall.text])).toEqual([
+      ["alice", "明日の予定を整えて"],
+      ["bob", "明日の移動の予定を入れて"],
+    ]);
+    expect(bob[0]).toMatch(/^<recall>\n会話から自動で探した過去の記録です。\n- \[fact_2\] 自宅での予定には移動を足さない\n<\/recall>\n<message from="bot" id="alice"/);
+  });
+
+  it("does not add to requests from other Bots when the user did not start them", async () => {
+    for (const id of ["alice", "bob"]) await t.call("PUT", `/v1/bots/${id}`, { name: id, modelId: "faux/faux-1", systemPrompt: `${id} の役割` });
+    const route = (ctx: any) => {
+      if (ctx.systemPrompt?.includes("bob の役割")) return fauxAssistantMessage("見ました");
+      if (ctx.messages.at(-1).role === "toolResult") return fauxAssistantMessage("頼みました");
+      return fauxAssistantMessage([fauxToolCall("message_agent", { target: "bob", message: "知らせの中身を見て", expects_reply: false })], { stopReason: "toolUse" });
+    };
+    faux.setResponses(Array.from({ length: 10 }, () => route) as any);
+    await t.c.bots.deliverPluginEvent("alice", { type: "event", name: "hook", pluginId: "p" }, "外からの知らせ");
+    await vi.waitFor(async () => expect((await t.call("GET", "/v1/bots/bob/chat/messages")).json.messages.at(-1)?.parts[0]?.text).toBe("見ました"));
     expect(seen).toEqual([]);
   });
 

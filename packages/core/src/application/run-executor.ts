@@ -1,4 +1,5 @@
 import { invalid, notFound } from "../domain/errors.js";
+import { relayedFromUser } from "../domain/outsider.js";
 import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type UserInput, type VoiceGuideKind } from "../domain/types.js";
 import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores, ToolResultMeta, TurnRecall } from "../ports/index.js";
 import { visibleHistory } from "./context-window.js";
@@ -107,6 +108,8 @@ export interface RunStartRequest {
   sliceHistory?(p: PreparedRun, inputText: string): ChatMessage[];
   /** 本人以外が発端の実行。履歴に添えてある過去の記録を見せない */
   fromOutsider?: boolean;
+  /** 連鎖のはじめの相手（Bot Chat）。本人が始めたやりとりで、ほかの Bot から頼まれたものかを見分ける */
+  origin?: MessageAuthor;
   /** 音声通話モードでの発言か */
   voice?: boolean;
   /** steer した入力が会話に入ったとき。戻り値を履歴に保存する */
@@ -187,10 +190,11 @@ export class RunExecutor {
     if (text.trim()) this.d.recall?.draft({ agentId, sessionId, text });
   }
 
-  /** ユーザー本人の発言にだけ添える。ほかの Bot や知らせ・外部チャットからのものには添えない */
+  /** ユーザー本人の発言と、本人に頼まれたほかの Bot からの依頼にだけ添える。Bot の返信や知らせ・外部チャットからのものには添えない */
   private async recallFor(req: RunStartRequest): Promise<string | undefined> {
     const { recall, logger } = this.d;
-    if (!recall || (req.author && req.author.type !== "user") || !req.input.text.trim()) return undefined;
+    if (!recall || !req.input.text.trim()) return undefined;
+    if (req.author && req.author.type !== "user" && !relayedFromUser(req.author, req.origin)) return undefined;
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {

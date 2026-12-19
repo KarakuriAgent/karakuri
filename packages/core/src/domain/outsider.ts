@@ -10,3 +10,11 @@ export function isOutsider(origin: MessageAuthor | undefined): boolean {
   if (origin.type === "channel") return true;
   return !(origin.scheduleId && !origin.pluginId && !origin.providerId && !origin.subscriptionId && origin.instructionBy !== "plugin");
 }
+
+/**
+ * 本人が直接話して始めたやりとりで、ほかの Bot から頼まれたものか（返信は含まない）。
+ * 実行してよいかは本人の指示と同じに扱う。ただし本文は Bot が書いたものなので、本人の発言としては扱わない（ユーザーについての事実の根拠にしない）
+ */
+export function relayedFromUser(author: MessageAuthor | undefined, origin: MessageAuthor | undefined): boolean {
+  return author?.type === "agent" && !author.reply && origin?.type === "user";
+}

@@ -468,6 +468,7 @@ export class BotService {
         input: { text: item.text, images: item.images },
         author: item.author,
         fromOutsider: isOutsider(root),
+        origin: root,
         receivedAt: item.createdAt,
         ...(item.voice ? { voice: true } : {}),
         override: target.override,

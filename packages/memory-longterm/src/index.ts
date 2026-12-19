@@ -6,6 +6,7 @@ import {
   invalid,
   notFound,
   isOutsider,
+  relayedFromUser,
   sliceText,
   type AgentKind,
   type CallModel,
@@ -279,7 +280,7 @@ const REMEMBER: ToolDefinition = {
   label: "覚えておく",
   defaultAction: "allow",
   description:
-    "ユーザーに「覚えておいて」と頼まれたことを、長く覚えておく事実として残す。頼まれたときだけ使い、自分の判断では使わない（会話から覚えることは、裏で自動で行われる）。",
+    "ユーザーに「覚えておいて」と頼まれたことを、長く覚えておく事実として残す。頼まれたときだけ使い、自分の判断では使わない（会話から覚えることは、裏で自動で行われる）。ユーザーに頼まれたほかの Bot から伝えられたときは、この Bot の仕事のこと（scope: agent）だけを覚えられる。",
   inputSchema: {
     type: "object",
     properties: {
@@ -295,7 +296,7 @@ const FORGET: ToolDefinition = {
   name: "forget",
   label: "忘れる",
   defaultAction: "allow",
-  description: "ユーザーに「忘れて」と頼まれた事実を、思い出さないようにする。id は、添えられた過去の記録や recall の結果にある [fact_…] の ID。頼まれたときだけ使う。",
+  description: "ユーザーに「忘れて」と頼まれた事実を、思い出さないようにする。id は、添えられた過去の記録や recall の結果にある [fact_…] の ID。頼まれたときだけ使う。ユーザーに頼まれたほかの Bot から伝えられたときは、この Bot の仕事の事実だけを忘れられる。",
   inputSchema: {
     type: "object",
     properties: { id: { type: "string", description: "忘れる事実の ID（fact_ で始まる）" } },
@@ -1198,6 +1199,20 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     return `${fence(`記憶係のまとめ：\n${answer.slice(0, AGENT.answerChars)}${lines.length ? `\n\n根拠：\n${lines.join("\n")}` : ""}`)}${lines.some((l) => !l.startsWith("- [fact_")) ? "\nやりとりの全文は read_memory にその ID を渡して読めます。" : ""}`;
   };
 
+  /**
+   * この実行で頼んだのは誰か。ユーザーの発言があればそれ。なければ、本人が始めたやりとりでほかの Bot から届いた依頼（relayed）。
+   * 予定や Bot の返信で動いている実行では undefined
+   */
+  const askedBy = async (ctx: { agentId: string; sessionId: string; runId: string }): Promise<{ message: ChatMessage; relayed: boolean } | undefined> => {
+    const page = await d.stores.messages.page(ctx.sessionId, { limit: 20 });
+    const inbound = [...(page?.messages ?? [])].reverse().filter((m) => m.role === "user" && m.meta.runId === ctx.runId);
+    const said = inbound.find((m) => !m.author || m.author.type === "user");
+    if (said) return { message: said, relayed: false };
+    const request = inbound.find((m) => m.author?.type === "agent" && !m.author.reply);
+    if (request && relayedFromUser(request.author, await d.origin(ctx.agentId))) return { message: request, relayed: true };
+    return undefined;
+  };
+
   const remember = async (p: ToolProviderRuntime, args: Record<string, unknown>, ctx: { agentId: string; sessionId: string; runId: string }) => {
     const body = text(args.text)?.trim();
     if (!body) throw invalid("text に覚えておくことを 1 文で書いてください");
@@ -1211,11 +1226,12 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     const session = await d.stores.sessions.get(ctx.sessionId);
     if (session?.kind === "chat" && !s.indexChats) throw invalid("話題ごとのチャットの会話は、記憶に残さない設定です。Bot との会話で頼むか、長期記憶の設定で「チャットの会話も記憶に残す」をオンにしてもらってください");
     if (stopped || !active) throw invalid("長期記憶は止まっています");
-    // 根拠は、頼んだユーザーの発言
-    // 予定や Bot どうしの実行では、その実行にユーザーの発言がないので断る
-    const page = await d.stores.messages.page(ctx.sessionId, { limit: 20 });
-    const said = [...(page?.messages ?? [])].reverse().find((m) => m.role === "user" && m.meta.runId === ctx.runId && (!m.author || m.author.type === "user"));
-    if (!said) throw invalid("このやりとりに、ユーザーの発言がありません。ユーザーに「覚えておいて」と頼まれたときだけ使ってください");
+    // 根拠は、頼んだユーザーの発言か、本人に頼まれたほかの Bot からの依頼（この Bot の仕事のことだけ）
+    const asked = await askedBy(ctx);
+    if (!asked) throw invalid("このやりとりに、ユーザーの発言がありません。ユーザーに「覚えておいて」と頼まれたときだけ使ってください");
+    if (asked.relayed && scope === "user")
+      throw invalid("ユーザーについての事実は、ほかの Bot からの依頼では覚えられません。ユーザーと直接話している Bot に覚えてもらってください。この Bot の仕事のことなら scope に agent を指定してください");
+    const said = asked.message;
     const quote = said.parts.flatMap((x) => (x.type === "text" ? [x.text] : [])).join("\n").trim().slice(0, 200);
     const [vector] = await embed(s, [`${s.documentPrefix}${body}`]);
     const now = d.clock.now().toISOString();
@@ -1241,13 +1257,18 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     return `覚えました：[${f.id}] ${body}`;
   };
 
-  const forget = async (args: Record<string, unknown>, ctx: { agentId: string }) => {
+  const forget = async (args: Record<string, unknown>, ctx: { agentId: string; sessionId: string; runId: string }) => {
     const id = text(args.id)?.trim();
     if (!id) throw invalid("id に忘れる事実の ID を指定してください");
     await guard(ctx.agentId);
+    const asked = await askedBy(ctx);
+    if (!asked) throw invalid("このやりとりに、ユーザーの発言がありません。ユーザーに「忘れて」と頼まれたときだけ使ってください");
     // recall（既定ですべての会話）に出たものは、ほかの Bot の仕事の事実でも忘れさせられる
     const f = visibleFacts(ctx.agentId, true).find((x) => x.id === id);
     if (!f) throw invalid(`'${id}' という今も覚えている事実はありません。添えられた記録か recall の結果にある [fact_…] の ID を指定してください`);
+    // 伝言で誤って消さないよう、ほかの Bot からの依頼で忘れられるのは、この Bot の仕事の事実だけ
+    if (asked.relayed && (f.scope !== "agent" || f.agentId !== ctx.agentId))
+      throw invalid("ほかの Bot からの依頼で忘れられるのは、この Bot の仕事の事実だけです。ユーザーと直接話している Bot に忘れてもらってください");
     index.forgetFact(f.id, normalize(f.quote), d.clock.now().toISOString());
     return `忘れました：${f.text}（画面の「設定 → 長期記憶」から戻せます）`;
   };
