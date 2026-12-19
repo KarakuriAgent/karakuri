@@ -177,32 +177,36 @@ export class OidcAuth {
     });
 
     // ── RFC 8252 ネイティブアプリ向け PKCE OAuth ─────────
+    // 発行の前に、必ず確認の画面を出す。細工したリンクを踏ませただけで、端末のアプリにトークンが渡らないようにするため
     r.get("/native/authorize", async (c) => {
-      c.header("Cache-Control", "no-store");
-      c.header("Referrer-Policy", "no-referrer");
-      const codeChallenge = (c.req.query("code_challenge") ?? "").trim();
-      const method = (c.req.query("code_challenge_method") ?? "").trim();
-      const redirectUri = (c.req.query("redirect_uri") ?? "").trim();
-      const state = (c.req.query("state") ?? "").trim();
-      const label = (c.req.query("label") ?? "").trim().slice(0, 100) || "Karakuri Mobile";
-
-      if (method !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) {
-        return c.text("PKCE code_challenge (S256) が不正です", 400);
-      }
-      if (!state || state.length > 256) {
-        return c.text("state が不正です", 400);
-      }
-      if (!isValidNativeRedirectUri(redirectUri)) {
-        return c.text("redirect_uri はループバック (/callback) のみ許可されます", 400);
-      }
-
+      noStore(c);
+      const req = parseNativeAuthorize((k) => c.req.query(k));
+      if (typeof req === "string") return c.text(req, 400);
       const user = await this.userFromSession(c);
       if (!user) {
         const url = new URL(c.req.url);
         return c.redirect(`/auth/login?returnTo=${encodeURIComponent(url.pathname + url.search)}`);
       }
-      if (!user.email || !this.isAllowed(user.email)) {
-        return c.text("このアカウントは許可されていません", 403);
+      if (!user.email || !this.isAllowed(user.email)) return c.text("このアカウントは許可されていません", 403);
+      return c.html(consentPage(req, user.email));
+    });
+
+    r.post("/native/authorize", async (c) => {
+      noStore(c);
+      if (!this.sameOrigin(c)) return c.text("Origin が一致しません", 403);
+      const form = await c.req.parseBody();
+      const field = (k: string) => (typeof form[k] === "string" ? (form[k] as string) : undefined);
+      const req = parseNativeAuthorize(field);
+      if (typeof req === "string") return c.text(req, 400);
+      const user = await this.userFromSession(c);
+      if (!user) return c.text("ログインの有効期限が切れました。アプリからもう一度お試しください。", 401);
+      if (!user.email || !this.isAllowed(user.email)) return c.text("このアカウントは許可されていません", 403);
+
+      const target = new URL(req.redirectUri);
+      target.searchParams.set("state", req.state);
+      if (field("decision") !== "approve") {
+        target.searchParams.set("error", "access_denied");
+        return c.redirect(target.href, 303);
       }
 
       const now = Date.now();
@@ -214,16 +218,13 @@ export class OidcAuth {
       const code = randomBytes(32).toString("base64url");
       this.nativeCodes.set(code, {
         user: { ...user, email: user.email },
-        codeChallenge,
-        redirectUri,
-        label,
+        codeChallenge: req.codeChallenge,
+        redirectUri: req.redirectUri,
+        label: req.label,
         expiresAt: now + NATIVE_CODE_TTL_MS,
       });
-
-      const target = new URL(redirectUri);
       target.searchParams.set("code", code);
-      target.searchParams.set("state", state);
-      return c.redirect(target.href);
+      return c.redirect(target.href, 303);
     });
 
     r.post("/native/token", async (c) => {
@@ -410,7 +411,11 @@ export function safeReturnTo(v: string | undefined): string {
   return v;
 }
 
+/** アプリ専用の戻り先（RFC 8252 の private-use URI scheme）。モバイルアプリ（docs/mobile-app.md の 6 章） */
+export const NATIVE_APP_REDIRECT_URIS = ["app.karakuri.mobile:/oauth"];
+
 export function isValidNativeRedirectUri(raw: string): boolean {
+  if (NATIVE_APP_REDIRECT_URIS.includes(raw)) return true;
   let u: URL;
   try {
     u = new URL(raw);
@@ -423,6 +428,59 @@ export function isValidNativeRedirectUri(raw: string): boolean {
   const port = Number(u.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
   return u.pathname === "/callback";
+}
+
+interface NativeAuthorizeRequest {
+  codeChallenge: string;
+  redirectUri: string;
+  state: string;
+  label: string;
+}
+
+/** 確かめた要求を返す。だめなら理由 */
+function parseNativeAuthorize(get: (k: string) => string | undefined): NativeAuthorizeRequest | string {
+  const codeChallenge = (get("code_challenge") ?? "").trim();
+  const method = (get("code_challenge_method") ?? "").trim();
+  const redirectUri = (get("redirect_uri") ?? "").trim();
+  const state = (get("state") ?? "").trim();
+  const label = (get("label") ?? "").trim().slice(0, 100) || "Karakuri Mobile";
+  if (method !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) return "PKCE code_challenge (S256) が不正です";
+  if (!state || state.length > 256) return "state が不正です";
+  if (!isValidNativeRedirectUri(redirectUri)) return "redirect_uri は、ループバック (/callback) か karakuri アプリの戻り先だけ許可されます";
+  return { codeChallenge, redirectUri, state, label };
+}
+
+function noStore(c: Context) {
+  c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", "no-referrer");
+  // 確認の画面を、ほかのページに埋め込んで押させないようにする
+  c.header("X-Frame-Options", "DENY");
+  c.header("Content-Security-Policy", "frame-ancestors 'none'");
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+
+/** 端末の登録を確かめる画面 */
+function consentPage(req: NativeAuthorizeRequest, email: string): string {
+  const kind = NATIVE_APP_REDIRECT_URIS.includes(req.redirectUri) ? "karakuri アプリ" : "この端末で動くアプリ";
+  const hidden = [
+    ["code_challenge", req.codeChallenge],
+    ["code_challenge_method", "S256"],
+    ["redirect_uri", req.redirectUri],
+    ["state", req.state],
+    ["label", req.label],
+  ]
+    .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v!)}">`)
+    .join("");
+  return `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>karakuri</title><style>body{font-family:system-ui,"Hiragino Sans",sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:1rem;box-sizing:border-box;color:#18181b}
+@media(prefers-color-scheme:dark){body{background:#09090b;color:#f4f4f5}}main{max-width:26rem}h1{font-size:1.25rem}p{line-height:1.6}.note{font-size:.875rem;opacity:.75}
+form{display:flex;gap:.75rem;margin-top:1.5rem}button{flex:1;padding:.75rem 1rem;border-radius:.5rem;font-size:1rem;border:1px solid #a1a1aa;background:transparent;color:inherit}button[value=approve]{background:#18181b;color:#fff;border-color:#18181b}
+@media(prefers-color-scheme:dark){button[value=approve]{background:#f4f4f5;color:#18181b;border-color:#f4f4f5}}</style>
+<main><h1>この端末を登録しますか</h1>
+<p>${esc(kind)}「<strong>${esc(req.label)}</strong>」が、karakuri へのログインを求めています。登録すると、このアプリは <strong>${esc(email)}</strong> として karakuri を使えるようになります。</p>
+<p class="note">自分でアプリからログインを始めたのでなければ、登録しないでください。登録した端末は、設定の「一般」のトークンの一覧から消せます。</p>
+<form method="post" action="/auth/native/authorize">${hidden}<button name="decision" value="deny">やめる</button><button name="decision" value="approve">登録する</button></form></main></html>`;
 }
 
 function safeEqualAscii(a: string, b: string): boolean {

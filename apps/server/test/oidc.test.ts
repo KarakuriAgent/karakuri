@@ -61,6 +61,21 @@ async function loginFlow(app: ReturnType<typeof setup>, opts: { returnTo?: strin
   return { authorizeUrl, callback, r3, session: cookiesOf(r3)[SESSION_COOKIE] };
 }
 
+/** 確認の画面で「登録する」か「やめる」を押す（画面の hidden の値をそのまま送る） */
+async function decide(app: ReturnType<typeof setup>, authorizePath: string, headers: Record<string, string>, decision: "approve" | "deny" = "approve") {
+  const page = await app.request(authorizePath, { headers });
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  const form = new URLSearchParams();
+  for (const m of html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)) form.set(m[1]!, m[2]!.replace(/&amp;/g, "&").replace(/&quot;/g, '"'));
+  form.set("decision", decision);
+  return app.request("/auth/native/authorize", {
+    method: "POST",
+    headers: { ...headers, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  });
+}
+
 describe("SaaS OIDC login", () => {
   it("logs in via authorization code + PKCE and gets a session cookie", async () => {
     const app = setup();
@@ -167,9 +182,9 @@ describe("SaaS OIDC login", () => {
     const session = cookiesOf(r3)[SESSION_COOKIE]!;
     expect(session).toBeTruthy();
 
-    // 3. Returning to /auth/native/authorize with krk_session immediately issues a one-time code
-    const r4 = await app.request(authorizePath, { headers: { ...headers, cookie: `${SESSION_COOKIE}=${session}` } });
-    expect(r4.status).toBe(302);
+    // 3. Returning to /auth/native/authorize shows the consent page; approving issues a one-time code
+    const r4 = await decide(app, authorizePath, { ...headers, cookie: `${SESSION_COOKIE}=${session}` });
+    expect(r4.status).toBe(303);
     const loopback = new URL(r4.headers.get("location")!);
     expect(loopback.origin + loopback.pathname).toBe(redirectUri);
     expect(loopback.searchParams.get("state")).toBe(state);
@@ -230,11 +245,12 @@ describe("SaaS OIDC login", () => {
     );
     expect(badRedirect.status).toBe(400);
 
-    const okAuth = await app.request(
+    const okAuth = await decide(
+      app,
       `/auth/native/authorize?code_challenge=${challenge}&code_challenge_method=S256&redirect_uri=${encodeURIComponent("http://127.0.0.1:49152/callback")}&state=s1`,
-      { headers },
+      headers,
     );
-    expect(okAuth.status).toBe(302);
+    expect(okAuth.status).toBe(303);
     const code = new URL(okAuth.headers.get("location")!).searchParams.get("code")!;
 
     // Wrong verifier fails and consumes the one-time code
@@ -251,5 +267,67 @@ describe("SaaS OIDC login", () => {
       body: JSON.stringify({ code, code_verifier: verifier }),
     });
     expect(retryGood.status).toBe(401);
+  });
+
+  it("asks before issuing a code, and the app's own redirect URI works", async () => {
+    expect(isValidNativeRedirectUri("app.karakuri.mobile:/oauth")).toBe(true);
+    expect(isValidNativeRedirectUri("app.karakuri.mobile:/oauth?x=1")).toBe(false);
+    expect(isValidNativeRedirectUri("app.evil:/oauth")).toBe(false);
+
+    const app = setup();
+    const { session } = await loginFlow(app);
+    const headers = { host: "karakuri.test", "x-forwarded-proto": "https", cookie: `${SESSION_COOKIE}=${session}` };
+    const verifier = "c".repeat(48);
+    const challenge = createHash("sha256").update(verifier, "ascii").digest("base64url");
+    const path = (label: string) =>
+      `/auth/native/authorize?code_challenge=${challenge}&code_challenge_method=S256&redirect_uri=${encodeURIComponent("app.karakuri.mobile:/oauth")}&state=s2&label=${encodeURIComponent(label)}`;
+
+    // GET only shows the page: no code, not framable, label escaped
+    const page = await app.request(path("<b>Pixel</b>"), { headers });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("location")).toBeNull();
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+    const html = await page.text();
+    expect(html).toContain("&lt;b&gt;Pixel&lt;/b&gt;");
+    expect(html).not.toContain("<b>Pixel</b>");
+    expect(html).toContain("me@example.com");
+
+    // A POST from another origin (or without Origin) is refused
+    const form = new URLSearchParams({ code_challenge: challenge, code_challenge_method: "S256", redirect_uri: "app.karakuri.mobile:/oauth", state: "s2", label: "x", decision: "approve" });
+    const cross = await app.request("/auth/native/authorize", { method: "POST", headers: { ...headers, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" }, body: form.toString() });
+    expect(cross.status).toBe(403);
+    const noOrigin = await app.request("/auth/native/authorize", { method: "POST", headers: { ...headers, "content-type": "application/x-www-form-urlencoded" }, body: form.toString() });
+    expect(noOrigin.status).toBe(403);
+
+    // Declining returns access_denied without a code
+    const denied = await decide(app, path("Pixel 9"), headers, "deny");
+    expect(denied.status).toBe(303);
+    const back = new URL(denied.headers.get("location")!);
+    expect(back.protocol).toBe("app.karakuri.mobile:");
+    expect(back.searchParams.get("error")).toBe("access_denied");
+    expect(back.searchParams.get("state")).toBe("s2");
+    expect(back.searchParams.get("code")).toBeNull();
+
+    // Approving returns to the app's scheme with a code that exchanges for a token
+    const ok = await decide(app, path("Pixel 9"), headers);
+    const ret = new URL(ok.headers.get("location")!);
+    expect(ret.href.startsWith("app.karakuri.mobile:/oauth?")).toBe(true);
+    const tok = await app.request("/auth/native/token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: ret.searchParams.get("code"), code_verifier: verifier }),
+    });
+    expect(tok.status).toBe(200);
+    const listed = await app.request("/v1/tokens", { headers });
+    expect(((await listed.json()) as { tokens: { label: string }[] }).tokens.map((t) => t.label)).toContain("Pixel 9");
+  });
+
+  it("needs a session to approve", async () => {
+    const app = setup();
+    const verifier = "d".repeat(48);
+    const challenge = createHash("sha256").update(verifier, "ascii").digest("base64url");
+    const form = new URLSearchParams({ code_challenge: challenge, code_challenge_method: "S256", redirect_uri: "app.karakuri.mobile:/oauth", state: "s3", decision: "approve" });
+    const r = await app.request("/auth/native/authorize", { method: "POST", headers: { host: "karakuri.test", "x-forwarded-proto": "https", origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" }, body: form.toString() });
+    expect(r.status).toBe(401);
   });
 });
