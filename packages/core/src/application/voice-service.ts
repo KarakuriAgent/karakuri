@@ -475,8 +475,14 @@ export class VoiceSessionService {
      * 止める（abort）のは非同期で、止まり切るまでの間にも文が届くため、実行が終わるまで覚えておく
      */
     const mutedRuns = new Set<string>();
-    /** 今の実行が回答の本文を書き始めたか。書き始めていれば新しい発言は割り込み、まだなら言い足し（steer） */
+    /** 今の実行が回答の本文を書き始めたか（話し始めの検知で、読み上げていた実行の残りを読まないようにするかの判断に使う） */
     let currentRunHasText = false;
+    /**
+     * 今の実行で動いている道具の呼び出し。言い足し（steer）は「今の返答が書き終わってから」会話に入るため、
+     * 道具の実行中なら道具の結果と一緒に次の生成の前に届くが、考え中・回答中だと前の質問への答えが書き終わって
+     * 読み上げられてしまう。言い足しにするのは道具の実行中だけにする
+     */
+    const runningTools = new Set<string>();
     /** 実行の終わり（run.completed / run.failed）を待つもの */
     const runFinishWaiters = new Map<string, Array<() => void>>();
     /** 確定した発言を 1 つずつ順に処理する（前の発言の abort 待ちと次の発言が混ざらないように） */
@@ -743,10 +749,12 @@ export class VoiceSessionService {
       if (closed) return;
       try {
         if (targetKind === "bot" && targetBotId) {
-          await this.d.bots.send(targetBotId, { text }, { override, voice: true });
+          const sent = await this.d.bots.send(targetBotId, { text }, { override, voice: true });
+          // 言い足しにできず順番待ちになったら、今の実行を止めて順番待ちの発言から始めさせる
+          if (sent.status === "queued" && currentRunId !== null) await cancelCurrentRun("abort");
         } else if (sessionId) {
-          // 思考中・ツール実行中の言い足しは steer で差し込む。差し込めなければ止めて新しい実行にする
-          if (currentRunId !== null && !currentRunHasText) {
+          // 道具の実行中の言い足しは steer で差し込む。差し込めなければ止めて新しい実行にする
+          if (currentRunId !== null && runningTools.size > 0) {
             const steered = await this.d.chat.steer(sessionId, { text }, { voice: true });
             if (steered) return;
             await cancelCurrentRun("abort");
@@ -764,14 +772,15 @@ export class VoiceSessionService {
 
     /**
      * 確定した発言を処理する。turnChain で 1 つずつ順に呼ぶ。
-     * - 回答を書き始めた実行がある：その実行を止め、終わるのを待ってから新しい実行として送る
-     * - 思考中・道具の実行中：言い足し（steer）として送る
+     * - 道具の実行中：言い足し（steer）として送る。道具の結果と一緒に、次の生成の前に会話に入る
+     * - 考え中・回答中：その実行を止め、終わるのを待ってから新しい実行として送る（止めた実行の発言は履歴に残るので、
+     *   モデルは前の発言も踏まえて答える）
      * - 前の返答の読み上げだけが残っている：読み上げを止めて送る
      */
     const handleFinalTranscript = async (text: string) => {
       if (closed) return;
-      const answering = currentRunId !== null && (currentRunHasText || mutedRuns.has(currentRunId));
-      if (answering) {
+      const steerable = currentRunId !== null && runningTools.size > 0 && !mutedRuns.has(currentRunId);
+      if (currentRunId !== null && !steerable) {
         await cancelCurrentRun("barge_in");
       } else if (isAiSpeaking()) {
         clearTts("barge_in");
@@ -797,6 +806,7 @@ export class VoiceSessionService {
             case "run.started": {
               currentRunId = re.runId;
               currentRunHasText = false;
+              runningTools.clear();
               sawEndSession = false;
               splitter.reset();
               irodoriState = createIrodoriTurnState();
@@ -810,7 +820,12 @@ export class VoiceSessionService {
               break;
             }
             case "tool.started": {
+              if (re.runId === currentRunId) runningTools.add(re.callId);
               emitStatus("tool", re.name, re.runId);
+              break;
+            }
+            case "tool.completed": {
+              runningTools.delete(re.callId);
               break;
             }
             case "text.delta": {
@@ -861,6 +876,7 @@ export class VoiceSessionService {
                 else for (const rest of splitter.flush()) enqueueSpeech(rest, re.runId);
                 currentRunId = null;
                 currentRunHasText = false;
+                runningTools.clear();
               }
               mutedRuns.delete(re.runId);
               resolveRunFinished(re.runId);

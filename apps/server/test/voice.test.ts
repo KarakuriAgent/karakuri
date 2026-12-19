@@ -624,7 +624,11 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
     const port = (server.address() as AddressInfo).port;
     const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts?: unknown) => any }).WebSocket;
 
-    faux.setResponses([fauxAssistantMessage("新しい答えです。"), fauxAssistantMessage("二つ目の新しい答えです。")]);
+    faux.setResponses([
+      fauxAssistantMessage("新しい答えです。"),
+      fauxAssistantMessage("二つ目の新しい答えです。"),
+      fauxAssistantMessage("三つ目の新しい答えです。"),
+    ]);
 
     const ws = new WsCtor(`ws://127.0.0.1:${port}/v1/voice`, { headers: { Authorization: `Bearer ${apiToken}` } });
     try {
@@ -663,6 +667,21 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
       emitRun({ type: "text.delta", runId: "run_old2", messageId: "m2", delta: "の続きです。" } as never);
       emitRun({ type: "run.completed", runId: "run_old2", usage } as never);
       await vi.waitFor(() => expect(speech.synthesizedTexts).toContain("二つ目の新しい答えです。"));
+
+      // 3) 考え中（まだ本文がない）の実行への発言も、言い足しにしない。言い足しは今の返答が書き終わってから会話に入るため、
+      //    前の質問への答えが読まれてしまう。止めて新しい実行にする（言い足しにするのは道具の実行中だけ）
+      // 前の返答の再生を終わらせ、「再生中だから止めた」ではないことを確かめる
+      for (const e of ev) if (e.type === "tts.segment_start") ws.send(JSON.stringify({ type: "tts.playback_finished", segmentId: e.segmentId }));
+      await new Promise((r) => setTimeout(r, 50));
+      const abortSpy = vi.spyOn(c.bots, "abort");
+      emitRun({ type: "run.started", runId: "run_old3", sessionId: ready.sessionId } as never);
+      emitRun({ type: "thinking.delta", runId: "run_old3", messageId: "m3", delta: "考え中" } as never);
+      speech.events!.onTranscript("三つ目の質問", true);
+      await vi.waitFor(() => expect(abortSpy).toHaveBeenCalledWith("kanon"));
+      emitRun({ type: "text.delta", runId: "run_old3", messageId: "m3", delta: "考え終わった前の答えです。" } as never);
+      emitRun({ type: "run.completed", runId: "run_old3", usage } as never);
+      await vi.waitFor(() => expect(speech.synthesizedTexts).toContain("三つ目の新しい答えです。"));
+      expect(speech.synthesizedTexts.join("|")).not.toContain("考え終わった");
 
       expect(speech.synthesizedTexts.join("|")).not.toContain("続き");
       expect(speech.synthesizedTexts.join("|")).not.toContain("書きかけ");
