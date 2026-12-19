@@ -18,3 +18,4 @@ export * from "./sse";
 export * from "./state";
 export * from "./thinking";
 export * from "./toolCalls";
+export * from "./attached";

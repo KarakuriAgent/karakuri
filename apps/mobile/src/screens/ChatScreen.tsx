@@ -1,7 +1,7 @@
 // 話題ごとのチャット。sessionId がなければ、最初の送信で作る
 import { useState } from "react";
 import { router } from "expo-router";
-import type { ModelOverride, UserInput } from "@karakuri/client";
+import { resolveEffectiveModel, type ModelOverride, type UserInput } from "@karakuri/client";
 import { pendingSends, useApp, useChat, useClient } from "@karakuri/client/react";
 import { Conversation } from "../chat/Conversation";
 import { ModelPicker } from "../chat/ModelPicker";
@@ -9,12 +9,13 @@ import { useCall } from "../voice/VoiceCall";
 
 export function ChatScreen({ sessionId }: { sessionId?: string }) {
   const { api } = useClient();
-  const { sessions, agents, settings, reloadSessions, report } = useApp();
+  const { sessions, agents, models, settings, reloadSessions, report } = useApp();
   const session = sessions.find((s) => s.id === sessionId);
   const agent = agents.find((a) => a.id === (session?.agentId ?? settings.defaultAgentId));
   const chat = useChat(sessionId, () => void reloadSessions().catch(() => {}));
   const [draftOverride, setDraftOverride] = useState<ModelOverride>();
   const override = sessionId ? session?.override : draftOverride;
+  const model = resolveEffectiveModel(agent, models, override).model;
 
   const send = async (input: UserInput) => {
     if (sessionId) return chat.send(input);
@@ -59,6 +60,8 @@ export function ChatScreen({ sessionId }: { sessionId?: string }) {
   return (
     <Conversation
       call={call}
+      sendWhileRunning={false}
+      allowImages={!model || model.input.includes("image")}
       owns={(x) => !!sessionId && x.sessionId === sessionId}
       agent={agent}
       title={session?.title ?? "新しいチャット"}

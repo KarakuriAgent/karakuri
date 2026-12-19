@@ -1,10 +1,12 @@
 // 承認待ちの道具。許可か拒否を、実行する内容を見てから選ぶ（通知の上では選ばせない）
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ApiError, showArgs, type ToolApproval } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Button, Field, Muted } from "../ui/parts";
 import { useTheme } from "../ui/theme";
+import { useVoice } from "../voice/VoiceCall";
+import { AskContext } from "./host";
 
 const RESULT = { approve: "許可", deny: "拒否" } as const;
 
@@ -47,7 +49,10 @@ export function ApprovalCard({ approval, botName }: { approval: ToolApproval; bo
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [note, setNote] = useState<string>();
   const [always, setAlways] = useState<{ decision: "approve" | "deny"; index: number }>();
-  const options = approval.remember ?? { allow: [], deny: [] };
+  const ask = useContext(AskContext);
+  // 通話中は、声で答える承認と食い違わないよう「今後も」は出さない（Web と同じ）
+  const inCall = useVoice().status !== "idle";
+  const options = !inCall && approval.remember ? approval.remember : { allow: [], deny: [] };
 
   const decide = async (decision: "approve" | "deny", remember?: number) => {
     setBusy(decision);
@@ -98,6 +103,7 @@ export function ApprovalCard({ approval, botName }: { approval: ToolApproval; bo
             <Button small variant="primary" title="許可して実行" loading={busy === "approve"} disabled={!!busy} onPress={() => void decide("approve")} />
           </View>
           <View style={s.row}>
+            {ask && <Button small variant="ghost" title="AI に質問" disabled={!!busy} onPress={() => ask(approval)} />}
             {note === undefined && <Button small variant="ghost" title="理由を添えて拒否" onPress={() => setNote("")} />}
             {options.allow.length > 0 && <Button small variant="ghost" title="今後も許可…" disabled={!!busy} onPress={() => setAlways({ decision: "approve", index: 0 })} />}
             {options.deny.length > 0 && <Button small variant="ghost" title="今後も拒否…" disabled={!!busy} onPress={() => setAlways({ decision: "deny", index: 0 })} />}

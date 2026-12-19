@@ -1,7 +1,7 @@
 // サーバーが用意した画面（MCP Apps）。Web の chat/AppFrame.tsx を移したもの。
 // 中身は信用しないので、WebView の中の sandbox の iframe（Cookie も API も使えない）で動かし、
 // MCP Apps のやりとり（AppBridge）は iframe と postMessage を中継して行う
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Linking, Text, useColorScheme, View } from "react-native";
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { AppBridge, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
@@ -10,10 +10,16 @@ import { useApp, useClient } from "@karakuri/client/react";
 import { Button, Checkbox, Hint, Modal, mono, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 import { WebView, type WebViewHandle } from "./PluginFrame";
+import { AppHostContext } from "../chat/host";
 
 const MAX_HEIGHT = 900;
 /** 確認を待つ数の上限。定期的に呼ぶ画面で、際限なくたまらないように */
 const MAX_ASKS = 5;
+
+/** 入力欄に足す・発言に添える文の長さの上限 */
+const MAX_TEXT = 20_000;
+type Content = { type: string; text?: string }[];
+const textOf = (c: Content = []) => c.flatMap((x) => (x.type === "text" && x.text ? [x.text] : [])).join("\n");
 
 type CallResult = Awaited<ReturnType<NonNullable<AppBridge["oncalltool"]>>>;
 
@@ -71,6 +77,10 @@ function hostHtml(html: string, csp: string, dark: boolean): string {
 export function AppFrame({ id }: { id: string }) {
   const { api } = useClient();
   const { report } = useApp();
+  // 会話の画面（入力欄に足す・次の発言に添える）。Bot のパネルなど、会話の外では使えない
+  const host = useContext(AppHostContext);
+  const hostRef = useRef(host);
+  hostRef.current = host;
   const t = useTheme();
   const scheme = useColorScheme();
   const [view, setView] = useState<AppViewInfo>();
@@ -115,7 +125,7 @@ export function AppFrame({ id }: { id: string }) {
       toolInfo: { tool: view.definition as never },
     };
     const tr = new WebViewTransport((m) => web.current?.injectJavaScript(`window.__karakuriDeliver && window.__karakuriDeliver(${JSON.stringify(m)});true;`));
-    const bridge = new AppBridge(null, { name: "karakuri", version: "0.1.0" }, { openLinks: {}, serverTools: {} }, { hostContext: context });
+    const bridge = new AppBridge(null, { name: "karakuri", version: "0.1.0" }, { openLinks: {}, serverTools: {}, ...(hostRef.current ? { message: { text: {} }, updateModelContext: { text: {}, structuredContent: {} } } : {}) }, { hostContext: context });
     bridge.oninitialized = () => {
       void bridge.sendToolInput({ arguments: view.args as Record<string, unknown> }).then(() => bridge.sendToolResult(view.result as never)).catch(report);
     };
@@ -133,6 +143,17 @@ export function AppFrame({ id }: { id: string }) {
       if (!ok) return { content: [{ type: "text", text: "ユーザーが拒否しました" }], isError: true };
       const r = await api.callAppTool(id, { name, args, confirmed: true });
       return ("result" in r ? r.result : { content: [], isError: true }) as CallResult;
+    };
+    bridge.onmessage = async ({ content }) => {
+      const text = textOf(content as Content).slice(0, MAX_TEXT);
+      if (!text || !hostRef.current) return { isError: true };
+      hostRef.current.insert(text);
+      return {};
+    };
+    bridge.onupdatemodelcontext = async ({ content, structuredContent }) => {
+      const text = [textOf(content as Content), structuredContent ? JSON.stringify(structuredContent) : ""].filter(Boolean).join("\n").slice(0, MAX_TEXT);
+      hostRef.current?.attach(id, view.title, text);
+      return {};
     };
     bridge.onopenlink = async ({ url }) => {
       let u: URL | undefined;

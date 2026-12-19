@@ -66,6 +66,8 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
     <Conversation
       call={call}
       focusKey={focusKey}
+      sendWhileRunning
+      allowImages={!effective.model || effective.model.input.includes("image")}
       actions={actions}
       onAgent={bot ? () => setPanel("edit") : undefined}
       status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onPress: () => setPanel("jobs") } : undefined}

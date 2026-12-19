@@ -1,10 +1,12 @@
 // 会話の画面。Bot とチャットで共通。中身の状態は @karakuri/client/react のフックが持つ
 import { Menu, MoreHorizontal } from "lucide-react-native";
 import { useMemo, useState, type ReactNode } from "react";
+import * as Crypto from "expo-crypto";
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { accentOf, toolCallViews, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
-import { useApp, useSeen } from "@karakuri/client/react";
+import { accentOf, toolCallViews, withAttached, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
+import { useApp, useClient, useSeen } from "@karakuri/client/react";
+import { AppHostContext, AskContext, type AppHost } from "./host";
 import { Avatar } from "../ui/Avatar";
 import { Button, Dot, Muted } from "../ui/parts";
 import { useTheme } from "../ui/theme";
@@ -58,6 +60,10 @@ export interface ConversationProps {
   call?: CallProps;
   /** 変わるたびに入力欄にカーソルを置く */
   focusKey?: string;
+  /** モデルが画像を読めるか */
+  allowImages?: boolean;
+  /** 実行中でも送れるか */
+  sendWhileRunning?: boolean;
 }
 
 export type ConversationAction = { label: string; icon: IconType; onPress(): void; danger?: boolean };
@@ -93,7 +99,21 @@ export function Conversation(p: ConversationProps) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const menu = useMenu();
-  const { approvals, questions, bots } = useApp();
+  const { api } = useClient();
+  const { approvals, questions, bots, toolProviders, report } = useApp();
+  const promptProviders = toolProviders.filter((x) => x.enabled && x.prompts && p.agent?.tools.some((b) => b.providerId === x.id));
+  const [insertion, setInsertion] = useState<{ text: string }>();
+  const [attached, setAttached] = useState<{ id: string; name: string; text: string }[]>([]);
+  const [askingId, setAskingId] = useState<string>();
+  const [unsent, setUnsent] = useState<UserInput | null>(null);
+  const detach = (id: string) => setAttached((cur) => (cur.some((a) => a.id === id) ? cur.filter((a) => a.id !== id) : cur));
+  const host = useMemo<AppHost>(
+    () => ({
+      insert: (text) => setInsertion({ text }),
+      attach: (id, name, text) => (text ? setAttached((cur) => [...cur.filter((a) => a.id !== id), { id, name, text }]) : setAttached((cur) => cur.filter((a) => a.id !== id))),
+    }),
+    [],
+  );
   const accent = accentOf(p.agent);
 
   const mine = approvals.filter(p.owns);
@@ -102,6 +122,19 @@ export function Conversation(p: ConversationProps) {
   const otherQuestions = p.showOthers ? questions.filter((q) => !p.owns(q)) : [];
   useSeen([...mine, ...asked, ...others, ...otherQuestions]);
   const elsewhere = approvals.length + questions.length > mine.length + asked.length + others.length + otherQuestions.length;
+
+  // 先にほかで決まったら、印も消える
+  const asking = mine.find((a) => a.id === askingId) ?? others.find((a) => a.id === askingId);
+  const together = asking ? approvals.filter((a) => a.runId === asking.runId).length : 0;
+  const sendQuestion = async (input: UserInput) => {
+    setAskingId(undefined);
+    try {
+      await api.askApproval(asking!.id, input.text);
+    } catch (e) {
+      report(e);
+      setUnsent(input);
+    }
+  };
 
   const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running, approvals, questions), [p.messages, p.tools, p.running, approvals, questions]);
 
@@ -159,6 +192,8 @@ export function Conversation(p: ConversationProps) {
     item.kind === "message" ? item.message.id : item.kind === "approval" ? item.approval.id : item.kind === "question" ? item.question.id : item.kind === "pending" ? item.item.id : `${item.kind}-${i}`;
 
   return (
+    <AppHostContext.Provider value={host}>
+    <AskContext.Provider value={(a) => setAskingId(a.id)}>
     <KeyboardAvoidingView style={[s.root, { backgroundColor: t.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={[s.header, { paddingTop: insets.top + 6, borderColor: t.border }]}>
         <Pressable onPress={menu.open} style={s.menuButton} accessibilityLabel="メニューを開く">
@@ -211,9 +246,30 @@ export function Conversation(p: ConversationProps) {
         />
       )}
       <View style={{ paddingBottom: insets.bottom }}>
-        <Composer running={p.running} restore={p.rejected} onSend={p.onSend} onAbort={p.onAbort} onDraft={p.onDraft} extra={p.composerExtra} focusKey={p.focusKey} />
+        <Composer
+          running={p.running}
+          restore={unsent ?? p.rejected}
+          onSend={(input) => {
+            if (asking) return void sendQuestion(input);
+            setUnsent(null);
+            p.onSend({ ...input, text: withAttached(input.text, attached, (n) => Crypto.getRandomBytes(n)) });
+            setAttached([]);
+          }}
+          onAbort={p.onAbort}
+          onDraft={p.onDraft}
+          extra={p.composerExtra}
+          focusKey={p.focusKey}
+          allowImages={p.allowImages}
+          sendWhileRunning={p.sendWhileRunning}
+          promptProviders={promptProviders}
+          insertion={insertion}
+          attached={attached.map((a) => ({ ...a, remove: () => detach(a.id) }))}
+          {...(asking && { question: { text: `この操作について質問します。${together > 1 ? `承認待ちの ${together} 件は` : ""}実行せずに、Bot が答えます`, onCancel: () => setAskingId(undefined) } })}
+        />
       </View>
     </KeyboardAvoidingView>
+    </AskContext.Provider>
+    </AppHostContext.Provider>
   );
 }
 
