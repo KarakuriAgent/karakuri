@@ -73,6 +73,7 @@ export type PluginInfoView = {
     pushSenders: string[];
     http: boolean;
     httpPublic: boolean;
+    websocket: boolean;
   };
   ui?: {
     pages: { id: string; label: string; icon?: string; placement: "sidebar" }[];

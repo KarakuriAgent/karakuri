@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pluginApiUrl } from "../src/lib/plugin-bridge";
+import { pluginApiUrl, pluginWsUrl } from "../src/lib/plugin-bridge";
 
 const origin = "https://karakuri.example";
 
@@ -25,6 +25,19 @@ describe("plugin bridge api.request path", () => {
       42,
     ]) {
       expect(pluginApiUrl("demo", p, origin), String(p)).toBeUndefined();
+    }
+  });
+});
+
+describe("plugin bridge ws.open path", () => {
+  it("builds a ws(s) URL inside the plugin's own /ws", () => {
+    expect(pluginWsUrl("demo", "/vnc", origin)).toBe("wss://karakuri.example/v1/plugins/demo/ws/vnc");
+    expect(pluginWsUrl("demo", "/vnc?a=1", "http://localhost:5173")).toBe("ws://localhost:5173/v1/plugins/demo/ws/vnc?a=1");
+  });
+
+  it("rejects paths that leave it", () => {
+    for (const p of ["/../api/x", "/%2e%2e/%2e%2e/voice", "//evil.example/x", "wss://evil.example/", "vnc", "/a%2fb"]) {
+      expect(pluginWsUrl("demo", p, origin), String(p)).toBeUndefined();
     }
   });
 });

@@ -9,7 +9,7 @@ import { SqliteAuthSessionStore } from "./auth/sessions.js";
 import { SqliteApiTokenStore } from "./auth/tokens.js";
 import { loadConfig, pluginDataDir, pluginsConfigPath, pluginsDir } from "./config.js";
 import { createContainer } from "./container.js";
-import { attachVoiceWebSocket } from "./ws.js";
+import { attachWebSockets } from "./ws.js";
 
 const VERSION = "0.1.0";
 
@@ -78,7 +78,7 @@ const server = serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (
     web: existsSync(join(cfg.webDir, "index.html")) ? cfg.webDir : "未ビルド（pnpm build:web）",
   });
 });
-attachVoiceWebSocket(server, { auth: c.auth, voice: c.voice, logger });
+attachWebSockets(server, { auth: c.auth, voice: c.voice, logger, plugins });
 
 const shutdown = () => {
   logger.info("shutting down");

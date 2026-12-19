@@ -191,6 +191,29 @@ export interface PluginAuthVariables {
 }
 
 export type PluginAuthedRouter = Hono<{ Variables: PluginAuthVariables }>;
+
+/** ブラウザから /v1/plugins/:pluginId/ws/* へ来た WebSocket 接続の情報 */
+export interface PluginWebSocketRequest {
+  /** /v1/plugins/:pluginId/ws から下のパス。必ず / 始まり */
+  path: string;
+  /** "" または "?a=b" */
+  search: string;
+  /** ブラウザが求めた Sec-WebSocket-Protocol */
+  protocols: string[];
+  user: PluginAuthVariables["user"];
+}
+
+/** 中継先。本体はブラウザとこの接続先の間でバイト列をそのまま流す */
+export interface PluginWebSocketTarget {
+  /** ws:// または wss:// */
+  url: string;
+  /** 中継先へ足すヘッダ（Authorization など）。ブラウザの Cookie と Authorization は渡さない */
+  headers?: Record<string, string>;
+}
+
+export type PluginWebSocketResolver = (
+  req: PluginWebSocketRequest,
+) => PluginWebSocketTarget | undefined | Promise<PluginWebSocketTarget | undefined>;
 export type PluginPublicRouter = Hono;
 
 export interface PluginHelpers {
@@ -250,6 +273,11 @@ export interface PluginContext {
   registerRoutes(build: (app: PluginAuthedRouter) => void): void;
   /** 公開 API（/webhooks/plugins/:pluginId/*）。capabilities に "http:public" が必要 */
   registerPublicRoutes(build: (app: PluginPublicRouter) => void, options?: PluginRouteOptions): void;
+  /**
+   * 認証付き WebSocket 中継（/v1/plugins/:pluginId/ws/*）。capabilities に "http" が必要。
+   * 接続先を返すと本体が中継する。undefined なら 404、KarakuriError を投げればその状態で断る
+   */
+  registerWebSocketProxy(resolve: PluginWebSocketResolver): void;
 }
 
 export interface PluginRuntime {
@@ -309,6 +337,7 @@ export interface PluginInfo {
     pushSenders: string[];
     http: boolean;
     httpPublic: boolean;
+    websocket: boolean;
   };
   ui?: {
     pages: { id: string; label: string; icon?: string; placement: "sidebar" }[];

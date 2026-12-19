@@ -363,6 +363,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
   if (p.registered.hooks.length) regParts.push(`フック: ${p.registered.hooks.length}`);
   if (p.registered.pushSenders.length) regParts.push(`通知先: ${p.registered.pushSenders.join(", ")}`);
   if (p.registered.http) regParts.push(`API: /v1/plugins/${p.id}/api/*`);
+  if (p.registered.websocket) regParts.push(`WebSocket 中継: /v1/plugins/${p.id}/ws/*`);
   if (p.registered.httpPublic) regParts.push(`公開 URL: /webhooks/plugins/${p.id}/*`);
   if (p.ui?.pages.length) regParts.push(`画面: ${p.ui.pages.map((x) => x.label).join(", ")}`);
 

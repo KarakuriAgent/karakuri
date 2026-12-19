@@ -16,7 +16,7 @@ import { SESSION_COOKIE } from "../src/auth/oidc.js";
 import { MemoryAuthSessionStore } from "../src/auth/sessions.js";
 import { SqliteApiTokenStore } from "../src/auth/tokens.js";
 import type { ServerConfig } from "../src/config.js";
-import { attachVoiceWebSocket } from "../src/ws.js";
+import { attachWebSockets } from "../src/ws.js";
 
 const ORIGIN = "http://karakuri.test";
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
@@ -266,7 +266,7 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
 
     // Start real HTTP + WS server
     server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
-    attachVoiceWebSocket(server, { auth: c.auth, voice: c.voice, logger: silent });
+    attachWebSockets(server, { auth: c.auth, voice: c.voice, logger: silent });
     await new Promise((r) => server!.once("listening", r));
     const port = (server.address() as AddressInfo).port;
 
@@ -462,7 +462,7 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
     const { token: apiToken } = (await call("POST", "/v1/tokens", { label: "Test" })).json;
 
     server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
-    attachVoiceWebSocket(server, { auth: c.auth, voice: c.voice, logger: silent });
+    attachWebSockets(server, { auth: c.auth, voice: c.voice, logger: silent });
     await new Promise((r) => server!.once("listening", r));
     const port = (server.address() as AddressInfo).port;
     const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts?: unknown) => any }).WebSocket;
@@ -619,7 +619,7 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
     const { token: apiToken } = (await call("POST", "/v1/tokens", { label: "Test" })).json;
 
     server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
-    attachVoiceWebSocket(server, { auth: c.auth, voice: c.voice, logger: silent });
+    attachWebSockets(server, { auth: c.auth, voice: c.voice, logger: silent });
     await new Promise((r) => server!.once("listening", r));
     const port = (server.address() as AddressInfo).port;
     const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts?: unknown) => any }).WebSocket;

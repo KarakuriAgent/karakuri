@@ -276,6 +276,47 @@ describe("PluginManager discovery, validation, isolation", () => {
     expect(pm.publicRoutes()).toHaveLength(0);
   });
 
+  it("registers a WebSocket relay only with the http capability and drops it when the plugin is disabled", async () => {
+    const resolver = () => ({ url: "ws://127.0.0.1:1/" });
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      inline: [
+        {
+          manifest: { id: "wsok", name: "WsOk", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["http"] },
+          plugin: { setup: (ctx) => ctx.registerWebSocketProxy(resolver) },
+        },
+        {
+          manifest: { id: "wsnocap", name: "WsNoCap", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: [] },
+          plugin: { setup: (ctx) => ctx.registerWebSocketProxy(resolver) },
+        },
+        {
+          manifest: { id: "wstwice", name: "WsTwice", version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: ["http"] },
+          plugin: {
+            setup: (ctx) => {
+              ctx.registerWebSocketProxy(resolver);
+              ctx.registerWebSocketProxy(resolver);
+            },
+          },
+        },
+      ],
+    });
+
+    await pm.load();
+    const byId = Object.fromEntries((await pm.list()).plugins.map((p) => [p.id, p]));
+    expect(byId.wsok).toMatchObject({ status: "active", registered: { websocket: true } });
+    expect(byId.wsnocap?.status).toBe("failed");
+    expect(byId.wstwice?.status).toBe("failed");
+    expect(pm.wsProxy("wsok")).toBe(resolver);
+    expect(pm.wsProxy("wsnocap")).toBeUndefined();
+
+    await pm.updateConfig("wsok", { enabled: false });
+    expect(pm.wsProxy("wsok")).toBeUndefined();
+    await pm.stopAll();
+  });
+
   it.each([
     ["memory", () => createMemoryStores()],
     ["sqlite", () => createSqliteStores(openDatabase(":memory:"), Buffer.alloc(32))],

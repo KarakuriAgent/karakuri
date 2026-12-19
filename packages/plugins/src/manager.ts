@@ -38,6 +38,7 @@ import {
   type PluginSettingsSpec,
   type PluginSettingsView,
   type PluginStatus,
+  type PluginWebSocketResolver,
 } from "@karakuri/plugin-sdk";
 import { createPluginBotsFacade, createPluginEventsFacade, createPluginSecrets, createPluginStorage, PLUGIN_SECRET_INDEX_NS, pluginSecretNames, pluginSecretRef, type RuntimeServices } from "./facades.js";
 import { discardBackup, discardStage, placeStaged, readOrigin, restoreBackup, stageGit, stageZip, type StagedPlugin, type StageOptions } from "./installer.js";
@@ -155,6 +156,7 @@ interface ManagedPlugin {
   pushSenders: PushSender[];
   authedRouter?: PluginAuthedRouter;
   publicRoute?: PublicRouteMount;
+  wsProxy?: PluginWebSocketResolver;
   runtime?: PluginRuntime;
   eventAborts: Set<AbortController>;
 }
@@ -418,6 +420,7 @@ export class PluginManager {
     let stagedSettingsSpec: PluginSettingsSpec | undefined;
     let stagedAuthed: PluginAuthedRouter | undefined;
     let stagedPublic: PublicRouteMount | undefined;
+    let stagedWs: PluginWebSocketResolver | undefined;
 
     const requireCap = (cap: PluginCapability) => {
       if (!granted.has(cap)) throw invalid(`プラグイン '${item.id}' は '${cap}' 権限を宣言していません`);
@@ -520,6 +523,12 @@ export class PluginManager {
         }
         build(stagedPublic.router);
       },
+      registerWebSocketProxy(resolve: PluginWebSocketResolver) {
+        requireCap("http");
+        if (typeof resolve !== "function") throw invalid("WebSocket 中継には接続先を返す関数を渡してください");
+        if (stagedWs) throw invalid("WebSocket 中継は 1 つだけ登録できます");
+        stagedWs = resolve;
+      },
     };
 
     try {
@@ -552,6 +561,7 @@ export class PluginManager {
       item.pushSenders = stagedPush;
       item.authedRouter = stagedAuthed;
       item.publicRoute = stagedPublic;
+      item.wsProxy = stagedWs;
       item.runtime = {
         pluginId: item.id,
         manifest: Object.freeze({ ...item.manifest }),
@@ -569,6 +579,7 @@ export class PluginManager {
         push: stagedPush.map((s) => s.kind),
         http: !!stagedAuthed,
         httpPublic: !!stagedPublic,
+        websocket: !!stagedWs,
       });
     } catch (e) {
       item.status = "failed";
@@ -581,6 +592,7 @@ export class PluginManager {
       item.pushSenders = [];
       item.authedRouter = undefined;
       item.publicRoute = undefined;
+      item.wsProxy = undefined;
       if (item.runtimeDir) rmSync(item.runtimeDir, { recursive: true, force: true });
       item.runtimeDir = undefined;
       logger.error("plugin setup failed", { error: item.error });
@@ -637,6 +649,7 @@ export class PluginManager {
     item.pushSenders = [];
     item.authedRouter = undefined;
     item.publicRoute = undefined;
+    item.wsProxy = undefined;
     if (!item.inline) item.plugin = undefined;
     if (item.runtimeDir) rmSync(item.runtimeDir, { recursive: true, force: true });
     item.runtimeDir = undefined;
@@ -1005,6 +1018,13 @@ export class PluginManager {
     return item.publicRoute;
   }
 
+  /** WebSocket 中継の接続先を決める関数。有効なプラグインのものだけ返す */
+  wsProxy(pluginId: string): PluginWebSocketResolver | undefined {
+    const item = this.items.get(pluginId);
+    if (!item || (item.status !== "active" && item.status !== "degraded")) return undefined;
+    return item.wsProxy;
+  }
+
   publicRoutes(): [string, PublicRouteMount][] {
     return [...this.items.values()]
       .filter((i): i is ManagedPlugin & { publicRoute: PublicRouteMount } => (i.status === "active" || i.status === "degraded") && !!i.publicRoute)
@@ -1070,6 +1090,7 @@ export class PluginManager {
         pushSenders: i.pushSenders.map((s) => s.kind),
         http: !!i.authedRouter,
         httpPublic: !!i.publicRoute,
+        websocket: !!i.wsProxy,
       },
       ...(ui ? { ui } : {}),
       ...(uiEntries ? { uiEntries } : {}),

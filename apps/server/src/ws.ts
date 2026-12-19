@@ -9,6 +9,7 @@ import {
   type VoiceSessionService,
 } from "@karakuri/core";
 import type { OidcAuth } from "./auth/oidc.js";
+import { handlePluginWsUpgrade, isPluginWsPath, type PluginWsDeps } from "./plugin-ws.js";
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES = 512 * 1024;
@@ -73,12 +74,19 @@ function rejectHttp(socket: Duplex, status: number, statusText: string, message:
   socket.destroy();
 }
 
-export function attachVoiceWebSocket(
+/** WebSocket の受け口：音声（/v1/voice）とプラグインの中継（/v1/plugins/:id/ws/*） */
+export function attachWebSockets(
   server: UpgradeableServer,
-  deps: { auth: OidcAuth; voice: VoiceSessionService; logger: Logger },
+  deps: { auth: OidcAuth; voice: VoiceSessionService; logger: Logger; plugins?: Pick<PluginWsDeps, "wsProxy"> },
 ): void {
   server.on("upgrade", (req, socket, head) => {
-    void handleUpgrade(req, socket, head, deps).catch((err) => {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    const plugins = deps.plugins;
+    const task =
+      plugins && isPluginWsPath(pathname)
+        ? handlePluginWsUpgrade(req, socket, head, { auth: deps.auth, logger: deps.logger, wsProxy: (id) => plugins.wsProxy(id) })
+        : handleUpgrade(req, socket, head, deps);
+    void task.catch((err) => {
       deps.logger.error("ws upgrade error", { error: String(err) });
       socket.destroy();
     });

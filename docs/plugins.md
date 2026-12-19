@@ -113,7 +113,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 | `events:read` | `EventHub` のイベント購読 | 通常 |
 | `bots:event` | 外部イベントとして Bot を動かす | 要確認 |
 | `bots:channel` | 外部チャット窓口として Bot とやりとりする | 強 |
-| `http` | 認証付き API（`/v1/plugins/:id/api/*`）の追加 | 通常 |
+| `http` | 認証付き API（`/v1/plugins/:id/api/*`）と WebSocket 中継（`/v1/plugins/:id/ws/*`）の追加 | 通常 |
 | `http:public` | 認証なし API（`/webhooks/plugins/:id/*`）の追加 | 強 |
 | `ui` | 独自 Web 画面（サイドバーページ・設定タブ）の追加 | 通常 |
 
@@ -293,6 +293,24 @@ interface PluginKv {
 - エラーハンドリングは本体と統一し、`KarakuriError` と `ZodError` は本体と同じ JSON 形式・ステータスコードで返す。未捕捉の例外は詳細を外部に漏らさず `500` を返し、プラグインのログに記録する
 - `http:public` を持つプラグインは、設定画面に「外部からログインなしでアクセスできる URL があります」と明示する
 
+### WebSocket 中継（`ctx.registerWebSocketProxy(resolve)`、`http`）
+
+LAN 内の機器の VNC など、ブラウザから直接つなげない WebSocket を、karakuri のログイン越しに画面へ届けるための口。プラグインは接続先を決めるだけで、本体がログインを確かめてからバイト列をそのまま流す。
+
+```ts
+ctx.registerWebSocketProxy(async (req) => {
+  // req: { path: "/vnc", search: "", protocols: ["binary"], user }
+  if (req.path !== "/vnc") return undefined; // 404
+  return { url: "ws://192.168.1.20:6080/websockify", headers: { Authorization: `Bearer ${await ctx.secrets.get("password")}` } };
+});
+```
+
+- 受け口は `/v1/plugins/:pluginId/ws/*`。ログインは音声の WebSocket と同じ（Bearer JWT か、セッション Cookie と公開 URL に一致する `Origin`）
+- ブラウザの `Cookie` と `Authorization` は中継先に渡さない。`Sec-WebSocket-Protocol` と `Sec-WebSocket-Extensions` はそのまま渡し、中継先が選んだ値をブラウザへ返す
+- 中継先は `ws://` か `wss://` のみ。URL に認証情報は書けない（`headers` で渡す）。`Host`・`Connection`・`Upgrade`・`Sec-WebSocket-*` などは本体が持ち、プラグインからは指定できない
+- `undefined` を返すと 404、`KarakuriError` を投げるとその状態で断る。接続先は 10 秒以内に返す
+- 1 プラグインあたり同時 16 本まで。プラグインを止める・入れ替えると、開いている接続も数秒以内に切る
+
 ## 9. プラグイン独自の Web 画面
 
 `apps/web` を再ビルドせずにプラグインが独自画面を出せるよう、MCP Apps（[docs/mcp.md の 11 章](mcp.md#11-画面mcp-apps)）と同じ「隔離 iframe ＋ `postMessage` ブリッジ」方式にする。
@@ -327,8 +345,11 @@ interface PluginKv {
 | `host.listBots()` | Bot の `id`・`name`・`groupId` の一覧を返す | 読み取りのみ（設定画面で紐づけ先の Bot を選ぶ用途） |
 | `host.navigate(path)` | karakuri 内の画面へ移る（例：`/b/:id`、`/settings/tools`） | 許可した内部パスのみ。外部 URL は不可 |
 | `host.notify(message, kind?)` | karakuri 画面のトーストを出す | 文字列のみ |
+| `ws.open({ socketId, path, protocols? })` | **そのプラグイン自身の `/v1/plugins/:pluginId/ws/*` だけ** に親が WebSocket を開き、届いた中身を子へ渡す | `path` の確かめ方は `api.request` と同じ。`socketId` は子が決める（英数字・`_`・`-` で 64 文字まで）。1 画面あたり同時 8 本まで。iframe を読み込み直すと閉じる |
+| `ws.send({ socketId, data })` | 開いた WebSocket に文字列か `ArrayBuffer` を送る | つながった後のみ |
+| `ws.close({ socketId, code?, reason? })` | 閉じる | `code` は 1000 か 3000〜4999 |
 
-親から子へは、テーマが切り替わったときの `theme.changed` 通知も送る。プラグインは `@karakuri/plugin-sdk/ui` の小さなクライアント関数（依存ゼロ）を使うか、素の `window.parent.postMessage` でも話せる。
+親から子へは、テーマが切り替わったときの `theme.changed` 通知も送る。WebSocket では、`ws.open`（`protocolName`）・`ws.message`（`data`。文字列か `ArrayBuffer`）・`ws.close`（`code`・`reason`・`wasClean`）・`ws.error` を `socketId` 付きで送る。`@karakuri/plugin-sdk/ui` の `bridge.ws.connect(path, protocols?)` は、これを WebSocket と同じ形（`readyState`・`onmessage`・`send`・`close` など）にまとめたもので、noVNC の `RFB` にもそのまま渡せる。プラグインは `@karakuri/plugin-sdk/ui` の小さなクライアント関数（依存ゼロ）を使うか、素の `window.parent.postMessage` でも話せる。
 
 ## 10. 画面と API
 
@@ -344,6 +365,7 @@ interface PluginKv {
 | DELETE | `/v1/plugins/:id` | プラグインの停止・削除（`~/.karakuri/plugins/<id>/` の実体ごと削除。外部パス参照は設定のみ解除）。プラグインの KVS・`ctx.secrets`・設定・`plugin-data/<id>` も消す。道具の提供元の設定は残す |
 | GET | `/v1/plugins/:id/logs` | そのプラグインの直近ログ（メモリ保持、新しい 200 行まで） |
 | ALL | `/v1/plugins/:id/api/*` | プラグイン独自の認証付き API（`http`） |
+| GET（Upgrade） | `/v1/plugins/:id/ws/*` | プラグインの WebSocket 中継（`http`） |
 | ALL | `/webhooks/plugins/:id/*` | プラグイン独自の公開 API（`http:public`） |
 | GET | `/plugin-ui/:id/*` | プラグイン UI の静的ファイル配信（ログイン必須、`ui`） |
 
@@ -432,4 +454,5 @@ Telegram 窓口    v0.2.0   稼働中   外部パス（/Users/me/...）
 - Git から更新すると、入口以外のファイルも新しくなる。新しい版の `setup` が失敗したら、前の版に戻る
 - クラスで書いたプロンプト・フックのメソッドが残る。1 つの `stop()` が同期で投げても、ほかは止まる
 - 削除すると、そのプラグインの KVS・秘密・データフォルダが消える。届けられなかった外部イベントは、同じ `dedupeKey` で送り直せる
+- WebSocket 中継はログインなしで断り、`http` なしでは登録できない。中継先にブラウザの `Cookie` と `Authorization` が届かず、プラグインを止めると開いている接続も切れる
 - プラグインフォルダ・`plugins.json`・`plugin-data`・外部パスが `protectedPaths` に入り、Bot のコマンド実行から読み書きできない

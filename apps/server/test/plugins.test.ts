@@ -239,7 +239,7 @@ describe("plugins server integration", () => {
     expect(res.json.plugins[0]).toMatchObject({
       id: "demo",
       status: "active",
-      registered: { toolDrivers: ["demo"], prompts: ["demo:ctx"], hooks: ["demo:guard"], pushSenders: ["demo"], http: true, httpPublic: true },
+      registered: { toolDrivers: ["demo"], prompts: ["demo:ctx"], hooks: ["demo:guard"], pushSenders: ["demo"], http: true, httpPublic: true, websocket: false },
       ui: { pages: [{ id: "board", label: "ボード", placement: "sidebar" }], settingsTab: { label: "Demo設定" } },
       uiEntries: { pages: { board: "ui/index.html" }, settingsTab: "ui/index.html" },
     });
