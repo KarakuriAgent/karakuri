@@ -658,7 +658,7 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
       // 2) 回答を書き始めたが、まだ 1 文も読んでいない実行への発言も、言い足しではなく割り込みにする
       emitRun({ type: "run.started", runId: "run_old2", sessionId: ready.sessionId } as never);
       emitRun({ type: "text.delta", runId: "run_old2", messageId: "m2", delta: "書きかけの古い答え" } as never);
-      speech.events!.onTranscript("ストップじゃなくて次の質問", true);
+      speech.events!.onTranscript("次の質問", true);
       await vi.waitFor(() => expect(clears()).toBe(2));
       emitRun({ type: "text.delta", runId: "run_old2", messageId: "m2", delta: "の続きです。" } as never);
       emitRun({ type: "run.completed", runId: "run_old2", usage } as never);

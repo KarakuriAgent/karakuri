@@ -34,8 +34,6 @@ import {
 import type { QuestionService } from "./question-service.js";
 
 const DEFAULT_SPEECH_URL = "http://127.0.0.1:8080";
-const STOP_COMMAND_RE = /^(やめて|止めて|ストップ|キャンセル|黙って|静かにして|もういい|stop|cancel)[。！!？?\s]*$/i;
-
 export interface VoiceSocketHandle {
   sendJson(event: VoiceServerEvent): void;
   sendBinary(pcm: Uint8Array): void;
@@ -766,21 +764,12 @@ export class VoiceSessionService {
 
     /**
      * 確定した発言を処理する。turnChain で 1 つずつ順に呼ぶ。
-     * - 「ストップ」等：実行と読み上げを止めるだけ
      * - 回答を書き始めた実行がある：その実行を止め、終わるのを待ってから新しい実行として送る
      * - 思考中・道具の実行中：言い足し（steer）として送る
      * - 前の返答の読み上げだけが残っている：読み上げを止めて送る
      */
     const handleFinalTranscript = async (text: string) => {
       if (closed) return;
-      const busy = currentRunId !== null || isAiSpeaking();
-
-      if (STOP_COMMAND_RE.test(text) && busy) {
-        await cancelCurrentRun("abort");
-        emitStatus("listening");
-        return;
-      }
-
       const answering = currentRunId !== null && (currentRunHasText || mutedRuns.has(currentRunId));
       if (answering) {
         await cancelCurrentRun("barge_in");
