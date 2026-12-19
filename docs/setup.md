@@ -143,7 +143,14 @@ Mac がスリープしている間は動きません。起きたときに、1 �
 2. Mac で `pnpm dev:mobile` を動かし、出てきた QR コードを Expo Go で読みます（スマホと Mac は同じネットワークに置きます）
 3. サーバーの URL を入れ、「トークンを貼り付けてログイン」から、Web の「設定 → 一般 → 個人用 API トークン」で発行したトークンでログインします
 
-- **Expo Go では「ブラウザでログイン」は使えません。** ログイン後にアプリへ戻るための `app.karakuri.mobile:` の URL を、Expo Go は受け取れないためです。アプリとして入れたもの（開発用のビルド）では使えます
+- **Expo Go では「ブラウザでログイン」は使えません。** ログイン後にアプリへ戻るための `app.karakuri.mobile:` の URL を、Expo Go は受け取れないためです。下の APK では使えます
+
+アプリとして入れるときは、GitHub Actions で作った APK を使います（`.github/workflows/build-app-apk.yml`）。
+
+- `main` に `apps/mobile`・`packages/client` などの変更を push すると作られます。Actions の画面から手動でも動かせます
+- できた APK は、その実行の Artifacts（`karakuri-app.apk`）から落として、スマホで開いて入れます
+- 署名には、音声アプリと同じ Secrets（`SIGNING_KEYSTORE_BASE64`・`SIGNING_STORE_PASSWORD`・`SIGNING_KEY_ALIAS`・`SIGNING_KEY_PASSWORD`）を使います。なければデバッグ用の鍵で署名します（入れて試せますが、あとで鍵を替えると上書きで入れられず、入れ直しになります）
+- `app-v0.1.0` のようなタグを push すると、GitHub の Releases にも APK を載せます（このときは Secrets が必要です）
 - 型の確かめは `pnpm typecheck`、Android 向けにまとめられるかは `pnpm --filter @karakuri/mobile bundle:android` で確かめられます
 
 ## スキルを使う
