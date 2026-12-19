@@ -1,0 +1,5 @@
+.expo/
+.expo-export/
+expo-env.d.ts
+android/
+ios/

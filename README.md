@@ -163,6 +163,7 @@ pnpm start
 - [docs/skills.md](docs/skills.md) — スキル（手順書）の設計
 - [docs/schedule.md](docs/schedule.md) — 定期実行とリマインドの設計
 - [docs/notifications.md](docs/notifications.md) — スマホへの通知の設計
+- [docs/mobile-app.md](docs/mobile-app.md) — スマホのアプリ（開発中。Expo）と、Web と共有するクライアントの設計
 - [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（道具・リソース・定型文・OAuth・途中の質問・変更の見張り・長い処理・スキルの取り込み・画面）
 - [docs/voice.md](docs/voice.md) — 音声通話（speech.cpp 連携・割り込み・自動終話・Irodori v5 の表現タグ）の設計
 - [docs/plugins.md](docs/plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・保存・HTTP API・WebSocket 中継・Web 画面）

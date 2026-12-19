@@ -9,12 +9,13 @@
   "scripts": {
     "dev": "pnpm --filter @karakuri/server dev",
     "start": "pnpm --filter @karakuri/server start",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/mobile/tsconfig.json --noEmit",
     "test": "vitest run",
     "dev:web": "pnpm --filter @karakuri/web dev",
     "build:web": "pnpm --filter @karakuri/web build",
     "mock-idp": "pnpm --filter @karakuri/server mock-idp",
-    "memory-eval": "pnpm --filter @karakuri/server memory-eval"
+    "memory-eval": "pnpm --filter @karakuri/server memory-eval",
+    "dev:mobile": "pnpm --filter @karakuri/mobile start"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

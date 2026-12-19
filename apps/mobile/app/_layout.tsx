@@ -1,0 +1,57 @@
+import { useMemo } from "react";
+import { ActivityIndicator, View } from "react-native";
+import { Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { AppProvider, ClientProvider } from "@karakuri/client/react";
+import { MenuProvider } from "../src/menu/SideMenu";
+import { createMobileClient } from "../src/platform";
+import { touched } from "../src/platform/presence";
+import { SessionProvider, useSession } from "../src/session";
+import { Toasts } from "../src/ui/Toasts";
+import { useTheme } from "../src/ui/theme";
+
+function Gate() {
+  const t = useTheme();
+  const { loaded, session, forget } = useSession();
+  const client = useMemo(() => (session ? createMobileClient(session, () => void forget()) : undefined), [session, forget]);
+  if (!loaded) return <ActivityIndicator style={{ flex: 1, backgroundColor: t.bg }} />;
+
+  const stack = (
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}>
+      <Stack.Protected guard={!!session}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="b/[botId]" />
+        <Stack.Screen name="c/[sessionId]" />
+        <Stack.Screen name="new" />
+        <Stack.Screen name="settings/general" />
+      </Stack.Protected>
+      <Stack.Protected guard={!session}>
+        <Stack.Screen name="login" />
+      </Stack.Protected>
+    </Stack>
+  );
+  if (!client) return stack;
+  return (
+    <ClientProvider client={client}>
+      <AppProvider>
+        <MenuProvider>{stack}</MenuProvider>
+      </AppProvider>
+    </ClientProvider>
+  );
+}
+
+export default function RootLayout() {
+  const t = useTheme();
+  return (
+    <SafeAreaProvider>
+      <SessionProvider>
+        <View style={{ flex: 1, backgroundColor: t.bg }} onTouchStart={touched}>
+          <Gate />
+          <Toasts />
+        </View>
+        <StatusBar style="auto" />
+      </SessionProvider>
+    </SafeAreaProvider>
+  );
+}

@@ -24,6 +24,7 @@ packages/
 apps/
   server/        Hono の HTTP API、SaaS OIDC 認証、DI の組み立て（container.ts）、Web の配信
   web/           Web クライアント（Vite + React + Tailwind）。チャット画面と全設定の画面。中身の多くは packages/client
+  mobile/        スマホのアプリ（Expo + Expo Router）。開発中。中身の多くは packages/client
 ```
 
 ## 依存の向き
@@ -32,7 +33,7 @@ apps/
 
 - `packages/core` は `pi-agent-core` や `pi-ai` を import しません
 - 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
-- 画面の側は `apps/web → packages/client → @karakuri/core/types` の向きです。`packages/client` はブラウザの機能に直接触らず、`ClientPlatform`（`packages/client/src/ports.ts`）で受け取ります（[docs/mobile-app.md](mobile-app.md) の 4 章）
+- 画面の側は `apps/web`・`apps/mobile` → `packages/client` → `@karakuri/core/types` の向きです。`packages/client` はブラウザの機能に直接触らず、`ClientPlatform`（`packages/client/src/ports.ts`）で受け取ります（[docs/mobile-app.md](mobile-app.md) の 4 章）
 
 ## 差し替えポイントと拡張
 

@@ -1,0 +1,179 @@
+// 会話の画面。Bot とチャットで共通。中身の状態は @karakuri/client/react のフックが持つ
+import { useMemo, type ReactNode } from "react";
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { accentOf, toolCallViews, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
+import { useApp, useSeen } from "@karakuri/client/react";
+import { Avatar } from "../ui/Avatar";
+import { Button, Dot, Muted } from "../ui/parts";
+import { useTheme } from "../ui/theme";
+import { useMenu } from "../menu/SideMenu";
+import { ApprovalCard } from "./ApprovalCard";
+import { Composer } from "./Composer";
+import { DraftView, MessageView } from "./MessageView";
+import { QuestionCard } from "./QuestionCard";
+
+type Item =
+  | { kind: "message"; message: ChatMessage }
+  | { kind: "draft"; draft: Draft }
+  | { kind: "pending"; item: InboxItem }
+  | { kind: "approval"; approval: ToolApproval; botName?: string }
+  | { kind: "question"; question: ToolQuestion }
+  | { kind: "error"; text: string }
+  | { kind: "working" };
+
+export interface ConversationProps {
+  /** この会話の承認と質問か */
+  owns(x: { sessionId: string; agentId: string }): boolean;
+  agent: AgentProfile | undefined;
+  title: string;
+  messages: ChatMessage[];
+  draft: Draft | null;
+  tools: ToolActivity[];
+  running: boolean;
+  loading: boolean;
+  error: string | null;
+  clearError(): void;
+  rejected: UserInput | null;
+  pending?: InboxItem[];
+  older?: { hasMore: boolean; loading: boolean; load(): void };
+  /** ほかの会話の承認と質問も、ここで決められるようにする（メインの Bot） */
+  showOthers?: boolean;
+  onSend(input: UserInput): void;
+  onAbort?(): void;
+  onDraft?(text: string): void;
+  composerExtra?: ReactNode;
+  /** 会話の上に出すもの（中期記憶の整理中など） */
+  notice?: string;
+}
+
+export function Conversation(p: ConversationProps) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const menu = useMenu();
+  const { approvals, questions, bots } = useApp();
+  const accent = accentOf(p.agent);
+
+  const mine = approvals.filter(p.owns);
+  const asked = questions.filter(p.owns);
+  const others = p.showOthers ? approvals.filter((a) => !p.owns(a)) : [];
+  const otherQuestions = p.showOthers ? questions.filter((q) => !p.owns(q)) : [];
+  useSeen([...mine, ...asked, ...others, ...otherQuestions]);
+  const elsewhere = approvals.length + questions.length > mine.length + asked.length + others.length + otherQuestions.length;
+
+  const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running, approvals, questions), [p.messages, p.tools, p.running, approvals, questions]);
+
+  // 道具のカードに出ていない承認と質問（実行の外で待っているもの）
+  const shown = new Set([...calls.values()].flat().flatMap((c) => [c.pending?.id, c.question?.id]));
+  const loose: Item[] = [
+    ...mine.filter((a) => !shown.has(a.id)).map((approval): Item => ({ kind: "approval", approval })),
+    ...asked.filter((q) => !shown.has(q.id)).map((question): Item => ({ kind: "question", question })),
+    ...others.map((approval): Item => ({ kind: "approval", approval, botName: bots.find((b) => b.id === approval.agentId)?.name })),
+    ...otherQuestions.map((question): Item => ({ kind: "question", question })),
+  ];
+
+  const items: Item[] = [
+    ...p.messages.map((message): Item => ({ kind: "message", message })),
+    ...(p.pending ?? []).map((item): Item => ({ kind: "pending", item })),
+    ...(p.draft ? [{ kind: "draft" as const, draft: p.draft }] : p.running ? [{ kind: "working" as const }] : []),
+    ...loose,
+    ...(p.error ? [{ kind: "error" as const, text: p.error }] : []),
+  ];
+  // 下から積む（新しいものが下）
+  const data = items.slice().reverse();
+
+  const render = ({ item }: { item: Item }) => {
+    switch (item.kind) {
+      case "message":
+        return <MessageView message={item.message} calls={calls.get(item.message.id)} accent={accent} />;
+      case "draft":
+        return <DraftView draft={item.draft} />;
+      case "working":
+        return <ActivityIndicator style={{ alignSelf: "flex-start" }} />;
+      case "pending":
+        return (
+          <View style={{ alignItems: "flex-end" }}>
+            <View style={[s.pending, { borderColor: t.border }]}>
+              <Text style={{ color: t.text }}>{item.item.text}</Text>
+              <Muted>{item.item.status === "running" ? "読んでいます" : "順番待ち"}</Muted>
+            </View>
+          </View>
+        );
+      case "approval":
+        return <ApprovalCard approval={item.approval} botName={item.botName} />;
+      case "question":
+        return <QuestionCard question={item.question} />;
+      case "error":
+        return (
+          <Pressable onPress={p.clearError} style={[s.error, { borderColor: t.danger }]}>
+            <Text style={{ color: t.danger }}>{item.text}</Text>
+            <Muted>押すと閉じます</Muted>
+          </Pressable>
+        );
+    }
+  };
+
+  const key = (item: Item, i: number) =>
+    item.kind === "message" ? item.message.id : item.kind === "approval" ? item.approval.id : item.kind === "question" ? item.question.id : item.kind === "pending" ? item.item.id : `${item.kind}-${i}`;
+
+  return (
+    <KeyboardAvoidingView style={[s.root, { backgroundColor: t.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={[s.header, { paddingTop: insets.top + 6, borderColor: t.border }]}>
+        <Pressable onPress={menu.open} style={s.menuButton} accessibilityLabel="メニューを開く">
+          <Text style={{ color: t.text, fontSize: 22 }}>☰</Text>
+          {elsewhere ? (
+            <View style={s.badge}>
+              <Dot color={t.warn} />
+            </View>
+          ) : bots.some((b) => b.state.unread) ? (
+            <View style={s.badge}>
+              <Dot color={t.unread} />
+            </View>
+          ) : null}
+        </Pressable>
+        {p.agent && <Avatar agent={p.agent} size={30} />}
+        <Text numberOfLines={1} style={[s.title, { color: t.text }]}>
+          {p.title}
+        </Text>
+        {p.running ? <ActivityIndicator size="small" /> : null}
+      </View>
+      {p.notice ? <Muted style={s.notice}>{p.notice}</Muted> : null}
+      {p.loading ? (
+        <ActivityIndicator style={{ flex: 1 }} />
+      ) : (
+        <FlatList
+          inverted
+          data={data}
+          keyExtractor={key}
+          renderItem={render}
+          contentContainerStyle={s.list}
+          keyboardShouldPersistTaps="handled"
+          onEndReached={() => p.older?.hasMore && !p.older.loading && p.older.load()}
+          onEndReachedThreshold={0.3}
+          ListFooterComponent={p.older?.loading ? <ActivityIndicator /> : p.older?.hasMore ? <Button small variant="ghost" title="前のやりとりを読む" onPress={p.older.load} /> : undefined}
+          ListEmptyComponent={
+            <View style={s.empty}>
+              <Muted>まだやりとりはありません</Muted>
+            </View>
+          }
+        />
+      )}
+      <View style={{ paddingBottom: insets.bottom }}>
+        <Composer running={p.running} restore={p.rejected} onSend={p.onSend} onAbort={p.onAbort} onDraft={p.onDraft} extra={p.composerExtra} />
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1 },
+  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  menuButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  badge: { position: "absolute", top: 4, right: 2 },
+  title: { flex: 1, fontSize: 17, fontWeight: "600" },
+  notice: { textAlign: "center", paddingVertical: 4 },
+  list: { padding: 14, gap: 14 },
+  pending: { borderWidth: 1, borderStyle: "dashed", borderRadius: 14, padding: 10, maxWidth: "85%", gap: 2 },
+  error: { borderWidth: 1, borderRadius: 10, padding: 10, gap: 2 },
+  empty: { alignItems: "center", padding: 24, transform: [{ scaleY: -1 }] },
+});

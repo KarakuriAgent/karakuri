@@ -1,6 +1,6 @@
 # 設計：モバイルアプリ
 
-状態：設計中。`packages/client` の切り出しと、ログインの直し（11 章の 1・2）は済み。2026-12-19
+状態：作っている途中。`packages/client` の切り出し、ログインの直し、`apps/mobile` の最初の画面（11 章の 1〜3）まで。2026-12-20
 
 ## 1. 目的と範囲
 
@@ -357,6 +357,15 @@ POST /auth/native/token { code, code_verifier } ──────────�
 
 作り始める前、または最初に確かめる。結果はこの章に書き足す。
 
+### 分かったこと（2026-12-20）
+
+- **pnpm のワークスペースのまま動く。** Expo SDK 58 で、`packages/client` と `@karakuri/core/types` をソースのまま読み、Android 向けにまとめられた。ただし React の版が Web（19.3.1）とアプリ（19.3.0。React Native が決める）で違うため、`apps/mobile/metro.config.js` で `react`・`react-dom`・`react-native` をアプリの分だけに固定している。固定しないと、`packages/client` が Web 用の React を引き、フックが壊れる
+- **Markdown は、`marked` で分解して自分で描く。** 余分なネイティブの部品が要らず、表・コード・リンク・取り消し線を Web と同じに出せる。`javascript:` などのリンクは開かない
+- **まだ実機で試していない**：`expo/fetch` で SSE を少しずつ受け取れるか（会話の画面がそのまま確かめになる）
+
+### まだ確かめていないこと
+
+
 - `expo/fetch` で SSE（`/v1/events` と実行ごとのイベント）を、届いた順に少しずつ受け取れるか。開発用のビルドとリリースビルドの両方で
 - pnpm のワークスペースのまま、Metro が `packages/client` と `packages/core` の型を解決できるか。だめなら `apps/mobile` だけ設定を足す
 - AES-256-GCM の復号を、アプリが裏にある間の FCM の受信の処理の中でできるか。使うライブラリ
@@ -377,7 +386,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 
 ### 段階 1：毎日使える最小限
 
-3. **`apps/mobile` を作る。** Expo Router、ログイン、メインの Bot の会話、引き出しのメニュー、Bot とチャットの会話、承認と質問のカード、画像の添付、モデルと思考の深さの切り替え
+3. **`apps/mobile` を作る。** Expo Router、ログイン、メインの Bot の会話、引き出しのメニュー、Bot とチャットの会話、承認と質問のカード、画像の添付、モデルと思考の深さの切り替え（最初の形は済み。実機での確かめ待ち）
 4. **通知を足す。** `packages/push-fcm`、`kind: "fcm"`、アプリの受信と表示、設定の「この端末の通知」のオン・オフ
 5. **共有メニューを足す**
 
