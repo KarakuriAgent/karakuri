@@ -1,13 +1,15 @@
 // Web の settings/VoiceTab.tsx を移したもの
 import { useEffect, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import { CheckCircle2, RefreshCw, XCircle } from "lucide-react-native";
+import { CheckCircle2, RefreshCw, Volume2, XCircle } from "lucide-react-native";
 import type { VoiceSettings, VoiceStatus } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Badge, Button, Card, Checkbox, Field, H2, Hint, Input, mono, numOrUndef, Select, Textarea, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
+import { playAudio, stopAudio } from "../platform/audio";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
+const PREVIEW_DEFAULT_TEXT = "こんにちは、音声通話の準備ができました。";
 
 /** 状態の表の 1 行（Web の dt / dd） */
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -42,10 +44,15 @@ export function VoiceTab() {
   const [probed, setProbed] = useState<VoiceStatus | undefined>(voiceStatus);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [previewText, setPreviewText] = useState(PREVIEW_DEFAULT_TEXT);
+  const [previewing, setPreviewing] = useState(false);
 
   useEffect(() => {
     if (voiceStatus && !probed) setProbed(voiceStatus);
   }, [voiceStatus, probed]);
+
+  // 画面を離れたら止める
+  useEffect(() => stopAudio, []);
 
   const runProbe = async () => {
     setTesting(true);
@@ -69,6 +76,28 @@ export function VoiceTab() {
 
   const status = probed ?? voiceStatus;
   const caps = status?.capabilities;
+
+  const playPreview = async () => {
+    setPreviewing(true);
+    try {
+      stopAudio();
+      const blob = await api.previewVoiceTts({
+        text: previewText.trim() || PREVIEW_DEFAULT_TEXT,
+        baseUrl: baseUrl.trim() || DEFAULT_BASE_URL,
+        tts: {
+          voice: voice.trim() || "none",
+          ...(voiceCaption.trim() ? { voiceCaption: voiceCaption.trim() } : {}),
+          ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
+          ...(numOrUndef(speed) !== undefined ? { speed: numOrUndef(speed) } : {}),
+        },
+      });
+      await playAudio(blob);
+    } catch (e) {
+      report(e);
+    } finally {
+      setPreviewing(false);
+    }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -214,8 +243,14 @@ export function VoiceTab() {
           </Field>
         )}
 
-        {/* 試聴は音を鳴らす部品がまだアプリにないので、Web で行う */}
-        <Hint small>試しに聴くのは Web の画面で行ってください。</Hint>
+        <View style={{ gap: 8, paddingTop: 4 }}>
+          <Field label="試聴テキスト">
+            <Input value={previewText} onChangeText={setPreviewText} />
+          </Field>
+          <Button style={{ alignSelf: "flex-start" }} icon={Volume2} loading={previewing} onPress={() => void playPreview()}>
+            試しに聴く
+          </Button>
+        </View>
       </Card>
 
       <Card>

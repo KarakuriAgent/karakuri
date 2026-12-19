@@ -336,7 +336,7 @@ ctx.registerWebSocketProxy(async (req) => {
 
 ### 親画面とのブリッジ（`@karakuri/plugin-sdk/ui`）
 
-`allow-same-origin` がなくても自分のバックエンド API と連携できるよう、親（`PluginFrame.tsx`）と子（iframe）の間で `postMessage` の小さなプロトコルを用意する。
+`allow-same-origin` がなくても自分のバックエンド API と連携できるよう、親（Web は `PluginFrame.tsx`、アプリは WebView。決まりの中身は `packages/client/src/plugin-bridge.ts`）と子（iframe）の間で `postMessage` の小さなプロトコルを用意する。
 
 | メソッド | できること | 制限 |
 |---|---|---|

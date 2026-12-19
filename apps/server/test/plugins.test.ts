@@ -444,6 +444,32 @@ describe("plugins server integration", () => {
     expect((await call("GET", "/plugin-ui/demo/..%2Fsecret-outside.txt")).status).toBe(404);
   });
 
+  it("lets the app open a plugin page with a one-time ticket and a cookie for that plugin only", async () => {
+    const issued = await call("POST", "/v1/plugins/demo/ui-ticket", { path: "ui/index.html" });
+    expect(issued.status).toBe(200);
+    expect(issued.json.url).toMatch(/^\/plugin-ui-host\?ticket=[\w-]+$/);
+    expect((await call("POST", "/v1/plugins/demo/ui-ticket", { path: "ui/missing.html" })).status).toBe(404);
+
+    const host = await call("GET", issued.json.url, undefined, { auth: false });
+    expect(host.status).toBe(200);
+    expect(host.text).toContain('src="/plugin-ui/demo/ui/index.html"');
+    expect(host.text).toContain('sandbox="allow-scripts allow-forms"');
+    expect(host.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    const cookie = host.headers.get("set-cookie") ?? "";
+    expect(cookie).toMatch(/krk_pui=[\w-]+;.*Path=\/plugin-ui\/demo\//);
+    expect(cookie).toContain("HttpOnly");
+    // 券は 1 回だけ
+    expect((await call("GET", issued.json.url, undefined, { auth: false })).status).toBe(403);
+
+    const value = cookie.split(";")[0]!;
+    const page = await app.request("/plugin-ui/demo/ui/index.html", { headers: { cookie: value } });
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Hello Plugin UI");
+    // ほかのプラグインや API には効かない
+    expect((await app.request("/plugin-ui/other/ui/index.html", { headers: { cookie: value } })).status).toBe(302);
+    expect((await app.request("/v1/me", { headers: { cookie: value } })).status).toBe(401);
+  });
+
   it("installs a plugin via ZIP upload API, activates tools/routes/UI live, disables, and uninstalls", async () => {
     const makeZip = (files: { name: string; content: string }[]) => {
       const locals: Buffer[] = [];

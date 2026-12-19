@@ -1,5 +1,6 @@
 // 道具の呼び出しと結果を 1 枚のカードに
 import { Check, ChevronRight, Ellipsis, X } from "lucide-react-native";
+import { AppFrame } from "../plugins/AppFrame";
 import { useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { argsSummary, commandOf, showArgs, skillOf, type ToolCallView } from "@karakuri/client";
@@ -92,6 +93,7 @@ export function ToolCardView({ call }: { call: ToolCallView }) {
       )}
       {call.pending && <ApprovalCard approval={call.pending} />}
       {call.question && <QuestionCard question={call.question} />}
+      {call.appId ? <AppFrame id={call.appId} /> : null}
     </View>
   );
 }

@@ -4,7 +4,8 @@ import { Pressable, Text, View } from "react-native";
 import { router } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { shrink } from "../platform/image";
-import { Camera, Trash2 } from "lucide-react-native";
+import { Camera, Trash2, Volume2 } from "lucide-react-native";
+import { playAudio } from "../platform/audio";
 import {
   cleanCommandSettings,
   cleanPolicies,
@@ -65,6 +66,7 @@ export function AgentForm({
   const { api } = useClient();
   const { agents, bots, groups, models, settings, voiceStatus, toolProviders, reloadConfig, toast, report } = useApp();
   const t = useTheme();
+  const [previewingVoice, setPreviewingVoice] = useState(false);
   const isBot = kind === "bot";
   const isMain = !!initial && initial.id === settings.mainBotId;
   const [id, setId] = useState(initial?.id ?? "");
@@ -294,7 +296,33 @@ export function AgentForm({
                   <Input value={voiceInstructions} onChangeText={setVoiceInstructions} placeholder="親しみやすい会話調で" />
                 </Field>
               )}
-              {/* 「試しに聴く」は、音を鳴らす部品がまだないので Web だけ */}
+              <Button
+                size="sm"
+                style={{ alignSelf: "flex-start" }}
+                icon={Volume2}
+                loading={previewingVoice}
+                onPress={async () => {
+                  setPreviewingVoice(true);
+                  try {
+                    const blob = await api.previewVoiceTts({
+                      text: `こんにちは、${name.trim() || "アシスタント"}です。よろしくお願いします。`,
+                      tts: {
+                        ...(voiceName.trim() ? { voice: voiceName.trim() } : {}),
+                        ...(voiceCaption.trim() ? { voiceCaption: voiceCaption.trim() } : {}),
+                        ...(voiceInstructions.trim() ? { instructions: voiceInstructions.trim() } : {}),
+                        ...(numOrUndef(voiceSpeed) !== undefined ? { speed: numOrUndef(voiceSpeed) } : {}),
+                      },
+                    });
+                    await playAudio(blob);
+                  } catch (e) {
+                    report(e);
+                  } finally {
+                    setPreviewingVoice(false);
+                  }
+                }}
+              >
+                試しに聴く
+              </Button>
             </View>
           )}
         </View>

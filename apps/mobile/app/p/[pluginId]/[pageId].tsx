@@ -1,0 +1,25 @@
+// プラグインの画面（メニューの「拡張」から）。Web の /p/<プラグイン>/<画面> と同じ URL
+import { useLocalSearchParams } from "expo-router";
+import { useApp } from "@karakuri/client/react";
+import { PluginFrame } from "../../../src/plugins/PluginFrame";
+import { Page } from "../../../src/settings/Page";
+import { Hint } from "../../../src/ui/kit";
+
+export default function PluginPage() {
+  const { pluginId, pageId } = useLocalSearchParams<{ pluginId: string; pageId: string }>();
+  const { plugins } = useApp();
+  const p = plugins.plugins.find((x) => x.id === pluginId);
+  const page = p?.ui?.pages?.find((x) => x.id === pageId);
+  const entry = page ? p?.uiEntries?.pages?.[page.id] : undefined;
+  if (!p || !page || !entry)
+    return (
+      <Page title="拡張" fallback="/">
+        <Hint>この画面は見つかりません。プラグインが止まっているか、消された可能性があります。</Hint>
+      </Page>
+    );
+  return (
+    <Page title={page.label} fallback="/" scroll={false}>
+      <PluginFrame pluginId={p.id} entryPath={entry} title={page.label} placement="sidebar" pageId={page.id} />
+    </Page>
+  );
+}

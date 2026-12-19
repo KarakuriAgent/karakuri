@@ -111,13 +111,13 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
   };
 
   async function raw(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
-    // フォームとファイルは、そのまま送る
-    const asIs = body instanceof FormData || body instanceof Blob;
+    // フォームとファイルとバイト列は、そのまま送る
+    const asIs = body instanceof FormData || body instanceof Blob || body instanceof Uint8Array;
     const res = await p.http.fetch(url(path), {
       method,
       credentials: p.http.credentials,
       headers: { ...(await p.auth.headers()), ...(body !== undefined && !asIs ? { "content-type": "application/json" } : {}), ...headers },
-      body: asIs ? body : body !== undefined ? JSON.stringify(body) : undefined,
+      body: asIs ? (body as FormData | Blob | Uint8Array<ArrayBuffer>) : body !== undefined ? JSON.stringify(body) : undefined,
     });
     if (res.status === 401) fail();
     if (!res.ok) {
@@ -161,6 +161,8 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
       target: { kind: "web"; endpoint: string; keys: { p256dh: string; auth: string } } | { kind: "fcm"; installId: string; token: string; key: string };
       label: string;
     }) => json<PushDeviceView>("POST", "/v1/push/devices", d),
+    /** アプリ（WebView）でプラグインの画面を開く券。返る URL を WebView で開く */
+    pluginUiTicket: (id: string, path: string) => json<{ url: string }>("POST", `/v1/plugins/${enc(id)}/ui-ticket`, { path }),
     deletePushDevice: (id: string) => json<void>("DELETE", `/v1/push/devices/${enc(id)}`),
     testPushDevice: (id: string) => json<{ ok: boolean; error?: string }>("POST", `/v1/push/devices/${enc(id)}/test`),
     notificationsSeen: (ids: string[]) => json<void>("POST", "/v1/notifications/seen", { ids }),
@@ -219,7 +221,8 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     completeToolPrompt: (id: string, q: { name: string; arg: string; value: string; args: Record<string, string> }) => json<string[]>("POST", `/v1/tool-providers/${enc(id)}/prompts/complete`, q),
     toolLogs: (id: string) => json<ToolLogLine[]>("GET", `/v1/tool-providers/${enc(id)}/logs`),
     plugins: () => json<PluginListResponse>("GET", "/v1/plugins"),
-    installPluginZip: (file: File, replace = false) => {
+    /** アプリは expo-file-system の File（Blob として振る舞う）を渡す */
+    installPluginZip: (file: Blob, replace = false) => {
       const form = new FormData();
       form.set("file", file);
       if (replace) form.set("replace", "true");
@@ -234,6 +237,11 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     deletePlugin: (id: string) => json<void>("DELETE", `/v1/plugins/${enc(id)}`),
     pluginLogs: (id: string) => json<{ logs: PluginLogLine[] }>("GET", `/v1/plugins/${enc(id)}/logs`),
     appView: (id: string) => json<AppViewInfo>("GET", `/v1/apps/${enc(id)}`),
+    /** 画面の中身。Web は iframe で直接読むので、アプリ（WebView）だけが使う */
+    appFrame: async (id: string) => {
+      const r = await raw("GET", `/v1/apps/${enc(id)}/frame`);
+      return { html: await r.text(), csp: r.headers.get("content-security-policy") ?? "" };
+    },
     allowApp: (id: string) => json<AppViewInfo>("POST", `/v1/apps/${enc(id)}/allow`),
     callAppTool: (id: string, body: { name: string; args: Record<string, unknown>; confirmed?: boolean }) => json<AppCallResult>("POST", `/v1/apps/${enc(id)}/tools`, body),
     toolOutput: async (id: string) => (await raw("GET", `/v1/tool-outputs/${enc(id)}`)).text(),
@@ -245,7 +253,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     skill: (name: string) => json<SkillDetail>("GET", `/v1/skills/${enc(name)}`),
     createSkill: (name: string, content: string) => json<SkillDetail>("POST", "/v1/skills", { name, content }),
     /** 項目の名前が、スキルのフォルダからの相対パスになる */
-    uploadSkill: (name: string, files: { path: string; file: File }[]) => {
+    uploadSkill: (name: string, files: { path: string; file: Blob }[]) => {
       const form = new FormData();
       form.set("name", name);
       for (const f of files) form.set(f.path, f.file);
@@ -260,7 +268,9 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
       const isText = r.headers.get("content-type")?.startsWith("text/");
       return { text: isText ? await r.text() : undefined, etag: r.headers.get("etag") ?? undefined };
     },
-    putSkillFile: (name: string, path: string, data: Blob | string, etag?: string) => raw("PUT", skillFile(name, path), data, etag ? { "if-match": etag } : {}),
+    /** 文字はそのまま中身にする（JSON にしない） */
+    putSkillFile: (name: string, path: string, data: Blob | Uint8Array<ArrayBuffer> | string, etag?: string) =>
+      raw("PUT", skillFile(name, path), typeof data === "string" ? new TextEncoder().encode(data) : data, etag ? { "if-match": etag } : {}),
     deleteSkillFile: (name: string, path: string) => json<void>("DELETE", skillFile(name, path)),
 
     subscriptions: (bot: string) => json<SubscriptionView[]>("GET", `/v1/bots/${enc(bot)}/subscriptions`),

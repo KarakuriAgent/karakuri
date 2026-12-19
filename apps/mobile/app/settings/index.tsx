@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
-import { ChevronRight } from "lucide-react-native";
+import { ChevronRight, Puzzle } from "lucide-react-native";
 import { useApp } from "@karakuri/client/react";
 import { Page } from "../../src/settings/Page";
 import { TABS } from "../../src/settings/tabs";
@@ -18,6 +18,7 @@ export default function SettingsIndex() {
     tools: toolProviders.some((p) => p.enabled && p.login?.state === "required") ? "ログインが必要なものがあります" : undefined,
     plugins: plugins.configError || plugins.plugins.some((p) => p.status === "failed" || p.status === "degraded") ? "エラーのあるプラグインがあります" : undefined,
   };
+  const pluginTabs = plugins.plugins.filter((p) => p.ui?.settingsTab && p.uiEntries?.settingsTab);
   return (
     <Page title="設定" fallback="/">
       <View style={[s.list, { borderColor: t.cardBorder }]}>
@@ -37,6 +38,21 @@ export default function SettingsIndex() {
           </Pressable>
         ))}
       </View>
+      {pluginTabs.length > 0 && (
+        <View style={[s.list, { borderColor: t.cardBorder }]}>
+          {pluginTabs.map((p, i) => (
+            <Pressable
+              key={p.id}
+              onPress={() => router.push(`/settings/plugin/${encodeURIComponent(p.id)}`)}
+              style={({ pressed }) => [s.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: t.cardBorder }, pressed && { backgroundColor: t.hover }]}
+            >
+              <Puzzle size={18} color={t.label} />
+              <Text style={{ flex: 1, fontSize: 15, color: t.text }}>{p.ui!.settingsTab!.label}</Text>
+              <ChevronRight size={16} color={t.muted} />
+            </Pressable>
+          ))}
+        </View>
+      )}
     </Page>
   );
 }

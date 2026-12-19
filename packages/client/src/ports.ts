@@ -12,7 +12,7 @@ export interface HttpPort {
 export interface HttpRequest {
   method: string;
   headers: Record<string, string>;
-  body?: string | Blob | FormData;
+  body?: string | Blob | FormData | Uint8Array<ArrayBuffer>;
   signal?: AbortSignal;
   credentials: HttpPort["credentials"];
 }

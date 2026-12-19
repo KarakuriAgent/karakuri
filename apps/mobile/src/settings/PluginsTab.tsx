@@ -1,5 +1,8 @@
 // Web の settings/PluginsTab.tsx を移したもの
 import { useState } from "react";
+import { router } from "expo-router";
+import * as DocumentPicker from "expo-document-picker";
+import { File as FsFile } from "expo-file-system";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { AlertTriangle, ChevronRight, ExternalLink, GitBranch, Power, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react-native";
 import type { PluginInfoView, PluginLogLine, PluginSettingsView } from "@karakuri/client";
@@ -60,16 +63,30 @@ function InstallPluginCard() {
   const [mode, setMode] = useState<"zip" | "git">("git");
   const [gitUrl, setGitUrl] = useState("");
   const [ref, setRef] = useState("");
+  const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
   const [replace, setReplace] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const pick = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/zip", "application/x-zip-compressed"], copyToCacheDirectory: true });
+    const a = r.assets?.[0];
+    if (a) setFile({ name: a.name, uri: a.uri });
+  };
 
   const submit = async () => {
     setBusy(true);
     try {
-      if (!gitUrl.trim()) throw new Error("Git リポジトリの URL を入力してください");
-      const installed = await api.installPluginGit({ gitUrl: gitUrl.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}), replace });
-      setGitUrl("");
-      setRef("");
+      let installed: PluginInfoView;
+      if (mode === "zip") {
+        if (!file) throw new Error("ZIP ファイルを選んでください");
+        installed = await api.installPluginZip(new FsFile(file.uri), replace);
+        setFile(null);
+      } else {
+        if (!gitUrl.trim()) throw new Error("Git リポジトリの URL を入力してください");
+        installed = await api.installPluginGit({ gitUrl: gitUrl.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}), replace });
+        setGitUrl("");
+        setRef("");
+      }
       await reloadConfig();
       toast(`プラグイン「${installed.name}」を導入しました`, installed.status === "active" ? "success" : "info");
     } catch (err) {
@@ -120,12 +137,20 @@ function InstallPluginCard() {
           </Field>
         </View>
       ) : (
-        // ファイルを選ぶ部品がまだないので、ZIP は Web で
-        <Hint>ファイルからの取り込みは Web の画面で行ってください。</Hint>
+        <Field label="プラグインの ZIP ファイル（20 MB まで）">
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Button size="sm" icon={Upload} disabled={busy} onPress={() => void pick().catch(report)}>
+              ファイルを選ぶ
+            </Button>
+            <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: file ? t.text : t.muted }}>
+              {file?.name ?? "選ばれていません"}
+            </Text>
+          </View>
+        </Field>
       )}
 
       <Checkbox label={<Text style={{ fontSize: 12, color: t.label }}>同じ ID のプラグインがあれば上書きする</Text>} checked={replace} onChange={setReplace} disabled={busy} />
-      <Button variant="primary" size="sm" style={{ alignSelf: "flex-end" }} onPress={() => void submit()} disabled={busy || mode === "zip" || !gitUrl.trim()}>
+      <Button variant="primary" size="sm" style={{ alignSelf: "flex-end" }} onPress={() => void submit()} disabled={busy || (mode === "zip" ? !file : !gitUrl.trim())}>
         {busy ? "導入中…" : "導入して有効にする"}
       </Button>
     </Card>
@@ -412,13 +437,11 @@ function PluginCard({ p }: { p: PluginInfoView }) {
         </Button>
         <Button size="sm" variant="danger" icon={Trash2} accessibilityLabel="削除" onPress={() => void remove()} disabled={busy} />
       </View>
-      {p.ui?.settingsTab && (
-        // プラグインの設定画面（iframe）はまだアプリで開けない
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 }}>
-          <ExternalLink size={14} color={t.muted} />
-          <Hint small style={{ flex: 1 }}>
-            このプラグインの「設定」画面は、今は Web の画面で開いてください。
-          </Hint>
+      {p.ui?.settingsTab && p.uiEntries?.settingsTab && (
+        <View style={{ marginTop: 8 }}>
+          <Button size="sm" icon={ExternalLink} onPress={() => router.push(`/settings/plugin/${encodeURIComponent(p.id)}`)}>
+            設定
+          </Button>
         </View>
       )}
 
@@ -463,12 +486,6 @@ function PluginCard({ p }: { p: PluginInfoView }) {
           {regParts.join(" · ")}
         </Hint>
       )}
-      {p.ui?.pages.length ? (
-        <Hint small style={{ marginTop: 4 }}>
-          プラグインの画面は、今は Web の画面で開いてください。
-        </Hint>
-      ) : null}
-
       {p.settings && p.settings.fields.length > 0 && (
         <View style={[divider, { marginTop: 12, paddingTop: 10 }]}>
           <Toggle open={openSettings} onPress={() => setOpenSettings((v) => !v)} icon={SlidersHorizontal} strong>

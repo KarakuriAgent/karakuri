@@ -4,8 +4,9 @@ import { Text, View } from "react-native";
 import { History, Pencil, Plus, RefreshCw, Trash2, Undo2 } from "lucide-react-native";
 import type { AgentProfile, MemoryItem, MemoryRevision } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
-import { Badge, Button, confirmAsk, Hint, Input, Modal, Rows, Textarea, Txt } from "../ui/kit";
+import { Badge, Button, confirmAsk, Hint, Modal, Rows, Textarea, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
+import { DateTimeField } from "../ui/DateTimeField";
 
 const TRIGGERS: Record<MemoryRevision["trigger"], string> = { auto: "自動", forced: "自動（会話が長いため）", manual: "手動", restore: "履歴から戻した" };
 const when = (iso: string) => new Date(iso).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -146,11 +147,10 @@ function ItemForm({ initial, onSave, onCancel }: { initial?: MemoryItem; onSave(
   return (
     <View style={{ gap: 8 }}>
       <Textarea autoFocus rows={2} value={text} onChangeText={setText} placeholder="例: 年末の旅行の計画を立てている" accessibilityLabel="内容" />
-      {/* 日付と時刻の選び方は端末ごとに違うので、文字で書く */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <Hint>期限（任意）</Hint>
-        <Input style={{ width: 130 }} value={date} onChangeText={setDate} placeholder="2026-12-31" keyboardType="numbers-and-punctuation" accessibilityLabel="期限の日付" />
-        <Input style={{ width: 90 }} value={time} editable={!!date} onChangeText={setTime} placeholder="10:00" keyboardType="numbers-and-punctuation" accessibilityLabel="期限の時刻" />
+        <DateTimeField mode="date" clearable style={{ width: 160 }} value={date} onChange={setDate} placeholder="2026-12-31" accessibilityLabel="期限の日付" />
+        <DateTimeField mode="time" clearable style={{ width: 120 }} value={time} disabled={!date} onChange={setTime} placeholder="10:00" accessibilityLabel="期限の時刻" />
       </View>
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <Button size="sm" onPress={onCancel}>

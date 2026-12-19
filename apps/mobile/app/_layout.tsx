@@ -30,6 +30,8 @@ function Gate() {
         <Stack.Screen name="settings/index" />
         <Stack.Screen name="settings/[tab]" />
         <Stack.Screen name="share" />
+        <Stack.Screen name="p/[pluginId]/[pageId]" />
+        <Stack.Screen name="settings/plugin/[pluginId]" />
       </Stack.Protected>
       <Stack.Protected guard={!session}>
         <Stack.Screen name="login" />

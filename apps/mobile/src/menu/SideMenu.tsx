@@ -1,5 +1,5 @@
 // 引き出しのメニュー。Web の左メニューと同じ並び（メインの Bot、グループと Bot、チャットの履歴、設定）
-import { Settings, SquarePen } from "lucide-react-native";
+import { Puzzle, Settings, SquarePen } from "lucide-react-native";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router, usePathname } from "expo-router";
@@ -33,7 +33,8 @@ function Menu({ close }: { close(): void }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const path = usePathname();
-  const { bots, groups, sessions, settings } = useApp();
+  const { bots, groups, sessions, settings, plugins } = useApp();
+  const pluginPages = plugins.plugins.flatMap((p) => (p.ui?.pages ?? []).filter((pg) => pg.placement === "sidebar" && p.uiEntries?.pages?.[pg.id]).map((pg) => ({ pluginId: p.id, ...pg })));
   const go = (to: string) => {
     close();
     router.replace(to as never);
@@ -62,6 +63,29 @@ function Menu({ close }: { close(): void }) {
             </View>
           );
         })}
+        {pluginPages.length > 0 && (
+          <View style={{ gap: 2, marginTop: 14 }}>
+            <Muted style={s.section}>拡張</Muted>
+            {pluginPages.map((pg) => {
+              const to = `/p/${encodeURIComponent(pg.pluginId)}/${encodeURIComponent(pg.id)}`;
+              return (
+                <Pressable
+                  key={to}
+                  onPress={() => {
+                    close();
+                    router.push(to as never);
+                  }}
+                  style={[s.row, path === to && { backgroundColor: t.selected }]}
+                >
+                  <Puzzle size={17} color={t.label} />
+                  <Text numberOfLines={1} style={[s.rowText, { color: t.text }]}>
+                    {pg.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
         {chats.length > 0 && (
           <View style={{ gap: 2, marginTop: 14 }}>
             <Muted style={s.section}>チャット</Muted>

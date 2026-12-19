@@ -6,6 +6,7 @@ import { ApiError, dayNames, fromForm, runLabel, scheduleIdOf, toForm, whenLabel
 import { useApp, useClient } from "@karakuri/client/react";
 import { Badge, Button, Checkbox, confirmAsk, Field, Hint, Input, Modal, mono, Select, Textarea, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
+import { DateTimeField } from "../ui/DateTimeField";
 
 const POLL_MS = 5_000;
 
@@ -135,8 +136,8 @@ function ScheduleForm({ bot, initial, onDone }: { bot: BotView; initial?: Schedu
       {form.kind === "once" && (
         <Field label="日時">
           <View style={{ flexDirection: "row", gap: 8 }}>
-            <Input style={{ width: 130 }} value={atDate} onChangeText={(d) => setAt(d, atTime)} placeholder="2026-12-31" keyboardType="numbers-and-punctuation" accessibilityLabel="日付" />
-            <Input style={{ width: 90 }} value={atTime} onChangeText={(tm) => setAt(atDate, tm)} placeholder="09:00" keyboardType="numbers-and-punctuation" accessibilityLabel="時刻" />
+            <DateTimeField mode="date" style={{ width: 150 }} value={atDate} onChange={(d) => setAt(d, atTime)} placeholder="2026-12-31" accessibilityLabel="日付" />
+            <DateTimeField mode="time" style={{ width: 110 }} value={atTime} onChange={(tm) => setAt(atDate, tm)} placeholder="09:00" accessibilityLabel="時刻" />
           </View>
         </Field>
       )}
@@ -147,7 +148,7 @@ function ScheduleForm({ bot, initial, onDone }: { bot: BotView; initial?: Schedu
       )}
       {(form.kind === "daily" || form.kind === "weekly" || form.kind === "monthly") && (
         <Field label="時刻">
-          <Input style={{ width: 90 }} value={form.time} onChangeText={(time) => set({ time })} placeholder="07:00" keyboardType="numbers-and-punctuation" />
+          <DateTimeField mode="time" style={{ width: 110 }} value={form.time} onChange={(time) => set({ time })} placeholder="07:00" accessibilityLabel="時刻" />
         </Field>
       )}
       {form.kind === "cron" && (

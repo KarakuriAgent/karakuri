@@ -73,7 +73,7 @@ apps/mobile ┘
 | `lib/avatar.ts` の `accentOf` | `client/src/avatar.ts` | そのまま。画像から色を取る部分は、Web の実装に残す |
 | `lib/router.ts` の `parseRoute` | `client/src/routes.ts` | URL の決まりだけを共有する。画面の切り替えはそれぞれで |
 | `lib/push.ts` | Web に残す | 共有するのは、通知の登録のポートの形だけ |
-| `lib/plugin-bridge.ts`・`components/PluginFrame.tsx` と MCP Apps のやりとり | `client/src/bridge.ts` | 画面とのメッセージの決まりだけを移す。iframe と WebView の送り口・受け口は、それぞれに残す |
+| `lib/plugin-bridge.ts`・`components/PluginFrame.tsx` と MCP Apps のやりとり | `client/src/plugin-bridge.ts`（済み。MCP Apps は `@modelcontextprotocol/ext-apps` の AppBridge をそのまま使う） | 画面とのメッセージの決まりだけを移す。iframe と WebView の送り口・受け口は、それぞれに残す |
 | `chat/useVoiceCall.ts` | `client/src/react/useVoiceCall.ts` | 音声の取り込みと再生、WebSocket の作り方をポートに替える |
 
 ブリッジと `useVoiceCall` は段階 3 で移す。それ以外は移し済み。Web の側では、ポートの実装を `apps/web/src/platform/` に置き、`lib/api.ts` は `createApi` に Web の通信と認証を渡して `api` を作るだけになった。
@@ -365,10 +365,9 @@ POST /auth/native/token { code, code_verifier } ──────────�
 - **ブラウザでのログインから戻る URL を、Expo Router も画面の行き先として扱う。** Android では `app.karakuri.mobile:/oauth?code=...` がアプリに届くと、`expo-web-browser` とは別に Expo Router も `/oauth` を開こうとし、「Unmatched Route」が出る。`app/+native-intent.tsx` でこの URL だけ画面を動かさないようにした
 - **実機で、ログインと会話の送受信は動いた**（`expo/fetch`）。返事が少しずつ表示されるかは、まだよく見ていない
 - **設定と Bot のパネルは、Web の部品を同じ名前で移した。** `apps/mobile/src/ui/kit.tsx` が Web の `components/ui.tsx` と同じ名前の部品（Button、Input、Select、Card、Modal など）を持ち、`src/settings/`・`src/bots/` は Web と同じファイル名・同じ props にした。見た目はまず Web に合わせ、アプリらしい形はあとで変える
-- **今はアプリでできないもの**（Web の画面で行う）：
-  - ファイル・フォルダからの取り込み（スキル、プラグインの ZIP）。`expo-document-picker` を足せばできる
-  - 声の試し聞き。`expo-audio` を足せばできる
-  - プラグインの設定タブと画面（11 章の 8 で足す）
+- **ファイルの取り込みは `expo-document-picker`、声の試し聞きは `expo-audio`、日時は `@react-native-community/datetimepicker`。** Android ではフォルダを選べないので、スキルは選んだファイルをフォルダの直下に置く。中にフォルダがあるスキルは Web で足す
+- **プラグインの画面は、サーバーの入れ物の画面（`/plugin-ui-host`）を WebView で開く。** アプリは Bearer で `POST /v1/plugins/:id/ui-ticket` から 1 回・1 分だけの券をもらい、`/plugin-ui-host?ticket=…` を開く。サーバーは券と引き換えに、そのプラグインの `/plugin-ui/<id>/` だけに効く Cookie（12 時間）を渡し、中に Web と同じ sandbox の iframe でプラグインの画面を開く。iframe とアプリの間の postMessage は入れ物の画面が中継し（ArrayBuffer は base64 にする）、API と WebSocket はアプリが Bearer で代わりに呼ぶ。決まりの中身（`createPluginBridge`）は `packages/client` に移し、Web の iframe と共有した
+- **MCP Apps は、画面の HTML を Bearer で読み、WebView の中の `srcdoc` の sandbox の iframe で動かす。** CSP は中身の先頭に meta で入れる。会話の入力欄に足す・次の発言に添える（`ui/message`・`ui/update-model-context`）は、まだアプリにない
 - **共有メニューは `expo-share-intent` で受け取る。** 文字・URL・画像（複数可）を受け、`/share` の画面で送り先の Bot と一言を選んで送る。画像は長い辺を 1600px までに縮める（`expo-image-manipulator`。Bot のアイコンも同じ部品で 256px にする）
 - **通知は `expo-notifications` で受け取る。** FCM のデータだけのメッセージは、アプリが閉じていても `expo-task-manager` の裏の処理で受け取れる。そのため裏の処理は、画面より前（`apps/mobile/index.ts`）で登録する。開くのは `@noble/ciphers`（JS だけの AES-GCM）。同じ `tag` は通知の ID にして置き換える
 - **Firebase の設定（`google-services.json`）は、リポジトリに入れない。** CI では Secrets の `GOOGLE_SERVICES_JSON` から作り、なければ通知なしで作る。サーバーは `KARAKURI_FCM_SERVICE_ACCOUNT` があるときだけ FCM で送り、`GET /v1/push` の `kinds` に `fcm` を入れる。アプリはそれを見て、オンにできるかを決める
@@ -409,7 +408,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 
 ### 段階 3：プラグインの画面と音声
 
-8. **プラグインの画面と MCP Apps。** WebView と、iframe と共通のブリッジ。プラグインの設定タブも
+8. **プラグインの画面と MCP Apps。** WebView と、iframe と共通のブリッジ。プラグインの設定タブも（最初の形は済み。実機での確かめ待ち）
 9. **部品で作る画面。** 形式を決め、サーバー・`plugin-sdk`・Web・アプリに足す
 10. **音声通話。** `AudioPort` と、`useVoiceCall` の共有
 

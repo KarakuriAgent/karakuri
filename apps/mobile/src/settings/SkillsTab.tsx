@@ -1,14 +1,34 @@
 // Web の settings/SkillsTab.tsx を移したもの
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { ArrowLeft, FileText, Plus, RefreshCw, Trash2 } from "lucide-react-native";
-import { fileSize, newSkill, validSkillName, type SkillDetail } from "@karakuri/client";
+import * as DocumentPicker from "expo-document-picker";
+import { File as FsFile } from "expo-file-system";
+import { ArrowLeft, FileText, FileUp, PencilLine, Plus, RefreshCw, Trash2, Upload } from "lucide-react-native";
+import { fileSize, newSkill, skillName, validSkillName, type SkillDetail } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Badge, Button, Card, confirmAsk, EmptyState, Field, Hint, Input, Modal, mono, Textarea, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 
 const NAME_HINT = "英小文字・数字・- の 64 文字まで。後から変えられません";
-const UPLOAD_HINT = "ファイルからの取り込みは Web の画面で行ってください。";
+
+/** 選んだファイル。Android ではフォルダを選べないので、選んだものをフォルダのすぐ下に置く */
+interface PickedFile {
+  path: string;
+  size: number;
+  file: FsFile;
+}
+
+/** 送る前に除くもの（packages/client の folderFiles と同じ） */
+const ignored = (name: string) => name.startsWith(".");
+
+/** ファイルを選ぶ画面を出す。やめたら空 */
+async function pickFiles(multiple: boolean): Promise<PickedFile[]> {
+  const r = await DocumentPicker.getDocumentAsync({ multiple, copyToCacheDirectory: true });
+  return (r.assets ?? []).filter((a) => !ignored(a.name)).map((a) => ({ path: a.name, size: a.size ?? 0, file: new FsFile(a.uri) }));
+}
+
+/** SKILL.md の先頭の name: を、名前の候補にする */
+const nameInSkill = (text: string) => /^---\r?\n[\s\S]*?^name:\s*["']?([^"'\r\n]+)/m.exec(text)?.[1]?.trim() ?? "";
 
 export function SkillsTab() {
   const { skills, skillsRoot, reloadConfig, report } = useApp();
@@ -67,22 +87,34 @@ export function SkillsTab() {
   );
 }
 
-/** Web ではフォルダからも選べる。アプリでは「新しく書く」だけ */
 function AddSkill({ onClose }: { onClose(): void }) {
   const { api } = useClient();
   const { skills, reloadConfig, toast, report } = useApp();
+  const t = useTheme();
+  const [mode, setMode] = useState<"files" | "write" | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [text, setText] = useState("");
+  const [picked, setPicked] = useState<PickedFile[]>();
   const [busy, setBusy] = useState(false);
 
+  const pick = async () => {
+    const files = await pickFiles(true);
+    if (!files.length) return;
+    const main = files.find((f) => f.path === "SKILL.md");
+    if (!main) return toast("選んだファイルに SKILL.md がありません", "error");
+    setPicked(files);
+    setName(skillName(nameInSkill(await main.file.text().catch(() => ""))));
+    setMode("files");
+  };
   const taken = skills.some((s) => s.name === name);
-  const ready = validSkillName(name) && !taken && !!description.trim() && !!text.trim();
+  const ready = validSkillName(name) && !taken && (mode === "files" ? !!picked : !!description.trim() && !!text.trim());
 
   const submit = async () => {
     setBusy(true);
     try {
-      await api.createSkill(name, newSkill(name, description, text));
+      if (mode === "files") await api.uploadSkill(name, picked!.map((f) => ({ path: f.path, file: f.file })));
+      else await api.createSkill(name, newSkill(name, description, text));
       await reloadConfig();
       toast("追加しました。使わせる Bot の編集画面で選んでください", "success");
       onClose();
@@ -99,21 +131,65 @@ function AddSkill({ onClose }: { onClose(): void }) {
       onClose={onClose}
       title="スキルを追加"
       footer={
-        <Button variant="primary" loading={busy} disabled={!ready} onPress={() => void submit()}>
-          追加
-        </Button>
+        mode && (
+          <>
+            <Button style={{ marginRight: "auto" }} icon={ArrowLeft} disabled={busy} onPress={() => setMode(null)}>
+              戻る
+            </Button>
+            <Button variant="primary" loading={busy} disabled={!ready} onPress={() => void submit()}>
+              追加
+            </Button>
+          </>
+        )
       }
     >
-      <Hint small>SKILL.md の入ったフォルダの{UPLOAD_HINT}</Hint>
-      <Field label="名前" hint={taken ? "この名前はもう使われています" : NAME_HINT}>
-        <Input value={name} onChangeText={setName} placeholder="weekly-report" autoCapitalize="none" autoCorrect={false} style={{ fontFamily: mono }} />
-      </Field>
-      <Field label="説明" hint="Bot はこの 1 行を見て、読むかどうかを決めます。「何を・どんなときに」を短く書きます">
-        <Input value={description} maxLength={1024} onChangeText={setDescription} placeholder="週報を書く。「今週のまとめ」を頼まれたときに使う" />
-      </Field>
-      <Field label="手順">
-        <Textarea rows={14} value={text} onChangeText={setText} placeholder={"1. 今週の予定と、終わったことを確認する\n2. …"} />
-      </Field>
+      {!mode && (
+        <View style={{ gap: 12 }}>
+          {(
+            [
+              [FileUp, "ファイルを選ぶ", "SKILL.md と付属のファイルを選んで追加します", () => void pick().catch(report)],
+              [PencilLine, "新しく書く", "名前・説明・手順だけで作ります", () => setMode("write")],
+            ] as const
+          ).map(([Icon, title, desc, go]) => (
+            <Pressable key={title} onPress={go} style={({ pressed }) => ({ borderWidth: 1, borderColor: t.cardBorder, borderRadius: 12, padding: 16, gap: 4, backgroundColor: pressed ? t.hover : "transparent" })}>
+              <Icon size={20} color={t.muted} />
+              <Txt style={{ marginTop: 4, fontWeight: "500" }}>{title}</Txt>
+              <Hint>{desc}</Hint>
+            </Pressable>
+          ))}
+          <Hint small>選んだファイルは、スキルのフォルダのすぐ下に置きます。中にフォルダがあるスキルは、Web の画面で追加してください。</Hint>
+        </View>
+      )}
+      {mode && (
+        <Field label="名前" hint={taken ? "この名前はもう使われています" : NAME_HINT}>
+          <Input value={name} onChangeText={setName} placeholder="weekly-report" autoCapitalize="none" autoCorrect={false} style={{ fontFamily: mono }} />
+        </Field>
+      )}
+      {mode === "files" && picked && (
+        <>
+          <Hint>
+            {picked.length} ファイル（{fileSize(picked.reduce((n, f) => n + f.size, 0))}）
+          </Hint>
+          <View style={{ borderRadius: 8, backgroundColor: t.surface, padding: 12 }}>
+            {picked.map((f) => (
+              <Text key={f.path} style={{ fontFamily: mono, fontSize: 12, color: t.text }}>
+                {f.path}
+              </Text>
+            ))}
+          </View>
+          <Hint>外から入手したものは、中身を読んでから追加してください。選んだ Bot は、この手順に従って動きます。</Hint>
+        </>
+      )}
+      {mode === "write" && (
+        <>
+          <Field label="説明" hint="Bot はこの 1 行を見て、読むかどうかを決めます。「何を・どんなときに」を短く書きます">
+            <Input value={description} maxLength={1024} onChangeText={setDescription} placeholder="週報を書く。「今週のまとめ」を頼まれたときに使う" />
+          </Field>
+          <Field label="手順">
+            <Textarea rows={14} value={text} onChangeText={setText} placeholder={"1. 今週の予定と、終わったことを確認する\n2. …"} />
+          </Field>
+        </>
+      )}
     </Modal>
   );
 }
@@ -126,8 +202,8 @@ interface OpenFile {
 }
 
 /** Web の prompt()。Android には Alert.prompt がないので、小さな入力の画面を出す */
-function AskPath({ title, onSubmit, onClose }: { title: string; onSubmit(v: string): void; onClose(): void }) {
-  const [value, setValue] = useState("");
+function AskPath({ title, initial = "", onSubmit, onClose }: { title: string; initial?: string; onSubmit(v: string): void; onClose(): void }) {
+  const [value, setValue] = useState(initial);
   const go = () => {
     const v = value.trim();
     if (v) onSubmit(v);
@@ -160,7 +236,8 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
   const [file, setFile] = useState<OpenFile>();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
+  /** 場所を聞いている間。submit に答えを渡す */
+  const [asking, setAsking] = useState<{ title: string; initial?: string; submit(path: string): void }>();
 
   const show = (s: SkillDetail) => {
     setSkill(s);
@@ -213,7 +290,7 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
     });
   const addFile = (path: string) => {
     if (skill!.files.some((f) => f.path === path)) return toast("同じ名前のファイルがあります", "error");
-    setAsking(false);
+    setAsking(undefined);
     void run(async () => {
       await api.putSkillFile(name, path, "");
       await refresh();
@@ -222,6 +299,28 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
       setDraft("");
     });
   };
+  /** path があればそのファイルを置き換える。なければ置く場所を聞く */
+  const choose = async (path?: string) => {
+    const [f] = await pickFiles(false);
+    if (!f) return;
+    if (path) return send(path, f);
+    setAsking({
+      title: "置く場所",
+      initial: f.path,
+      submit: async (to) => {
+        setAsking(undefined);
+        if (skill!.files.some((x) => x.path === to) && !(await confirmAsk(`${to} を置き換えますか？`, { ok: "置き換える" }))) return;
+        send(to, f);
+      },
+    });
+  };
+  const send = (path: string, f: PickedFile) =>
+    void run(async () => {
+      await api.putSkillFile(name, path, await f.file.bytes());
+      await refresh();
+      if (file) setFile(undefined);
+      toast("保存しました", "success");
+    });
   const removeFile = async () => {
     if (!(await confirmAsk(`${file!.path} を削除しますか？元に戻せません。`, { ok: "削除", destructive: true }))) return;
     void run(async () => {
@@ -269,7 +368,9 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
         file.text === undefined ? (
           <View style={{ gap: 12 }}>
             <Hint>文字のファイルではないので、ここでは編集できません。</Hint>
-            <Hint small>別のファイルに置き換えるときは、{UPLOAD_HINT}</Hint>
+            <Button style={{ alignSelf: "flex-start" }} icon={Upload} disabled={busy} onPress={() => void choose(file.path).catch(report)}>
+              別のファイルに置き換える
+            </Button>
           </View>
         ) : (
           <Textarea rows={22} value={draft} onChangeText={setDraft} style={{ fontFamily: mono, fontSize: 12 }} autoCapitalize="none" autoCorrect={false} spellCheck={false} accessibilityLabel={file.path} />
@@ -283,11 +384,15 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
           <View style={{ gap: 8 }}>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <Text style={{ fontSize: 13, fontWeight: "500", color: t.label }}>付属のファイル（{skill.files.length}）</Text>
-              <Button size="sm" icon={Plus} disabled={busy} onPress={() => setAsking(true)}>
-                新しく書く
-              </Button>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Button size="sm" icon={Plus} disabled={busy} onPress={() => setAsking({ title: "追加するファイルの場所（例：references/example.md）", submit: addFile })}>
+                  新しく書く
+                </Button>
+                <Button size="sm" icon={Upload} disabled={busy} onPress={() => void choose().catch(report)}>
+                  ファイルを選ぶ
+                </Button>
+              </View>
             </View>
-            <Hint small>{UPLOAD_HINT}</Hint>
             {skill.files.length > 0 && (
               <View style={{ borderWidth: 1, borderColor: t.cardBorder, borderRadius: 8, overflow: "hidden" }}>
                 {skill.files.map((f) => (
@@ -307,7 +412,7 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
           </View>
         </>
       )}
-      {asking && <AskPath title="追加するファイルの場所（例：references/example.md）" onSubmit={addFile} onClose={() => setAsking(false)} />}
+      {asking && <AskPath title={asking.title} initial={asking.initial} onSubmit={asking.submit} onClose={() => setAsking(undefined)} />}
     </Modal>
   );
 }

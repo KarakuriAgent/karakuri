@@ -1,9 +1,11 @@
 import { CLIENT_METADATA_PATH, clientMetadata } from "@karakuri/tools-mcp";
 import { PLUGIN_CAPABILITIES } from "@karakuri/plugin-sdk";
 import { MAX_ZIP_BYTES, type PluginManager } from "@karakuri/plugins";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { streamSSE } from "hono/streaming";
@@ -77,6 +79,7 @@ import {
 } from "@karakuri/core";
 import type { MemoryAdmin } from "@karakuri/memory-longterm";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
+import { hostPage, PLUGIN_UI_COOKIE, PluginUiAccess } from "./auth/plugin-ui.js";
 
 const INLINE_IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
@@ -103,6 +106,8 @@ export interface AppDeps {
   /** ビルド済み Web クライアント（存在すれば配信する） */
   webDir?: string;
   version: string;
+  /** アプリ（WebView）でプラグインの画面を開くための入場券。省略時はここで作る */
+  pluginUi?: PluginUiAccess;
 }
 
 const OAUTH_CALLBACK = "/oauth/callback";
@@ -153,7 +158,10 @@ async function body<T>(c: Context, schema: ZodType<T>): Promise<T> {
   return schema.parse(raw);
 }
 
+const pluginUiTicketSchema = z.object({ path: z.string().min(1).max(500) });
+
 export function createApp(d: AppDeps) {
+  const pluginUi = d.pluginUi ?? new PluginUiAccess();
   const app = new Hono<{ Variables: AuthVariables }>();
 
   app.onError((err, c) => {
@@ -689,6 +697,13 @@ export function createApp(d: AppDeps) {
   );
   app.put("/v1/plugins/:id", async (c) => c.json(await requirePlugins().updateConfig(c.req.param("id"), await body(c, pluginConfigUpdateSchema))));
   app.put("/v1/plugins/:id/settings", async (c) => c.json(await requirePlugins().updateSettings(c.req.param("id"), await body(c, pluginSettingsUpdateSchema))));
+  // アプリ（WebView）でプラグインの画面を開く。券は 1 回・1 分だけ使え、/plugin-ui-host で Cookie に替える
+  app.post("/v1/plugins/:id/ui-ticket", async (c) => {
+    const id = c.req.param("id");
+    const { path } = await body(c, pluginUiTicketSchema);
+    if (!d.plugins?.uiAsset(id, path)) throw new KarakuriError("not_found", "このプラグインの画面は見つかりません");
+    return c.json({ url: `/plugin-ui-host?ticket=${pluginUi.issue(c.get("user"), id, path)}` });
+  });
   app.post("/v1/plugins/:id/update", async (c) => c.json(await requirePlugins().updateFromGit(c.req.param("id"))));
   app.delete("/v1/plugins/:id", async (c) => {
     await requirePlugins().uninstall(c.req.param("id"));
@@ -733,7 +748,29 @@ export function createApp(d: AppDeps) {
   app.all("/webhooks/plugins/:id", dispatchPublicPlugin);
   app.all("/webhooks/plugins/:id/:sub{.+}", dispatchPublicPlugin);
 
-  app.get("/plugin-ui/:id/:path{.+}", d.auth.pageMiddleware(), (c) => {
+  app.get("/plugin-ui-host", (c) => {
+    const r = pluginUi.redeem(c.req.query("ticket"));
+    if (!r) return c.text("この画面を開く券が無効です。開き直してください", 403);
+    const base = `/plugin-ui/${encodeURIComponent(r.pluginId)}/`;
+    setCookie(c, PLUGIN_UI_COOKIE, r.token, { httpOnly: true, secure: d.auth.publicOrigin(c).startsWith("https://"), sameSite: "Lax", path: base, maxAge: r.maxAgeSec });
+    const nonce = randomBytes(16).toString("base64");
+    const src = base + r.path.split("/").map((s) => encodeURIComponent(s)).join("/");
+    return c.html(hostPage(src, r.pluginId, nonce), 200, {
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'`,
+      "cache-control": "no-store",
+      "referrer-policy": "same-origin",
+    });
+  });
+
+  // Web はログインのセッション、アプリは /plugin-ui-host で渡した、そのプラグインだけの Cookie
+  const pluginUiAuth: MiddlewareHandler<{ Variables: AuthVariables }> = async (c, next) => {
+    const user = pluginUi.user(getCookie(c, PLUGIN_UI_COOKIE), c.req.param("id") ?? "");
+    if (!user) return d.auth.pageMiddleware()(c, next);
+    c.set("user", user);
+    c.set("authVia", "bearer");
+    return next();
+  };
+  app.get("/plugin-ui/:id/:path{.+}", pluginUiAuth, (c) => {
     const asset = d.plugins?.uiAsset(c.req.param("id"), c.req.param("path"));
     if (!asset) return c.text("Not Found", 404);
     c.header("Content-Security-Policy", asset.csp);
