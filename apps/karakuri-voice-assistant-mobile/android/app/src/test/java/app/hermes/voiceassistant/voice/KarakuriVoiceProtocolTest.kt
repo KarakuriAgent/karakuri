@@ -4,6 +4,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -58,6 +60,71 @@ class KarakuriVoiceProtocolTest {
             """{"type":"tts.clear","reason":"barge_in"}""",
         ) as KarakuriServerEvent.TtsClear
         assertEquals("barge_in", clear.reason)
+    }
+
+    @Test
+    fun `decodes approval prompt with label and detail`() {
+        val ev = KarakuriVoiceProtocol.decodeServerEvent(
+            """{"type":"approval.prompt","approval":{"id":"apr_1","agentName":"PC操作マン","tool":"desktop_type_admin_password","label":"管理者パスワードを入力","detail":"目的: apt install のための sudo","expiresAt":"2026-12-19T11:00:00.000Z"}}""",
+        ) as KarakuriServerEvent.ApprovalPrompt
+        assertEquals("apr_1", ev.approval.id)
+        assertEquals("PC操作マン", ev.approval.agentName)
+        assertEquals("desktop_type_admin_password", ev.approval.tool)
+        assertEquals("管理者パスワードを入力", ev.approval.title)
+        assertEquals("目的: apt install のための sudo", ev.approval.detail)
+        assertEquals("2026-12-19T11:00:00.000Z", ev.approval.expiresAt)
+    }
+
+    @Test
+    fun `approval prompt without label falls back to tool name`() {
+        val ev = KarakuriVoiceProtocol.decodeServerEvent(
+            """{"type":"approval.prompt","approval":{"id":"apr_2","agentName":"犬","tool":"shell_exec","label":"","detail":null}}""",
+        ) as KarakuriServerEvent.ApprovalPrompt
+        assertNull(ev.approval.label)
+        assertNull(ev.approval.detail)
+        assertEquals("shell_exec", ev.approval.title)
+    }
+
+    @Test
+    fun `approval prompt without id is ignored as unknown`() {
+        val ev = KarakuriVoiceProtocol.decodeServerEvent(
+            """{"type":"approval.prompt","approval":{"agentName":"犬","tool":"shell_exec"}}""",
+        )
+        assertInstanceOf(KarakuriServerEvent.Unknown::class.java, ev)
+        val noObj = KarakuriVoiceProtocol.decodeServerEvent("""{"type":"approval.prompt"}""")
+        assertInstanceOf(KarakuriServerEvent.Unknown::class.java, noObj)
+    }
+
+    @Test
+    fun `decodes approval closed`() {
+        val ev = KarakuriVoiceProtocol.decodeServerEvent(
+            """{"type":"approval.closed","approvalId":"apr_1","status":"expired"}""",
+        ) as KarakuriServerEvent.ApprovalClosed
+        assertEquals("apr_1", ev.approvalId)
+        assertEquals("expired", ev.status)
+    }
+
+    @Test
+    fun `encodes approval decide`() {
+        val approve = Json.parseToJsonElement(
+            KarakuriVoiceProtocol.encodeApprovalDecide("apr_1", KarakuriApprovalDecision.APPROVE),
+        ).jsonObject
+        assertEquals("approval.decide", approve["type"]?.jsonPrimitive?.content)
+        assertEquals("apr_1", approve["approvalId"]?.jsonPrimitive?.content)
+        assertEquals("approve", approve["decision"]?.jsonPrimitive?.content)
+
+        val deny = Json.parseToJsonElement(
+            KarakuriVoiceProtocol.encodeApprovalDecide("apr_2", KarakuriApprovalDecision.DENY),
+        ).jsonObject
+        assertEquals("deny", deny["decision"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `active approval is the first pending one`() {
+        val a = KarakuriVoiceApproval(id = "apr_1", agentName = "犬", tool = "t1")
+        val b = KarakuriVoiceApproval(id = "apr_2", agentName = "犬", tool = "t2")
+        assertNull(VoiceModeState().activeApproval)
+        assertEquals("apr_1", VoiceModeState(pendingApprovals = listOf(a, b)).activeApproval?.id)
     }
 
     @Test

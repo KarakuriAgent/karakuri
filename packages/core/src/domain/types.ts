@@ -347,7 +347,21 @@ export type VoiceClientEvent =
   | { type: "tts.playback_finished"; segmentId: number }
   | { type: "input.mute"; muted: boolean }
   | { type: "input.interrupt" }
+  /** 通話中に聞いている承認への答え（画面のボタン）。登録の候補は選べない */
+  | { type: "approval.decide"; approvalId: string; decision: "approve" | "deny" }
   | { type: "session.stop" };
+
+/** 通話中に声で聞いている承認。画面には承認・拒否のボタンだけを出す */
+export interface VoiceApprovalPrompt {
+  id: string;
+  agentName: string;
+  tool: string;
+  /** 道具の表示名 */
+  label?: string;
+  /** 読み上げた内容（目的・理由など） */
+  detail?: string;
+  expiresAt: string;
+}
 
 export type VoiceServerEvent =
   | {
@@ -369,6 +383,8 @@ export type VoiceServerEvent =
   | { type: "tts.segment_start"; segmentId: number; text: string; sampleRate: number }
   | { type: "tts.segment_end"; segmentId: number; samples: number }
   | { type: "tts.clear"; reason: "barge_in" | "interrupt" | "abort" }
+  | { type: "approval.prompt"; approval: VoiceApprovalPrompt }
+  | { type: "approval.closed"; approvalId: string; status: Exclude<ToolApproval["status"], "pending"> }
   | { type: "session.ended"; reason: "user" | "farewell" | "silence_timeout" | "error"; message?: string }
   | { type: "error"; code: string; message: string };
 

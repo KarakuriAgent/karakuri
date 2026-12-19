@@ -33,6 +33,8 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.hermes.voiceassistant.voice.ChatTurn
+import app.hermes.voiceassistant.voice.KarakuriApprovalDecision
+import app.hermes.voiceassistant.voice.KarakuriVoiceApproval
 import app.hermes.voiceassistant.voice.VoiceModeState
 import app.hermes.voiceassistant.voice.VoicePhase
 import kotlin.math.PI
@@ -70,6 +74,10 @@ private val TextSecondary = Color(0xB3F0F0FF)
 private val UserBubbleColor = Color(0xFF2563EB)
 private val AssistantBubbleColor = Color(0xFF1E1E3A)
 private val G2BadgeColor = Color(0xFF06B6D4)
+private val ApprovalCardColor = Color(0xFF2A2040)
+private val ApprovalAccent = Color(0xFFFBBF24)
+private val ApproveColor = Color(0xFF16A34A)
+private val DenyColor = Color(0xFFDC2626)
 
 fun phaseColor(phase: VoicePhase): Color = when (phase) {
     VoicePhase.IDLE -> Color(0xFF4A5568)
@@ -101,6 +109,7 @@ fun AssistantPillBar(
     onTogglePosition: () -> Unit,
     onClose: () -> Unit,
     onBoundsChanged: (top: Float, bottom: Float) -> Unit = { _, _ -> },
+    onApprovalDecision: (approvalId: String, decision: KarakuriApprovalDecision) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var historyExpanded by remember { mutableStateOf(false) }
@@ -174,9 +183,13 @@ fun AssistantPillBar(
                 val latestAssistant = state.responseText.ifBlank {
                     state.chatHistory.lastOrNull { it.role == "assistant" }?.text.orEmpty()
                 }
-                val hasBody = latestAssistant.isNotBlank() ||
-                    state.chatHistory.isNotEmpty() ||
-                    !state.errorMessage.isNullOrBlank()
+                val approval = state.activeApproval
+                // 承認待ちの間は重ね表示の高さに収まるよう、返答欄を畳んで承認カードを出す
+                val hasBody = approval == null && (
+                    latestAssistant.isNotBlank() ||
+                        state.chatHistory.isNotEmpty() ||
+                        !state.errorMessage.isNullOrBlank()
+                    )
 
                 AnimatedVisibility(visible = hasBody) {
                     Column(
@@ -226,6 +239,15 @@ fun AssistantPillBar(
                             )
                         }
                     }
+                }
+
+                if (approval != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ApprovalCard(
+                        approval = approval,
+                        remaining = state.pendingApprovals.size - 1,
+                        onDecision = { decision -> onApprovalDecision(approval.id, decision) },
+                    )
                 }
 
                 // Recognized speech / active status line
@@ -307,6 +329,91 @@ fun AssistantPillBar(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 音声通話中の道具の承認依頼。声でも答えられるが、画面では「承認」「拒否」の 2 択だけを出す
+ * （「常に許可」のような選択肢は通話中は扱わない）。
+ */
+@Composable
+private fun ApprovalCard(
+    approval: KarakuriVoiceApproval,
+    remaining: Int,
+    onDecision: (KarakuriApprovalDecision) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(ApprovalCardColor)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = buildString {
+                append("承認待ち")
+                if (approval.agentName.isNotBlank()) append(" · ${approval.agentName}")
+                if (remaining > 0) append("（ほか $remaining 件）")
+            },
+            color = ApprovalAccent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = approval.title,
+            color = TextPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 20.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!approval.detail.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = approval.detail,
+                color = TextSecondary,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "声で「承認」「拒否」と答えることもできます",
+            color = TextSecondary,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = { onDecision(KarakuriApprovalDecision.DENY) },
+                colors = ButtonDefaults.buttonColors(containerColor = DenyColor, contentColor = Color.White),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp),
+            ) {
+                Text(text = "拒否", fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = { onDecision(KarakuriApprovalDecision.APPROVE) },
+                colors = ButtonDefaults.buttonColors(containerColor = ApproveColor, contentColor = Color.White),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp),
+            ) {
+                Text(text = "承認", fontWeight = FontWeight.SemiBold)
             }
         }
     }

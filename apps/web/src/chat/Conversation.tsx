@@ -90,7 +90,7 @@ function callStatusText(v: ConversationVoiceProps): string {
   if (v.phase === "speaking") return v.speakerMuted ? "話し中（スピーカー消音）" : "話し中";
   if (v.phase === "thinking") return "考えています…";
   if (v.phase === "tool") return v.phaseLabel ? `道具を実行中: ${v.phaseLabel}` : "道具を実行中…";
-  if (v.phase === "waiting_approval") return "画面で確認待ち";
+  if (v.phase === "waiting_approval") return "承認待ち（承認か拒否で答えてください）";
   if (v.micMuted) return "マイク消音中";
   if (v.userSpeaking) return "聞き取り中…";
   return "聴いています";

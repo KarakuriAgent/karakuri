@@ -18,6 +18,27 @@ sealed interface KarakuriVoiceTarget {
     data class Chat(val sessionId: String? = null) : KarakuriVoiceTarget
 }
 
+/**
+ * 音声通話中に届いた道具の承認依頼。`label` / `detail` はサーバーが付けないこともある。
+ */
+data class KarakuriVoiceApproval(
+    val id: String,
+    val agentName: String,
+    val tool: String,
+    val label: String? = null,
+    val detail: String? = null,
+    val expiresAt: String? = null,
+) {
+    /** 画面に出す見出し。`label` が無ければ道具名を使う */
+    val title: String
+        get() = label?.takeIf { it.isNotBlank() } ?: tool
+}
+
+enum class KarakuriApprovalDecision(val wire: String) {
+    APPROVE("approve"),
+    DENY("deny"),
+}
+
 sealed interface KarakuriServerEvent {
     data class SessionReady(
         val sessionId: String,
@@ -63,6 +84,15 @@ sealed interface KarakuriServerEvent {
     data class Error(
         val code: String,
         val message: String,
+    ) : KarakuriServerEvent
+
+    data class ApprovalPrompt(
+        val approval: KarakuriVoiceApproval,
+    ) : KarakuriServerEvent
+
+    data class ApprovalClosed(
+        val approvalId: String,
+        val status: String, // "approved" | "denied" | "expired" | "cancelled" | "questioned"
     ) : KarakuriServerEvent
 
     data class Unknown(val rawType: String) : KarakuriServerEvent
@@ -157,6 +187,12 @@ object KarakuriVoiceProtocol {
         put("type", "input.interrupt")
     }.toString()
 
+    fun encodeApprovalDecide(approvalId: String, decision: KarakuriApprovalDecision): String = buildJsonObject {
+        put("type", "approval.decide")
+        put("approvalId", approvalId)
+        put("decision", decision.wire)
+    }.toString()
+
     fun encodeSessionStop(): String = buildJsonObject {
         put("type", "session.stop")
     }.toString()
@@ -203,6 +239,36 @@ object KarakuriVoiceProtocol {
                 code = obj["code"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 message = obj["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             )
+            "approval.prompt" -> {
+                // id の無い依頼は答えようがないので、知らない種類として読み捨てる
+                val a = obj["approval"] as? JsonObject
+                val id = a?.get("id")?.jsonPrimitive?.contentOrNull
+                if (a == null || id.isNullOrBlank()) {
+                    KarakuriServerEvent.Unknown(type)
+                } else {
+                    KarakuriServerEvent.ApprovalPrompt(
+                        KarakuriVoiceApproval(
+                            id = id,
+                            agentName = a["agentName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                            tool = a["tool"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                            label = a["label"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                            detail = a["detail"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                            expiresAt = a["expiresAt"]?.jsonPrimitive?.contentOrNull,
+                        ),
+                    )
+                }
+            }
+            "approval.closed" -> {
+                val id = obj["approvalId"]?.jsonPrimitive?.contentOrNull
+                if (id.isNullOrBlank()) {
+                    KarakuriServerEvent.Unknown(type)
+                } else {
+                    KarakuriServerEvent.ApprovalClosed(
+                        approvalId = id,
+                        status = obj["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    )
+                }
+            }
             else -> KarakuriServerEvent.Unknown(type)
         }
     }

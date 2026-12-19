@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ModelOverride, VoiceClientEvent, VoiceServerEvent } from "../lib/api";
+import type { ModelOverride, VoiceApprovalPrompt, VoiceClientEvent, VoiceServerEvent } from "../lib/api";
 
 export type VoiceCallTarget = { kind: "bot"; botId: string } | { kind: "chat"; sessionId: string };
 export type VoiceAgentPhase = "listening" | "thinking" | "tool" | "speaking" | "waiting_approval";
@@ -17,6 +17,8 @@ export interface VoiceCallState {
   elapsedSeconds: number;
   /** 0..1 の音量レベル（AI 発話中は出力音量、待機中はマイク音量） */
   level: number;
+  /** 通話の中で聞いている承認。承認か拒否だけを選べる */
+  approval: VoiceApprovalPrompt | null;
 }
 
 export interface VoiceCallController extends VoiceCallState {
@@ -24,6 +26,7 @@ export interface VoiceCallController extends VoiceCallState {
   stop(): void;
   toggleMicMute(): void;
   toggleSpeakerMute(): void;
+  decideApproval(id: string, decision: "approve" | "deny"): void;
   isForTarget(target: VoiceCallTarget): boolean;
 }
 
@@ -119,6 +122,7 @@ export function useVoiceCall(opts: { onError(err: unknown): void; onToast?(msg: 
     speakerMuted: false,
     elapsedSeconds: 0,
     level: 0,
+    approval: null,
   });
 
   const onErrorRef = useRef(opts.onError);
@@ -240,6 +244,7 @@ export function useVoiceCall(opts: { onError(err: unknown): void; onToast?(msg: 
       speakerMuted: false,
       elapsedSeconds: 0,
       level: 0,
+      approval: null,
     });
   }, [clearPlayback]);
 
@@ -538,6 +543,14 @@ export function useVoiceCall(opts: { onError(err: unknown): void; onToast?(msg: 
             teardown();
             break;
           }
+          case "approval.prompt": {
+            setState((cur) => ({ ...cur, approval: msg.approval }));
+            break;
+          }
+          case "approval.closed": {
+            setState((cur) => (cur.approval?.id === msg.approvalId ? { ...cur, approval: null } : cur));
+            break;
+          }
           case "error": {
             onErrorRef.current(new Error(msg.message));
             break;
@@ -607,6 +620,14 @@ export function useVoiceCall(opts: { onError(err: unknown): void; onToast?(msg: 
     setState((cur) => ({ ...cur, speakerMuted: next }));
   }, []);
 
+  const decideApproval = useCallback(
+    (id: string, decision: "approve" | "deny") => {
+      sendWs({ type: "approval.decide", approvalId: id, decision });
+      setState((cur) => (cur.approval?.id === id ? { ...cur, approval: null } : cur));
+    },
+    [sendWs],
+  );
+
   const isForTarget = useCallback(
     (t: VoiceCallTarget) => {
       if (!state.target || state.status === "idle") return false;
@@ -623,6 +644,7 @@ export function useVoiceCall(opts: { onError(err: unknown): void; onToast?(msg: 
     stop: teardown,
     toggleMicMute,
     toggleSpeakerMute,
+    decideApproval,
     isForTarget,
   };
 }

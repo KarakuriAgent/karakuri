@@ -60,7 +60,13 @@ data class VoiceModeState(
     val chatHistory: List<ChatTurn> = emptyList(),
     val evenG2Connected: Boolean = false,
     val profileLabel: String = "",
-)
+    /** 答えを待っている道具の承認依頼（届いた順）。通話が終わると空にする */
+    val pendingApprovals: List<KarakuriVoiceApproval> = emptyList(),
+) {
+    /** 画面・通知で尋ねる承認依頼。サーバーは 1 件ずつ尋ねるので先頭を出す */
+    val activeApproval: KarakuriVoiceApproval?
+        get() = pendingApprovals.firstOrNull()
+}
 
 /**
  * Full-duplex continuous voice call controller connected to Karakuri `WS /v1/voice`:
@@ -434,7 +440,7 @@ class VoiceAssistantController(
                         }
 
                         "waiting_approval" -> {
-                            val label = ev.label?.let { "確認待ち: $it" } ?: "画面で確認待ち"
+                            val label = ev.label?.let { "確認待ち: $it" } ?: "承認待ち（「承認」か「拒否」で答えてください）"
                             _state.update {
                                 it.copy(
                                     phase = VoicePhase.THINKING,
@@ -492,7 +498,50 @@ class VoiceAssistantController(
                 }
             }
 
+            is KarakuriServerEvent.ApprovalPrompt -> {
+                scope.launch {
+                    val approval = ev.approval
+                    _state.update { st ->
+                        // 同じ id が再送されたら中身だけ差し替え、順番は保つ
+                        val exists = st.pendingApprovals.any { it.id == approval.id }
+                        st.copy(
+                            pendingApprovals = if (exists) {
+                                st.pendingApprovals.map { if (it.id == approval.id) approval else it }
+                            } else {
+                                st.pendingApprovals + approval
+                            },
+                        )
+                    }
+                    if (_state.value.activeApproval?.id == approval.id) {
+                        evenG2Manager.postLiveText(
+                            "${approval.title}\n「承認」か「拒否」で答えてください",
+                            header = g2Header("承認待ち"),
+                        )
+                    }
+                }
+            }
+
+            is KarakuriServerEvent.ApprovalClosed -> {
+                scope.launch { removePendingApproval(ev.approvalId) }
+            }
+
             is KarakuriServerEvent.Unknown -> Unit
+        }
+    }
+
+    /**
+     * 画面または通知のボタンで承認依頼に答える。答えは送ったらすぐ手元の一覧から外す
+     * （サーバーからの `approval.closed` は既に外した id なら何もしない）。
+     */
+    fun decideApproval(approvalId: String, decision: KarakuriApprovalDecision) {
+        if (_state.value.pendingApprovals.none { it.id == approvalId }) return
+        sendWsText(KarakuriVoiceProtocol.encodeApprovalDecide(approvalId, decision))
+        removePendingApproval(approvalId)
+    }
+
+    private fun removePendingApproval(approvalId: String) {
+        _state.update { st ->
+            st.copy(pendingApprovals = st.pendingApprovals.filterNot { it.id == approvalId })
         }
     }
 
@@ -670,6 +719,7 @@ class VoiceAssistantController(
         _state.update {
             it.copy(
                 phase = VoicePhase.ERROR,
+                pendingApprovals = emptyList(),
                 errorMessage = message,
                 statusText = null,
                 amplitudeNormalized = 0f,
@@ -697,7 +747,14 @@ class VoiceAssistantController(
         bluetoothCommActive = false
         audioRouter.resetRouting()
         evenG2Manager.endSessionDisplayAsync()
-        _state.update { it.copy(isActive = false, phase = VoicePhase.IDLE, amplitudeNormalized = 0f) }
+        _state.update {
+            it.copy(
+                isActive = false,
+                phase = VoicePhase.IDLE,
+                amplitudeNormalized = 0f,
+                pendingApprovals = emptyList(),
+            )
+        }
         onSessionFinished()
     }
 

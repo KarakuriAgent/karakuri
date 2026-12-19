@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import app.hermes.voiceassistant.HermesVoiceApplication
 import app.hermes.voiceassistant.data.AgentTriggerSlot
 import app.hermes.voiceassistant.ui.assistant.AssistantPillBar
+import app.hermes.voiceassistant.voice.KarakuriApprovalDecision
 import app.hermes.voiceassistant.voice.VoiceModeState
 
 /**
@@ -160,9 +161,30 @@ class AssistantActivity : ComponentActivity() {
                         AssistantSessionBridge.controller?.stopAndShutdown()
                         finish()
                     },
+                    onApprovalDecision = { id, decision -> decideApproval(id, decision) },
                 )
             }
         }
+    }
+
+    /**
+     * ロック画面の上で承認するときは、通知の「承認」と同じくロック解除を求めてから答える。
+     * 拒否は危険がないのでそのまま送る（声での承認はサーバー側の判定に任せる）。
+     */
+    private fun decideApproval(approvalId: String, decision: KarakuriApprovalDecision) {
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (decision == KarakuriApprovalDecision.DENY || keyguard == null || !keyguard.isKeyguardLocked) {
+            AssistantSessionBridge.controller?.decideApproval(approvalId, decision)
+            return
+        }
+        keyguard.requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    AssistantSessionBridge.controller?.decideApproval(approvalId, decision)
+                }
+            },
+        )
     }
 
     private fun extractExternalProfileOverride(src: Intent?): String? {

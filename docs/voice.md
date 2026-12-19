@@ -154,12 +154,19 @@ LLM の全文出力を待ってから音声合成を始めると応答が遅く�
 | **AI が発話中**（クライアントで未再生の音声が残っている） | VAD の `speech_started` | ① 即座にクライアントへ `tts.clear` を送って音を止める ② 進行中の `POST /v1/audio/speech` と未送信の合成キューを `AbortController` で止める（LLM 実行自体はまだ止めない）③ 読み上げていた実行は「もう読まない実行」にし、残りの文は読み上げない。前の返答の再生だけが残っていて今の実行がまだ考え中なら、その実行はそのままにする |
 | **AI が考え中・回答中**（道具を実行していない） | `completed` が届いた | 文字が空（咳払い・物音）なら何もしない。言葉が入っていれば、その実行を「もう読まない実行」にして `abort` し、**実行が終わる（`run.completed` / `run.failed`）のを待ってから**、新しい発言を新しい実行として送る。止めた実行の発言は履歴に残るので、モデルは前の発言も踏まえて答える |
 | **AI が道具を実行中** | `completed` が届いた | 発言（「あ、やっぱり明日の分にして」など）は **`steer`（実行中会話への差し込み）** で合流させる。道具の結果と一緒に、次の生成の前に会話に入る。差し込めず順番待ちになったら、止めて終わるのを待ってから順番待ちの発言で新しい実行にする |
-| **道具の承認待ち・質問待ち** | `approval.requested` / `question.asked` | Web 画面（`handsFree: false`）では「画面で確認を待っています」と 1 文読み上げ、背後のカード操作を待つ。ハンズフリー端末（`handsFree: true`、ロック画面のスマホ等）では Bot が 12 時間止まらないよう自動で見送り（`deny` / `decline`）して理由を声で答える設定を選べるようにする |
+| **道具の承認待ち** | `approval.requested` | 下の「通話中の承認」のとおり、声で聞いて承認か拒否だけで答えてもらう |
+| **質問待ち** | `question.asked` | Web 画面（`handsFree: false`）では「画面で確認を待っています」と 1 文読み上げ、背後のカード操作を待つ。ハンズフリー端末（`handsFree: true`）では Bot が止まらないよう自動で見送り（`decline`）、理由を声で答える |
 | **同じグループの別 Bot からの返信到着** | `EventHub` で対象 Bot の新しい実行が始まった | 通話セッションが繋がっている間は、`message_agent` の返信で始まった自律実行の応答も同じ通話ストリームに流して読み上げる |
 | **クライアントからの明示操作** | `input.interrupt`（EarFun 1 タップ等） | `tts.clear` ＋ 合成中断 ＋ 実行中なら `abort` し、即座に聞き取り待機へ戻す |
 | **終話** | 終了意図または無音時間切れ、`session.stop` | モバイル（`autoEndOnFarewell: true`）では、終了の挨拶に付けた終話トークンまたは `silenceTimeoutSeconds` 経過で最後の読み上げ完了後に `session.ended` を送って閉じる。Web 画面ではユーザーが赤い終了ボタンを押すまで繋ぎっぱなしにする |
 
 - **言い足し（`steer`）は道具の実行中だけにする。** pi の `steer` は「今の返答が書き終わってから」会話に入る。考え中に言い足すと、前の質問への答えが最後まで書かれて読み上げられ、言い足しはその後で初めてモデルに届く。道具の実行中なら、道具の結果と一緒に次の生成の前に届くので、言い足しとして意味を持つ
+- **通話中の承認は、声と 2 つのボタンだけで決める。**
+  - **対象**：通話している会話の承認と、通話で頼んだことから続く連鎖（`chainId` が通話中に送った依頼）の中でほかの Bot が出した承認。関係のない承認は今までどおりカードと通知だけ
+  - **聞き方**：1 件ずつ「{Bot}が、「道具」の承認を求めています。内容は…。承認しますか。」と読み、クライアントには `approval.prompt` を送る。Web はダイアログ、Android は通話バーと通知に「承認」「拒否」だけを出す
+  - **答え方**：「承認・はい・yes・ok・イエス・オッケー・オーケー」と「拒否・いいえ・no・ノー・だめ・キャンセル」を、発話全体との一致で決める（語尾の「お願いします」などは除く）。モデルには解釈させない。ほかの言葉には「承認か拒否で答えてください。」と返し、実行の中止や言い足しにはしない
+  - ボタンなら `approval.decide` を送る。カードで決めた場合や期限切れは `approval.closed` で閉じる
+  - **今後も許可・拒否は出さない。** 通話中は、カードの「今後も…」も隠す。2 分答えがなければ見送る（拒否）
 - **止めた実行の文は、終わるまで読まない。** `abort` は非同期で、止まり切るまでの間にも `text.delta` が届き、最後の `message.completed` / `run.failed` では書きかけの文が flush される。止めると決めた実行の runId を「もう読まない実行」として実行が終わるまで覚えておき、その実行の delta・flush・承認の案内・合成キューに残った文をすべて捨てる。また、読むのは今の実行（`run.started` で受け取った runId）の文だけにする
 - **止め終わってから次を送る。** 止まり切る前に次を送ると、チャットでは「実行中」で弾かれ、Bot では止まりかけの実行に言い足しとして入って一緒に捨てられることがある。止めた実行の `run.completed` / `run.failed` を待ってから送る（届かなくても 8 秒で進める）
 - **確定した発言は 1 つずつ順に処理する。** 前の発言の「止めて終わるのを待つ」の途中で次の発言が来ても、順番が入れ替わらないようにする。仮吹き出しを消すための確定の字幕（`user.transcript`）だけは、すぐに返す
@@ -200,7 +207,7 @@ type VoiceClientEvent =
       preferredOutputSampleRate?: 24000 | 48000;
       /** チャット画面の一時モデル変更やモバイルプリセットの上書き */
       override?: ModelOverride;
-      /** ロック画面・イヤホン等のハンズフリー端末か（承認の自動見送り・終話判定に使う） */
+      /** ロック画面・イヤホン等のハンズフリー端末か（質問の自動見送り・終話判定に使う） */
       handsFree?: boolean;
       silenceTimeoutSeconds?: number;
     }
@@ -208,6 +215,7 @@ type VoiceClientEvent =
   | { type: "tts.PlaybackFinished"; segmentId: number }
   | { type: "input.mute"; muted: boolean }
   | { type: "input.interrupt" }
+  | { type: "approval.decide"; approvalId: string; decision: "approve" | "deny" }
   | { type: "session.stop" };
 ```
 
@@ -234,6 +242,8 @@ type VoiceServerEvent =
   | { type: "tts.segment_start"; segmentId: number; text: string; sampleRate: number }
   | { type: "tts.segment_end"; segmentId: number; samples: number }
   | { type: "tts.clear"; reason: "barge_in" | "interrupt" | "abort" }
+  | { type: "approval.prompt"; approval: { id: string; agentName: string; tool: string; label?: string; detail?: string; expiresAt: string } }
+  | { type: "approval.closed"; approvalId: string; status: string }
   | { type: "session.ended"; reason: "user" | "farewell" | "silence_timeout" | "error"; message?: string }
   | { type: "error"; code: string; message: string };
 ```

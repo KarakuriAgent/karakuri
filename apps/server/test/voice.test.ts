@@ -8,6 +8,7 @@ import type {
   SpeechBackend,
   VoiceServerEvent,
 } from "@karakuri/core";
+import { voiceApprovalAnswer, voiceApprovalDetail } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { createApp } from "../src/app.js";
@@ -685,6 +686,135 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
 
       expect(speech.synthesizedTexts.join("|")).not.toContain("続き");
       expect(speech.synthesizedTexts.join("|")).not.toContain("書きかけ");
+
+      ws.send(JSON.stringify({ type: "session.stop" }));
+      await vi.waitFor(() => expect(c.voice.hasActiveSession()).toBe(false));
+    } finally {
+      ws.close();
+    }
+  });
+  it("asks approvals by voice during a call: fixed words or the two buttons, own session and chains started in the call only", async () => {
+    expect(voiceApprovalAnswer("オッケー")).toBe("approve");
+    expect(voiceApprovalAnswer("はい。")).toBe("approve");
+    expect(voiceApprovalAnswer("ＯＫ")).toBe("approve");
+    expect(voiceApprovalAnswer("承認します")).toBe("approve");
+    expect(voiceApprovalAnswer("Yes!")).toBe("approve");
+    expect(voiceApprovalAnswer("キャンセルして")).toBe("deny");
+    expect(voiceApprovalAnswer("いいえ")).toBe("deny");
+    expect(voiceApprovalAnswer("no")).toBe("deny");
+    expect(voiceApprovalAnswer("はい、それでお願い")).toBeUndefined();
+    expect(voiceApprovalAnswer("承認は後で")).toBeUndefined();
+    expect(voiceApprovalDetail({ args: { purpose: "apt のための sudo" }, reasons: ["管理者パスワード"] })).toBe("内容は、apt のための sudo。理由は、管理者パスワード");
+
+    const stores = createMemoryStores();
+    const authSessions = new MemoryAuthSessionStore();
+    const speech = new FakeSpeechBackend();
+    const c = createContainer(cfg, { stores, authSessions, speech, logger: silent });
+    await c.voice.seedLocalIfUnconfigured();
+    const app = createApp({
+      config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills,
+      approvals: c.approvals, questions: c.questions, apps: c.apps, subscriptions: c.subscriptions,
+      schedules: c.schedules, notifications: c.notifications, voice: c.voice, hub: c.hub, logger: silent,
+      auth: c.auth, version: "test",
+    });
+    const session = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3_600_000);
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await app.request(path, {
+        method,
+        headers: { cookie: `${SESSION_COOKIE}=${session.token}`, origin: ORIGIN, "content-type": "application/json" },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const txt = await res.text();
+      return { status: res.status, json: txt ? JSON.parse(txt) : undefined };
+    };
+    await call("POST", "/v1/providers", { id: "faux", kind: "faux-voice", baseUrl: "http://faux.invalid" });
+    await call("POST", "/v1/models", { providerId: "faux", modelId: "faux-1", contextWindow: 16_000, maxTokens: 1000 });
+    await call("POST", "/v1/agents", { id: "chat", name: "Chat", modelId: "faux/faux-1" });
+    await call("POST", "/v1/agents", { id: "kanon", name: "花音", modelId: "faux/faux-1", systemPrompt: "花音です。" });
+    await call("POST", "/v1/bots", { id: "pc", name: "PC操作マン", modelId: "faux/faux-1" });
+    const { token: apiToken } = (await call("POST", "/v1/tokens", { label: "Test" })).json;
+
+    server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+    attachWebSockets(server, { auth: c.auth, voice: c.voice, logger: silent });
+    await new Promise((r) => server!.once("listening", r));
+    const port = (server.address() as AddressInfo).port;
+    const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts?: unknown) => any }).WebSocket;
+    faux.setResponses([fauxAssistantMessage("頼みました。")]);
+
+    // 承認の記録は本物を使わず、決めた中身だけを見る
+    const decided: Array<{ id: string; decision: string; o: unknown }> = [];
+    vi.spyOn(c.approvals, "decide").mockImplementation(async (id, decision, o) => {
+      decided.push({ id, decision, o });
+      return { ...approval(id, "x", "run_x"), status: decision === "approve" ? "approved" : "denied" };
+    });
+    const sentIds: string[] = [];
+    const realSend = c.bots.send.bind(c.bots);
+    vi.spyOn(c.bots, "send").mockImplementation(async (...a) => {
+      const r = await realSend(...a);
+      sentIds.push(r.inboxId);
+      return r;
+    });
+    // PC操作マンの run_pc は、この通話の発言から始まった連鎖。run_other は関係のない連鎖
+    vi.spyOn(c.bots, "chainOfRun").mockImplementation((_bot, runId) => (runId === "run_pc" ? sentIds[0] : runId === "run_other" ? "inb_unrelated" : undefined));
+
+    function approval(id: string, sessionId: string, runId: string, agentId = "kanon") {
+      return {
+        id, agentId, sessionId, runId, callId: "c1", tool: "desktop_type_admin_password",
+        args: { purpose: "apt のための sudo" }, reasons: ["管理者パスワード"], status: "pending" as const,
+        remember: { allow: [], deny: [] }, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      };
+    }
+
+    const ws = new WsCtor(`ws://127.0.0.1:${port}/v1/voice`, { headers: { Authorization: `Bearer ${apiToken}` } });
+    try {
+      const ev: VoiceServerEvent[] = [];
+      await new Promise<void>((resolve, reject) => {
+        ws.addEventListener("open", () => resolve());
+        ws.addEventListener("error", (e: unknown) => reject(e));
+      });
+      ws.addEventListener("message", (m: { data: unknown }) => {
+        if (typeof m.data === "string") ev.push(JSON.parse(m.data) as VoiceServerEvent);
+      });
+      ws.send(JSON.stringify({ type: "session.start", target: { kind: "bot", botId: "kanon" }, inputSampleRate: 24_000, handsFree: true }));
+      await vi.waitFor(() => expect(ev.some((e) => e.type === "session.ready")).toBe(true));
+      const ready = ev.find((e): e is Extract<VoiceServerEvent, { type: "session.ready" }> => e.type === "session.ready")!;
+      const publish = (sessionId: string, agentId: string, event: unknown) => c.hub.publish({ sessionId, agentId, event } as Parameters<typeof c.hub.publish>[0]);
+      const prompts = () => ev.filter((e): e is Extract<VoiceServerEvent, { type: "approval.prompt" }> => e.type === "approval.prompt");
+      const closedIds = () => ev.filter((e): e is Extract<VoiceServerEvent, { type: "approval.closed" }> => e.type === "approval.closed").map((e) => e.approvalId);
+
+      // 1) 通話相手の会話の承認：ハンズフリーでも見送らず、読み上げて決まった言葉で決める
+      publish(ready.sessionId, "kanon", { type: "approval.requested", runId: "run_a", approval: approval("apr_1", ready.sessionId, "run_a") });
+      await vi.waitFor(() => expect(prompts().map((p) => p.approval.id)).toEqual(["apr_1"]));
+      expect(prompts()[0]!.approval).toMatchObject({ agentName: "花音", tool: "desktop_type_admin_password", detail: expect.stringContaining("apt のための sudo") });
+      await vi.waitFor(() => expect(speech.synthesizedTexts.join("|")).toContain("承認しますか"));
+      speech.events!.onTranscript("はい、それでお願い", true);
+      await vi.waitFor(() => expect(speech.synthesizedTexts).toContain("承認か拒否で答えてください。"));
+      expect(decided).toEqual([]);
+      speech.events!.onTranscript("オッケー", true);
+      await vi.waitFor(() => expect(decided).toEqual([{ id: "apr_1", decision: "approve", o: { note: "音声通話で答えました" } }]));
+      await vi.waitFor(() => expect(closedIds()).toEqual(["apr_1"]));
+      await vi.waitFor(() => expect(speech.synthesizedTexts).toContain("承認しました。"));
+
+      // 2) この通話で頼んだことから始まった、ほかの Bot の承認も聞く。関係のない連鎖の承認は聞かない
+      speech.events!.onTranscript("PC操作マンにアップデートを頼んで", true);
+      await vi.waitFor(() => expect(sentIds.length).toBe(1));
+      publish("ses_other", "pc", { type: "approval.requested", runId: "run_other", approval: approval("apr_other", "ses_other", "run_other", "pc") });
+      publish("ses_pc", "pc", { type: "approval.requested", runId: "run_pc", approval: approval("apr_2", "ses_pc", "run_pc", "pc") });
+      await vi.waitFor(() => expect(prompts().map((p) => p.approval.id)).toEqual(["apr_1", "apr_2"]));
+      expect(prompts()[1]!.approval.agentName).toBe("PC操作マン");
+      await vi.waitFor(() => expect(speech.synthesizedTexts.join("|")).toContain("PC操作マンが、"));
+      // 画面のボタンで拒否する（登録の候補は選べない）
+      ws.send(JSON.stringify({ type: "approval.decide", approvalId: "apr_2", decision: "deny" }));
+      await vi.waitFor(() => expect(decided.at(-1)).toEqual({ id: "apr_2", decision: "deny", o: {} }));
+      await vi.waitFor(() => expect(closedIds()).toEqual(["apr_1", "apr_2"]));
+
+      // 3) 画面のカードで先に決まったら、聞くのをやめて閉じる
+      publish(ready.sessionId, "kanon", { type: "approval.requested", runId: "run_b", approval: approval("apr_3", ready.sessionId, "run_b") });
+      await vi.waitFor(() => expect(prompts().map((p) => p.approval.id)).toContain("apr_3"));
+      publish(ready.sessionId, "kanon", { type: "approval.resolved", runId: "run_b", approval: { ...approval("apr_3", ready.sessionId, "run_b"), status: "approved" } });
+      await vi.waitFor(() => expect(closedIds()).toEqual(["apr_1", "apr_2", "apr_3"]));
+      expect(decided.map((d) => d.id)).toEqual(["apr_1", "apr_2"]);
+      expect(prompts().map((p) => p.approval.id)).not.toContain("apr_other");
 
       ws.send(JSON.stringify({ type: "session.stop" }));
       await vi.waitFor(() => expect(c.voice.hasActiveSession()).toBe(false));

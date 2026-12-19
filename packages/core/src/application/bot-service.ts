@@ -602,6 +602,12 @@ export class BotService {
     this.maintenance.delete(botId);
   }
 
+  /** Bot がいま処理している実行の連鎖（発端のメッセージ ID）。別の実行なら undefined */
+  chainOfRun(botId: string, runId: string): string | undefined {
+    const a = this.active.get(botId);
+    return a?.run?.runId === runId ? a.item.chainId : undefined;
+  }
+
   /** 音声通話の開始・終了を知らせる。通話中は裏の自動記憶整理を保留し、終話後にまとめて走らせる */
   setCallActive(botId: string, active: boolean): void {
     if (active) {

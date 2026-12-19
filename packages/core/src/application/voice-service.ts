@@ -4,6 +4,8 @@ import type {
   AgentVoiceConfig,
   ChatMessage,
   ModelOverride,
+  ToolApproval,
+  VoiceApprovalPrompt,
   VoiceClientEvent,
   VoiceServerEvent,
   VoiceSettings,
@@ -330,6 +332,38 @@ function mergeTtsConfig(globalTts: VoiceSettings["tts"], agentVoice?: AgentVoice
   };
 }
 
+/** 通話中の承認に答えがないまま、これだけ過ぎたら見送る */
+export const VOICE_APPROVAL_TIMEOUT_MS = 2 * 60_000;
+
+const APPROVE_WORDS = new Set(["承認", "しょうにん", "はい", "yes", "ok", "okay", "イエス", "オッケー", "オーケー", "おっけー", "おーけー"]);
+const DENY_WORDS = new Set(["拒否", "きょひ", "いいえ", "no", "ノー", "だめ", "ダメ", "駄目", "キャンセル"]);
+
+/**
+ * 通話中の承認への声の答え。発言全体が決まった言葉（と「します」などの言い終わり）のときだけ答えとみなす。
+ * 「はい、それで…」のような普通の相づちや文の一部では決めない。モデルには解釈させない
+ */
+export function voiceApprovalAnswer(text: string): "approve" | "deny" | undefined {
+  const t = text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]/gu, "")
+    .replace(/(でお願いします|お願いします|します|して|する|です)$/u, "");
+  if (APPROVE_WORDS.has(t)) return "approve";
+  if (DENY_WORDS.has(t)) return "deny";
+  return undefined;
+}
+
+/** 読み上げ・画面に出す、承認の目的や中身（長いものは切る） */
+export function voiceApprovalDetail(approval: Pick<ToolApproval, "args" | "reasons" | "summary">): string | undefined {
+  const args = approval.args && typeof approval.args === "object" ? (approval.args as Record<string, unknown>) : {};
+  const pick = ["purpose", "command", "url", "path", "query", "to", "text"].map((k) => args[k]).find((v): v is string => typeof v === "string" && v.trim() !== "");
+  const summary = approval.summary && "text" in approval.summary && typeof approval.summary.text === "string" ? approval.summary.text : undefined;
+  const parts = [pick ? `内容は、${pick.trim()}` : summary, approval.reasons?.length ? `理由は、${approval.reasons.join("、")}` : undefined].filter((v): v is string => !!v);
+  if (!parts.length) return undefined;
+  const joined = parts.join("。");
+  return joined.length > 160 ? `${joined.slice(0, 160)}…` : joined;
+}
+
 export class VoiceSessionService {
   private activeSessionId: string | null = null;
   /** 進行中の通話が Irodori-TTS v5 で読み上げているか（通話の開始時に決める） */
@@ -463,6 +497,12 @@ export class VoiceSessionService {
     let override: ModelOverride | undefined;
     let handsFree = false;
     let startedAt: Date | null = null;
+    /** この通話で送った発言（Bot の連鎖の発端）。そこから頼まれた先の Bot の承認も、声で聞く */
+    const callChains = new Set<string>();
+    /** 声で聞く承認（古い順）。先頭を聞いている */
+    const approvalQueue: ToolApproval[] = [];
+    let askingApproval: ToolApproval | null = null;
+    let approvalTimer: ReturnType<typeof setTimeout> | null = null;
     let markerWritten = false;
 
     let transcription: RealtimeTranscriptionSession | null = null;
@@ -750,6 +790,7 @@ export class VoiceSessionService {
       try {
         if (targetKind === "bot" && targetBotId) {
           const sent = await this.d.bots.send(targetBotId, { text }, { override, voice: true });
+          callChains.add(sent.inboxId);
           // 言い足しにできず順番待ちになったら、今の実行を止めて順番待ちの発言から始めさせる
           if (sent.status === "queued" && currentRunId !== null) await cancelCurrentRun("abort");
         } else if (sessionId) {
@@ -779,6 +820,13 @@ export class VoiceSessionService {
      */
     const handleFinalTranscript = async (text: string) => {
       if (closed) return;
+      // 承認を聞いている間の発言は、答えとしてだけ扱う（止めずに待っている実行を、言い足しや中止で崩さない）
+      if (askingApproval) {
+        const answer = voiceApprovalAnswer(text);
+        if (answer) await decideVoiceApproval(askingApproval.id, answer, "voice");
+        else enqueueSpeech("承認か拒否で答えてください。");
+        return;
+      }
       const steerable = currentRunId !== null && runningTools.size > 0 && !mutedRuns.has(currentRunId);
       if (currentRunId !== null && !steerable) {
         await cancelCurrentRun("barge_in");
@@ -787,6 +835,80 @@ export class VoiceSessionService {
       }
 
       await sendUserUtterance(text);
+    };
+
+    /** 声で聞く承認か。通話相手の会話のもの、またはこの通話で頼んだことから始まった連鎖のもの */
+    const inCall = (a: ToolApproval): boolean => {
+      if (a.sessionId === sessionId) return true;
+      const chain = this.d.bots.chainOfRun(a.agentId, a.runId);
+      return chain !== undefined && callChains.has(chain);
+    };
+
+    const clearApprovalTimer = () => {
+      if (approvalTimer) {
+        clearTimeout(approvalTimer);
+        approvalTimer = null;
+      }
+    };
+
+    const promptOf = async (a: ToolApproval): Promise<VoiceApprovalPrompt> => {
+      const [agent, provider] = await Promise.all([
+        this.d.stores.agents.get(a.agentId),
+        a.origin ? this.d.stores.toolProviders.get(a.origin.providerId) : Promise.resolve(null),
+      ]);
+      const label = provider?.tools.find((t) => t.name === (a.origin?.tool ?? a.tool))?.label;
+      const detail = voiceApprovalDetail(a);
+      return { id: a.id, agentName: agent?.name ?? a.agentId, tool: a.tool, ...(label ? { label } : {}), ...(detail ? { detail } : {}), expiresAt: a.expiresAt };
+    };
+
+    /** 先頭の承認を読み上げ、画面に承認・拒否のダイアログを出す */
+    const askNextApproval = async () => {
+      if (closed || askingApproval || approvalQueue.length === 0) return;
+      const a = approvalQueue[0]!;
+      askingApproval = a;
+      const prompt = await promptOf(a);
+      if (closed || askingApproval?.id !== a.id) return;
+      sendSafe({ type: "approval.prompt", approval: prompt });
+      emitStatus("waiting_approval", prompt.label ?? a.tool, a.runId);
+      const who = a.agentId === agentId ? "" : `${prompt.agentName}が、`;
+      enqueueSpeech(`${who}「${prompt.label ?? a.tool}」の承認を求めています。${prompt.detail ? `${prompt.detail}。` : ""}承認しますか。`);
+      clearApprovalTimer();
+      approvalTimer = setTimeout(() => {
+        void decideVoiceApproval(a.id, "deny", "timeout");
+      }, VOICE_APPROVAL_TIMEOUT_MS);
+    };
+
+    /** 聞いている・並んでいる承認を外し、画面のダイアログを閉じて次へ進む */
+    const dropApproval = (id: string, status: Exclude<ToolApproval["status"], "pending">) => {
+      const i = approvalQueue.findIndex((x) => x.id === id);
+      if (i >= 0) approvalQueue.splice(i, 1);
+      if (askingApproval?.id !== id) return;
+      askingApproval = null;
+      clearApprovalTimer();
+      sendSafe({ type: "approval.closed", approvalId: id, status });
+      void askNextApproval();
+    };
+
+    const enqueueApproval = (a: ToolApproval) => {
+      if (approvalQueue.some((x) => x.id === a.id)) return;
+      approvalQueue.push(a);
+      void askNextApproval();
+    };
+
+    /** 承認か拒否だけで決める（登録の候補は使わない） */
+    const decideVoiceApproval = async (id: string, decision: "approve" | "deny", by: "voice" | "button" | "timeout") => {
+      if (!approvalQueue.some((x) => x.id === id)) return;
+      const note = by === "timeout" ? "音声通話中に答えがなかったため見送りました" : by === "voice" ? "音声通話で答えました" : undefined;
+      try {
+        const row = await this.d.approvals.decide(id, decision, note ? { note } : {});
+        enqueueSpeech(by === "timeout" ? "答えがなかったので、見送りました。" : row.status === "approved" ? "承認しました。" : "拒否しました。");
+        dropApproval(id, row.status === "pending" ? "cancelled" : row.status);
+      } catch (e) {
+        // 画面や別の端末で先に決まっていた。決まった知らせ（approval.resolved）で外れる
+        this.d.logger.info("voice approval not decided", { id, error: String(e) });
+        const cur = await this.d.stores.approvals.get(id).catch(() => null);
+        if (cur && cur.status !== "pending") dropApproval(id, cur.status);
+      }
     };
 
     const startHubListener = () => {
@@ -798,6 +920,15 @@ export class VoiceSessionService {
               endSession("user");
             }
             continue;
+          }
+          const ae = ev.event;
+          if (ae.type === "approval.requested" || ae.type === "approval.resolved") {
+            if (ae.type === "approval.resolved") {
+              if (ae.approval.status !== "pending") dropApproval(ae.approval.id, ae.approval.status);
+            } else if (inCall(ae.approval)) {
+              enqueueApproval(ae.approval);
+            }
+            if (ev.sessionId !== sessionId) continue;
           }
           if (ev.sessionId !== sessionId) continue;
           const re = ev.event;
@@ -836,19 +967,10 @@ export class VoiceSessionService {
               for (const s of sentences) enqueueSpeech(s, re.runId);
               break;
             }
-            case "approval.requested": {
-              if (handsFree) {
-                void this.d.approvals
-                  .decide(re.approval.id, "deny", {
-                    note: "音声通話（ハンズフリー）中のため、承認が必要な操作をスキップしました",
-                  })
-                  .catch((e) => this.d.logger.warn("handsFree auto-deny failed", { error: String(e) }));
-              } else {
-                emitStatus("waiting_approval", re.approval.tool, re.runId);
-                enqueueSpeech("画面で確認を待っています。", re.runId);
-              }
+            case "approval.requested":
+            case "approval.resolved":
+              // 上で声の承認として扱った
               break;
-            }
             case "question.asked": {
               if (handsFree) {
                 try {
@@ -936,6 +1058,10 @@ export class VoiceSessionService {
         farewellTimer = null;
       }
       hubAbort.abort();
+      // 聞いていた承認は待ったままにする（画面のカードと端末への通知で決められる）
+      clearApprovalTimer();
+      approvalQueue.length = 0;
+      askingApproval = null;
       for (const runId of [...runFinishWaiters.keys()]) resolveRunFinished(runId);
       ttsQueue.length = 0;
       if (ttsAbort) {
@@ -1055,7 +1181,8 @@ export class VoiceSessionService {
               if (isAiSpeaking()) {
                 // 音はすぐ止める。実行は止めない（咳払いや物音かもしれない）が、読み上げていた実行の残りはもう読まない。
                 // 前の返答の再生だけが残っていて今の実行がまだ考え中なら、その実行は止めない（言い足しになる）
-                if (currentRunHasText) muteCurrentRun();
+                // 承認を聞いている間は、待っている実行の続き（承認の後の答え）を読めるように止めない
+                if (currentRunHasText && !askingApproval) muteCurrentRun();
                 clearTts("barge_in");
                 emitStatus("listening");
               }
@@ -1065,7 +1192,7 @@ export class VoiceSessionService {
               if (!final) {
                 resetSilenceTimer();
                 sendSafe({ type: "user.transcript", text, final: false });
-                draftTarget(text);
+                if (!askingApproval) draftTarget(text);
                 return;
               }
               resetSilenceTimer();
@@ -1105,6 +1232,11 @@ export class VoiceSessionService {
 
         startHubListener();
         resetSilenceTimer();
+        // 通話を始める前から待っている、この会話の承認も声で聞く
+        void this.d.approvals
+          .list()
+          .then((list) => list.filter((a) => a.sessionId === sessionId).forEach(enqueueApproval))
+          .catch((e) => this.d.logger.warn("voice pending approvals not loaded", { error: String(e) }));
 
         sendSafe({
           type: "session.ready",
@@ -1163,6 +1295,9 @@ export class VoiceSessionService {
             clearTts("interrupt");
             void abortTargetRun();
             emitStatus("listening");
+            break;
+          case "approval.decide":
+            void decideVoiceApproval(ev.approvalId, ev.decision, "button");
             break;
           case "session.stop":
             endSession("user");

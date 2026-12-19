@@ -35,6 +35,8 @@ import app.hermes.voiceassistant.data.MicInputSource
 import app.hermes.voiceassistant.eveng2.EvenG2KeepAliveService
 import app.hermes.voiceassistant.ui.assistant.AssistantPillBar
 import app.hermes.voiceassistant.voice.AudioInputRouter
+import app.hermes.voiceassistant.voice.KarakuriApprovalDecision
+import app.hermes.voiceassistant.voice.KarakuriVoiceApproval
 import app.hermes.voiceassistant.voice.SpeechRecognizerWrapper
 import app.hermes.voiceassistant.voice.TextToSpeechWrapper
 import app.hermes.voiceassistant.voice.VoiceAssistantController
@@ -46,6 +48,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -114,12 +118,34 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
             onSessionFinished = { shutdown() },
         )
         AssistantSessionBridge.controller = controller
+
+        // 承認待ちが変わるたびに承認通知を出し直す（画面が消えている・ロック中でも答えられるように）
+        serviceScope.launch {
+            controller.state
+                .map { it.activeApproval }
+                .distinctUntilChanged()
+                .collect { approval -> updateApprovalNotification(approval) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACTION_STOP) {
             controller.stopAndShutdown()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_APPROVAL_DECIDE) {
+            val approvalId = intent.getStringExtra(EXTRA_APPROVAL_ID).orEmpty()
+            val decision = KarakuriApprovalDecision.entries
+                .firstOrNull { it.name == intent.getStringExtra(EXTRA_APPROVAL_DECISION) }
+            if (approvalId.isNotEmpty() && decision != null) {
+                controller.decideApproval(approvalId, decision)
+            }
+            if (!AssistantSessionBridge.isRunning.value) {
+                // 通話が終わった後に古い通知のボタンが押された場合。何もせず止める
+                cancelApprovalNotification()
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
 
@@ -225,6 +251,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
                         wrapper.contentTop = top
                         wrapper.contentBottom = bottom
                     },
+                    onApprovalDecision = { id, decision -> controller.decideApproval(id, decision) },
                 )
             }
         }
@@ -277,6 +304,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     private fun shutdown() {
+        cancelApprovalNotification()
         releaseHfpVrIfNeeded()
         removeOverlayWindow()
         AssistantSessionBridge.setRunning(false)
@@ -289,6 +317,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
+        cancelApprovalNotification()
         releaseHfpVrIfNeeded()
         removeOverlayWindow()
         AssistantSessionBridge.setRunning(false)
@@ -320,6 +349,89 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)
+    }
+
+    /**
+     * 承認依頼を音声通話の通知とは別に、目立つ通知（ヘッドアップ・ロック画面）として出す。
+     * ボタンは「承認」「拒否」の 2 つだけ。承認はロック中なら解除を求める（拒否はそのまま押せる）。
+     */
+    private fun updateApprovalNotification(approval: KarakuriVoiceApproval?) {
+        if (approval == null) {
+            cancelApprovalNotification()
+            return
+        }
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (!nm.areNotificationsEnabled()) return
+        nm.createNotificationChannel(
+            NotificationChannel(
+                APPROVAL_CHANNEL_ID,
+                "道具の承認（音声通話中）",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "音声通話中に Bot が道具の承認を求めたときの通知"
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                // 通話の音声（読み上げ・マイク）に通知音が混ざらないよう、音は鳴らさず振動だけにする
+                setSound(null, null)
+                enableVibration(true)
+            },
+        )
+
+        val title = buildString {
+            append("承認待ち")
+            if (approval.agentName.isNotBlank()) append(" · ${approval.agentName}")
+        }
+        val body = listOfNotNull(approval.title, approval.detail).joinToString("\n")
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val approveAction = NotificationCompat.Action.Builder(
+            0,
+            "承認",
+            approvalDecisionIntent(approval.id, KarakuriApprovalDecision.APPROVE),
+        ).setAuthenticationRequired(true).build()
+        val denyAction = NotificationCompat.Action.Builder(
+            0,
+            "拒否",
+            approvalDecisionIntent(approval.id, KarakuriApprovalDecision.DENY),
+        ).build()
+
+        val notification = NotificationCompat.Builder(this, APPROVAL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic_notification)
+            .setContentTitle(title)
+            .setContentText(approval.title)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setContentIntent(openIntent)
+            .addAction(denyAction)
+            .addAction(approveAction)
+            .build()
+        runCatching { nm.notify(APPROVAL_NOTIFICATION_ID, notification) }
+            .onFailure { err -> Log.w(TAG, "Failed to post approval notification", err) }
+    }
+
+    private fun approvalDecisionIntent(approvalId: String, decision: KarakuriApprovalDecision): PendingIntent {
+        val intent = Intent(this, AssistantService::class.java)
+            .setAction(ACTION_APPROVAL_DECIDE)
+            .putExtra(EXTRA_APPROVAL_ID, approvalId)
+            .putExtra(EXTRA_APPROVAL_DECISION, decision.name)
+        // 依頼ごと・答えごとに別の PendingIntent にして、古い通知のボタンが新しい依頼に答えないようにする
+        val requestCode = (approvalId + decision.name).hashCode()
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    private fun cancelApprovalNotification() {
+        getSystemService(NotificationManager::class.java)?.cancel(APPROVAL_NOTIFICATION_ID)
     }
 
     private fun buildForegroundNotification(): Notification {
@@ -371,10 +483,15 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
         private const val TAG = "AssistantService"
         private const val CHANNEL_ID = "hermes_voice_assistant"
         private const val NOTIFICATION_ID = 2001
+        private const val APPROVAL_CHANNEL_ID = "karakuri_voice_approval"
+        private const val APPROVAL_NOTIFICATION_ID = 2002
         const val EXTRA_RENDER_IN_ACTIVITY = "extra_render_in_activity"
         const val EXTRA_TRIGGER_SLOT = "extra_trigger_slot"
         const val EXTRA_PROFILE_OVERRIDE = "extra_profile_override"
         const val EXTRA_FROM_VOICE_COMMAND = "extra_from_voice_command"
         const val ACTION_STOP = "app.hermes.voiceassistant.ACTION_STOP"
+        const val ACTION_APPROVAL_DECIDE = "app.hermes.voiceassistant.ACTION_APPROVAL_DECIDE"
+        const val EXTRA_APPROVAL_ID = "extra_approval_id"
+        const val EXTRA_APPROVAL_DECISION = "extra_approval_decision"
     }
 }

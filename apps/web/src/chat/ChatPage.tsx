@@ -7,12 +7,13 @@ import { useClearNotifications } from "../lib/push";
 import { useApp } from "../lib/store";
 import { thinkingLabel } from "../lib/thinking";
 import { PluginFrame } from "../components/PluginFrame";
-import { Button, cx } from "../components/ui";
+import { Button, Modal, cx } from "../components/ui";
 import { BotChatView } from "../bots/BotChatView";
 import { MainBotSetup } from "../bots/MainBotSetup";
 import { Conversation } from "./Conversation";
 import { ModelOverridePicker } from "./ModelOverridePicker";
 import { Sidebar } from "./Sidebar";
+import { InCallContext } from "./ToolCard";
 import { pendingSends, useChat } from "./useChat";
 import { useVoiceCall, type VoiceCallController } from "./useVoiceCall";
 
@@ -53,7 +54,9 @@ export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }
   // スマホでは、会話の画面を右にずらして、後ろのメニューを見せる。
   // ずらしていないときは transform を付けない（中の fixed の基準が変わるため）
   return (
-    <div className="flex h-full overflow-hidden bg-zinc-200 md:bg-transparent dark:bg-black md:dark:bg-transparent">
+    <InCallContext.Provider value={voice.status !== "idle"}>
+      <VoiceApprovalDialog voice={voice} />
+      <div className="flex h-full overflow-hidden bg-zinc-200 md:bg-transparent dark:bg-black md:dark:bg-transparent">
       <aside
         className={cx(
           "w-[82vw] max-w-80 shrink-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:transition-[visibility] max-md:duration-300 md:w-72",
@@ -100,7 +103,40 @@ export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }
         {route.name === "home" && !main && <MainBotSetup onOpenSidebar={open} />}
         {sidebarOpen && <button className="absolute inset-0 z-30 bg-white/40 md:hidden dark:bg-black/40" onClick={() => setSidebarOpen(false)} aria-label="メニューを閉じる" />}
       </main>
-    </div>
+      </div>
+    </InCallContext.Provider>
+  );
+}
+
+/** 通話の中で聞いている承認。声でも答えられ、ここでは承認か拒否だけを選ぶ */
+function VoiceApprovalDialog({ voice }: { voice: VoiceCallController }) {
+  const a = voice.approval;
+  const [hidden, setHidden] = useState<string>();
+  return (
+    <Modal
+      open={!!a && hidden !== a.id}
+      onClose={() => setHidden(a?.id)}
+      title="承認待ち"
+      footer={
+        a && (
+          <>
+            <Button onClick={() => voice.decideApproval(a.id, "deny")}>拒否</Button>
+            <Button variant="primary" onClick={() => voice.decideApproval(a.id, "approve")}>
+              承認
+            </Button>
+          </>
+        )
+      }
+    >
+      {a && (
+        <div className="space-y-2 text-sm">
+          <p className="text-zinc-500">{a.agentName}</p>
+          <p className="font-medium [overflow-wrap:anywhere]">{a.label ?? a.tool}</p>
+          {a.detail && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{a.detail}</p>}
+          <p className="text-xs text-zinc-500">「承認」「はい」か「拒否」「いいえ」と声でも答えられます。</p>
+        </div>
+      )}
+    </Modal>
   );
 }
 

@@ -23,6 +23,9 @@ const MARKS: Record<NonNullable<ToolCallView["approval"]>["status"], string> = {
 /** 「AI に質問」を押したとき。会話の画面が、入力欄を質問用に切り替える */
 export const AskContext = createContext<((approval: ToolApproval) => void) | undefined>(undefined);
 
+/** 音声通話中かどうか。通話中は「今後も」を出さず、承認か拒否だけにする */
+export const InCallContext = createContext(false);
+
 const RESULT = { approve: "許可", deny: "拒否" } as const;
 
 /** 許可か拒否を選ぶ。キーだけで許可されないよう、最初にフォーカスしない */
@@ -34,7 +37,8 @@ function Decision({ approval }: { approval: ToolApproval }) {
   const [note, setNote] = useState<string>();
   /** 「今後」を押した後の、登録する内容の選択 */
   const [always, setAlways] = useState<{ decision: "approve" | "deny"; index: number }>();
-  const options = approval.remember ?? { allow: [], deny: [] };
+  const inCall = useContext(InCallContext);
+  const options = !inCall && approval.remember ? approval.remember : { allow: [], deny: [] };
 
   const decide = async (decision: "approve" | "deny", remember?: number) => {
     setBusy(decision);
@@ -107,7 +111,7 @@ function Decision({ approval }: { approval: ToolApproval }) {
             理由を添えて拒否
           </button>
         )}
-        {approval.remember && !options.allow.length && <span>条件で承認が必要になっているため、今後の許可は設定から変えてください</span>}
+        {!inCall && approval.remember && !options.allow.length && <span>条件で承認が必要になっているため、今後の許可は設定から変えてください</span>}
       </div>
     </div>
   );

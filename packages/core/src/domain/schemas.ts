@@ -170,6 +170,7 @@ export const voiceClientEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tts.playback_finished"), segmentId: z.number().int().min(0) }),
   z.object({ type: z.literal("input.mute"), muted: z.boolean() }),
   z.object({ type: z.literal("input.interrupt") }),
+  z.object({ type: z.literal("approval.decide"), approvalId: id, decision: z.enum(["approve", "deny"]) }),
   z.object({ type: z.literal("session.stop") }),
 ]);
 
