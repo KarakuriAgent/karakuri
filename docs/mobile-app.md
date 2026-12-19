@@ -1,0 +1,400 @@
+# 設計：モバイルアプリ
+
+状態：設計中。`packages/client` の切り出し（11 章の 1）は済み。2026-12-19
+
+## 1. 目的と範囲
+
+スマホで karakuri を、Web の画面ではなくアプリとして使えるようにする。アプリは Android の端末の上で動き、karakuri のサーバーには HTTP の API（と SSE・WebSocket）だけでつなぐ。Web の画面をブラウザや WebView で開いて使うものではない。
+
+音声アシスタントのアプリ（`apps/karakuri-voice-assistant-mobile`）とは別のアプリで、統合しない。
+
+最終的には、Web でできることをすべてアプリでもできるようにする。作る順番は 11 章。
+
+| | 作る | 作らない |
+|---|---|---|
+| 端末 | Android | iPhone（後で足せるようにだけしておく。9 章） |
+| 画面 | Web と同じものすべて：Bot の会話、チャット、承認と質問のカード、画像の添付、モデルと思考の深さの切り替え、設定の各画面、音声通話、プラグインの画面、MCP Apps | |
+| 通知 | FCM で届け、押すと会話を開く。端末ごとにオン・オフできる | 通知の上での許可・拒否 |
+| 端末の機能 | 共有メニューから karakuri に送る、ウィジェット、クイック設定のタイル | |
+| ログイン | IdP のログインのページだけ Custom Tabs で開き、端末用のトークンを受け取る | アプリの中でのパスワード入力 |
+
+## 2. 決めたこと
+
+- **Expo（React Native）で作る。** WebView に Web を表示するのではなく、画面はネイティブの部品で作る。React の書き方と、画面に依存しないコードを Web と共有できる。iPhone 版も同じコードから作れる
+- **Web は今の React のまま残す。** Web を Expo に寄せるかは、アプリの画面がそろってから、実物を比べて決める（8 章）
+- **流用できるものは流用する。** 通信、イベントの受け方、会話の状態、画面に依存しない処理は `packages/client` に移し、Web とアプリの両方で使う。書き直すのは見た目だけにする
+- **環境の違いはポートで閉じ込める。** サーバー側の `packages/core` と同じ考え方で、`packages/client` は「通信」「ログイン」「保存」「画面が見えているか」「通知の登録」などをポートとして受け取る。Web とアプリは、それぞれの実装を渡すだけにする（4 章）
+- **サーバーの API はそのまま使う。** 足すのは、アプリのログインと、FCM の通知の送り先だけ
+- **ログインは Bearer の個人用 API トークンにする。** 仕組みはすでにある（`krk_...`）。端末ごとに 1 つ発行し、設定画面のトークンの一覧から消せる（6 章）
+- **通知は FCM だけで送る。** iPhone 版を作るときも、FCM が APNs に中継できるので、送り先の種類は 1 つで済む（7 章）
+- **通知の中身は Google に読ませない。** Web Push と同じ扱いにするため、端末ごとの鍵で暗号化して送り、アプリで復号して表示する（7 章）
+- **画面はすべてアプリの中にネイティブで作る。** 外部のブラウザに飛ばす画面は作らない。例外は IdP のログインのページだけ（6 章）
+- **WebView は、中身が HTML のものだけに使う。** プラグインの画面と MCP Apps は、プラグインや MCP サーバーが用意した HTML なので、アプリの中の WebView で表示する（5 章）
+- **通知は端末ごとにオン・オフできる。** 既定はオフ。音声アシスタントのアプリで通知を受けているなら、こちらは要らないため（7 章）
+- **システムプロンプトも道具も変えない。** モデルはアプリを知らない
+
+## 3. 全体の構成
+
+```text
+packages/
+  client/        Web とアプリで共有するクライアント（新規）
+    src/         通信・イベント・状態・画面に依存しない処理。React にも依存しない
+    src/react/   React のフックと状態（DOM に依存しない）。@karakuri/client/react
+  push-fcm/      端末への通知（FCM）。PushSender の実装（新規）
+apps/
+  web/           今の Web。packages/client を使うように変える。見た目は変えない
+  mobile/        アプリ（Expo + Expo Router）。packages/client と、自分の見た目とポートの実装
+```
+
+依存の向きは一方向にする。
+
+```text
+apps/web ─┐
+          ├→ @karakuri/client/react → @karakuri/client → @karakuri/core/types
+apps/mobile ┘
+```
+
+- `packages/client` が `@karakuri/core` から使うのは、型と、ブラウザでも動く `@karakuri/core/types` の値（`MAIN_GROUP_ID`・思考の深さの関数など）だけ。サーバー用のコードがアプリに入らないようにするため
+- `packages/client` の中では `document`・`window`・`localStorage`・`navigator`・`location` に触らない。触る必要があるものは、すべてポートを通す
+- `@karakuri/client` は React にも依存しない。React の部分は `@karakuri/client/react` に分ける
+
+### 何をどこに移すか
+
+| 今の場所（`apps/web/src`） | 移す先 | 変えること |
+|---|---|---|
+| `lib/api.ts` | `client/src/api.ts` | `fetch` と認証とログインへの移動を、ポートから受け取る（4 章） |
+| `lib/api.ts` の `parseSSE`・`streamRequest` | `client/src/sse.ts` | そのまま |
+| `lib/store.tsx` のイベントのつなぎ直し | `client/src/events.ts` | React から切り離し、つなぎ直しの決まりをクラスにまとめる |
+| `lib/store.tsx` の承認・質問・Bot の状態の更新 | `client/src/state.ts` | 純粋関数（状態とイベントから、次の状態）にする |
+| `lib/store.tsx` の残り | `client/src/react/AppProvider.tsx` | トーストの表示を外し、`toast` はポートで受け取る |
+| `chat/useRunView.ts`・`chat/useChat.ts`・`bots/useBotChat.ts`・`chat/toolCalls.ts` | `client/src/react/` | 画面が見えているかの判定をポートに替える |
+| `lib/attention.ts` | `client/src/attention.ts` | 「見えているか」「最後の操作」をポートから受け取る |
+| `lib/modelOverride.ts`・`lib/thinking.ts`・`lib/schedule.ts`・`lib/policy.ts`・`lib/skill.ts` | `client/src/` | そのまま（画面に依存しない） |
+| `lib/avatar.ts` の `accentOf` | `client/src/avatar.ts` | そのまま。画像から色を取る部分は、Web の実装に残す |
+| `lib/router.ts` の `parseRoute` | `client/src/routes.ts` | URL の決まりだけを共有する。画面の切り替えはそれぞれで |
+| `lib/push.ts` | Web に残す | 共有するのは、通知の登録のポートの形だけ |
+| `lib/plugin-bridge.ts`・`components/PluginFrame.tsx` と MCP Apps のやりとり | `client/src/bridge.ts` | 画面とのメッセージの決まりだけを移す。iframe と WebView の送り口・受け口は、それぞれに残す |
+| `chat/useVoiceCall.ts` | `client/src/react/useVoiceCall.ts` | 音声の取り込みと再生、WebSocket の作り方をポートに替える |
+
+ブリッジと `useVoiceCall` は段階 3 で移す。それ以外は移し済み。Web の側では、ポートの実装を `apps/web/src/platform/` に置き、`lib/api.ts` は `createApi` に Web の通信と認証を渡して `api` を作るだけになった。
+
+## 4. ポート（差し替えポイント）
+
+`packages/client` は、次のポートをまとめた `ClientPlatform` を受け取って動く。
+
+```ts
+// 今の ClientPlatform は、使う分だけ（PushRegistrar は refresh だけ、AudioPort と openSocket はまだない）。
+// 下は、すべての段階を作り終えたときの形
+interface ClientPlatform {
+  http: HttpPort;
+  auth: AuthPort;
+  storage: KeyValueStore;
+  presence: PresencePort;
+  network: NetworkPort;
+  push: PushRegistrar;
+  audio: AudioPort;
+  /** WebSocket を開く。アプリは Authorization を付ける */
+  openSocket(path: string): Promise<WebSocket>;
+  navigate(path: string): void;
+  toast(text: string, kind?: "info" | "error" | "success"): void;
+}
+
+/** 通信。SSE のため、応答の本文を読みながら受け取れること */
+interface HttpPort {
+  baseUrl: string;              // Web は ""（同じ場所）。アプリはサーバーの URL
+  fetch(url: string, init: RequestInit): Promise<Response>;
+  /** Web は "same-origin"（Cookie）。アプリは "omit" */
+  credentials: RequestCredentials;
+}
+
+interface AuthPort {
+  /** 毎回付けるヘッダー。Web は空。アプリは Authorization: Bearer krk_... */
+  headers(): Promise<Record<string, string>>;
+  /** 401 のとき。Web はログイン画面へ移る。アプリはトークンを消してログイン画面を出す */
+  unauthorized(): void;
+}
+
+/** 小さな値の保存。秘密の値は secure に置く */
+interface KeyValueStore {
+  get(key: string, o?: { secure?: boolean }): Promise<string | undefined>;
+  set(key: string, value: string, o?: { secure?: boolean }): Promise<void>;
+  delete(key: string, o?: { secure?: boolean }): Promise<void>;
+}
+
+/** 見ているか。通知を止める判断（docs/notifications.md の 5 章）に使う */
+interface PresencePort {
+  visible(): boolean;
+  /** 最後に操作した時刻 */
+  lastInputAt(): number;
+  onVisibleChange(fn: (visible: boolean) => void): () => void;
+}
+
+interface NetworkPort {
+  /** つながり直したとき。イベントのつなぎ直しを早める */
+  onOnline(fn: () => void): () => void;
+}
+
+/** この端末で通知を受け取る */
+interface PushRegistrar {
+  support(): Promise<"ok" | "unsupported" | "denied" | (string & {})>;
+  /** 押した操作の中で呼ぶ（許可を求めるため） */
+  enable(): Promise<void>;
+  disable(): Promise<void>;
+  /** 開くたびに、登録が生きているか確かめて直す。伝える文があれば返す */
+  refresh(): Promise<string | undefined>;
+  /** 通知を押して開く会話 */
+  onOpen(fn: (path: string) => void): () => void;
+  /** 会話を開いたら、その会話の通知を消す */
+  clear(path: string): Promise<void>;
+}
+
+/** 音声通話のマイクとスピーカー。形は WS /v1/voice に合わせる（docs/voice.md） */
+interface AudioPort {
+  /** エコー除去つきで取り込み、決まった長さの PCM ごとに渡す */
+  startCapture(onPcm: (pcm: Int16Array) => void): Promise<{ sampleRate: number; stop(): void }>;
+  /** 届いた順に、途切れずに再生する */
+  play(pcm: Int16Array, sampleRate: number): void;
+  /** 再生待ちを捨てる（tts.clear） */
+  clear(): void;
+}
+```
+
+| ポート | Web の実装 | アプリの実装 |
+|---|---|---|
+| `HttpPort` | ブラウザの `fetch` | `expo/fetch`（本文を読みながら受け取れる） |
+| `AuthPort` | Cookie。401 で `/auth/login` へ | 端末用トークン。401 でログイン画面へ |
+| `KeyValueStore` | `localStorage`（secure は使わない） | `expo-secure-store`（secure）と `AsyncStorage` |
+| `PresencePort` | `visibilitychange` と、入力のイベント | `AppState` と、画面に触れたとき |
+| `NetworkPort` | `window` の `online` | `@react-native-community/netinfo` |
+| `PushRegistrar` | 今の `lib/push.ts`（Web Push） | `expo-notifications` と FCM（7 章） |
+| `AudioPort` | 今の `useVoiceCall` の Web Audio の部分 | 音声のライブラリか自作モジュール（10 章） |
+| `openSocket` | ブラウザの `WebSocket`（Cookie） | `WebSocket` に `Authorization: Bearer` を付ける |
+| `navigate` | 今の `lib/router.ts` | Expo Router の `router.push` |
+| `toast` | 今のトースト | アプリのトースト |
+
+- ポートの実装は、Web は `apps/web/src/platform/`、アプリは `apps/mobile/src/platform/` に置く。ほかの場所からブラウザや端末の機能に直接触らない
+- テストでは、`packages/client` に偽のポートを渡す。サーバーのテストの `store-memory` と同じ役割
+
+## 5. アプリの画面
+
+### 画面の構成と URL
+
+Expo Router を使い、**URL を Web と同じにする**。通知の `path` をそのまま開けて、後で Web に出力したときもリンクが変わらない。
+
+| URL | 画面 | 段階（11 章） |
+|---|---|---|
+| `/login` | サーバーの URL の入力とログイン（アプリだけの画面） | 1 |
+| `/` | メインの Bot の会話（なければ、メインの Bot の設定を促す） | 1 |
+| `/b/<id>` | Bot の会話 | 1 |
+| `/c/<id>`・`/new` | チャット | 1 |
+| `/settings/general` | 一般（この端末の通知、ログアウト、トークン、タイムゾーンなど） | 1（端末の分）、2（残り） |
+| `/settings/<tab>` | 提供元・モデル・道具・スキル・エージェント・予定・記憶・プラグイン・音声 | 2 |
+| `/settings/plugin/<id>` | プラグインの設定タブ（WebView） | 3 |
+| `/p/<plugin>/<page>` | プラグインの画面（WebView） | 3 |
+
+- 一覧（グループ、Bot、チャットの履歴）は引き出しのメニューにする。Web の左メニューと同じ並び
+- 幅の広い端末（タブレットや、後で Web に出したとき）では、一覧と会話を横に並べる。スマホの縦長の画面だけを前提にしない
+- Bot のパネル（予定、中期記憶、裏の処理、購読）も、Web と同じく Bot の会話から開けるようにする（段階 2）
+
+### 設定の画面
+
+- Web の設定のタブを、すべてアプリの画面として作る。中身の読み書きは `api` をそのまま使う
+- 入力の決まり（予定の入力欄の変換、道具の許可の条件の整理など）は、すでに `packages/client` に移した純粋関数を使い、Web と食い違わないようにする
+- ファイルを選ぶもの（スキルのフォルダ、プラグインの ZIP、Bot のアイコン）は `expo-document-picker` と `expo-image-picker` を使う
+- 長い文の編集（スキルの `SKILL.md` など）は、普通の複数行の入力欄で始める
+
+### 会話の画面
+
+- 中身は Web と同じフック（`useBotChat`・`useChat`）を使う。違うのは見た目だけ
+- Markdown は React Native 用のライブラリで表示する（10 章で選ぶ）。Web の `react-markdown` と表示が大きくずれないよう、使う記法（表、コード、リンク）を Web に合わせる
+- 道具のカード、承認と質問のカード、モデルと思考の深さの切り替えも、Web と同じ情報を出す。承認は、Web と同じく会話のカードで決める
+- 画像の添付は `expo-image-picker` で選び、今の API と同じ形（`{ mimeType, data }`）で送る
+
+### プラグインの画面と MCP Apps
+
+プラグインの画面は、HTML と「部品」の 2 本立てにする。MCP Apps は MCP の標準で中身が HTML と決まっていて、外部の MCP サーバーは変えられないので、HTML だけ。
+
+#### 部品で作る画面（新しく足す）
+
+- プラグインが、画面の部品を JSON で返す。部品は karakuri が決めた範囲（文字、Markdown、一覧、カード、表、ボタン、入力欄、切り替え、画像など）に限る。入力欄は、今のプラグインの設定フォーム（`PluginSettingField`）の形を使う
+- Web とアプリは、同じ JSON をそれぞれのネイティブの部品で描く。部品の型と、押したときの処理は `plugin-sdk` と `packages/client` で共有し、描く部分だけを別々に作る
+- プラグインが React Native のコードを持ち込む方式は取らない。アプリの中でネイティブのコードを後から読み込めず、プラグインを入れるたびにアプリの作り直しになるため
+- 向くもの：設定のフォーム、状態の一覧やダッシュボード、ボタンでの操作、定期的に変わる表示。向かないもの（HTML のまま）：VNC・地図・お絵描きのように自由に描くもの、ドラッグ操作の多い画面、1 秒に何度も変わる表示
+- 部品の形式は自分で一から決める前に、Slack の Block Kit、Adaptive Cards、A2UI など、同じ考え方の既存の形式を比べ、寄せるかそのまま使うかを決める（10 章）
+- 同じ部品を、道具の結果のカードや会話の中の小さな画面にも使えるようにしておく
+
+| | 足すもの |
+|---|---|
+| サーバー | `GET /v1/plugins/:id/ui/:page`（部品の JSON）、`POST` で同じ場所（操作を送り、新しい JSON を受け取る）、`/v1/events` に「画面が変わった」、マニフェストの `ui.pages` に種類（HTML か部品か）の印 |
+| `plugin-sdk` | 部品の型と、ページを登録する口（表示するとき・押されたときの処理） |
+| Web | 部品を描く部品。プラグインのページと設定タブで、HTML か部品かで出し分ける（今の iframe はそのまま） |
+| アプリ | 部品を描く部品 |
+
+- 既存のプラグインは直さなくてよい。HTML の画面はそのまま動き、アプリでは WebView で出す。部品に移すのは、アプリでもネイティブで出したいものだけ、移したくなったときに
+
+#### HTML の画面と MCP Apps
+
+- 中身が HTML なので、アプリの中の WebView（`react-native-webview`）で表示する。外部のブラウザには飛ばさない
+- 今の仕組みでも、プラグインの HTML は直接サーバーを呼ばず、親の画面（ブリッジ）を通して自分の API と WebSocket を使っている。アプリでは、この親の役目をアプリが担い、API と WebSocket は Bearer で代わりに呼ぶ。プラグインの HTML は今のまま動く
+- Web の `PluginFrame`・`plugin-bridge.ts` と MCP Apps のカードは、iframe と `postMessage` で画面とやりとりしている。アプリでは、同じ形のメッセージを WebView の `postMessage` と `onMessage` に通す。やりとりの形（ブリッジの決まり）は `packages/client` に移して共有し、Web の iframe とアプリの WebView は、送り口と受け口だけを差し替える
+- WebView 自身にログインが要るのは、HTML・JS・CSS などのファイルの読み込みだけ。WebView の中の読み込みにはヘッダーを付けられないので、期限の短い使い捨ての URL（か Cookie）を発行する方法を、段階 3 で決める（10 章）
+- WebView の中から、karakuri のサーバー以外のページへ移ろうとしたら止める
+
+### 音声通話
+
+- Web と同じ `WS /v1/voice` を使う。プロトコルは変えない（`docs/voice.md`）
+- Bearer の端末用トークンで、WebSocket の接続に `Authorization` を付ける
+- 音声の取り込みと再生（PCM）は端末の機能なので、ポート（`AudioPort`）にして、Web の Web Audio とアプリの実装を差し替える。会話の状態や字幕、承認の扱いは `useVoiceCall` の中身を `packages/client` に移して共有する
+- Even G2 やイヤホンのボタンなど、音声アシスタントのアプリにある機能は持ち込まない
+
+### 見た目の部品
+
+- ボタン・入力欄・カード・トーストなどの部品は `apps/mobile/src/ui/` にまとめ、画面はそれを組み合わせて作る。後で Web に出すときや、見た目を変えるときに、直す場所を 1 か所にするため
+- 色は Web と同じ考え方にする（Bot のアイコンの色を吹き出しに使う、ライトとダークの両方）
+
+### アプリが裏にあるとき
+
+- 全体のイベント（`/v1/events`）は、アプリが表にある間だけつなぐ。裏に回ったら切り、表に戻ったらつなぎ直して、最新の状態を読み直す（Web の「つなぎ直したら読み直す」と同じ決まり）
+- 裏にある間の知らせは、通知だけで受け取る
+
+### 共有メニュー
+
+- ほかのアプリの「共有」から、文字・URL・画像を karakuri に送れるようにする
+- 送り先は、メインの Bot（既定）か、選んだ Bot。送る前に一言添えられる
+
+### ウィジェットとクイック設定のタイル
+
+- ホーム画面のウィジェット：メインの Bot に話しかける入口と、承認待ち・新着の有無を出す
+- クイック設定のタイル：押すとメインの Bot の入力欄が開く
+- どちらも Android の仕組みなので、Expo の自作モジュール（Kotlin）で作る。表示する中身は、アプリが表にある間とログイン時に保存したものを使い、ウィジェットから直接サーバーにつなぎ続けることはしない
+
+## 6. ログイン
+
+```
+アプリ                       Custom Tabs（IdP のページだけ）  サーバー
+サーバーの URL を入力
+verifier を作る ───────────→ /auth/app/start?challenge=…&label=…
+                             いつもの OIDC ログイン ─────────→ ログインを確かめる
+                             「この端末を登録しますか」に OK
+                ←─────────── karakuri://auth?code=…
+POST /auth/app/token { code, verifier } ──────────────────────→ code と verifier を確かめ、端末用トークンを発行
+トークンを secure に保存     ←──────────────────────────────── { token }
+```
+
+- Custom Tabs を使うのは、IdP（Google など）のログインのページだけ。多くの IdP は、アプリの中の WebView でのログインを禁止しているため。済んだらすぐアプリに戻る
+- **サーバーに足すもの**：`GET /auth/app/start`、`POST /auth/app/token`、`DELETE /v1/tokens/current`（ログアウトで自分のトークンを消す）
+- 発行するのは、今の個人用 API トークン（`krk_...`）と同じもの。ラベルは端末の名前（「Pixel 9」など）にする。設定画面のトークンの一覧に出て、そこから消せば、その端末はログアウトする
+- **`code` を横取りされても使えないようにする。** 戻り先の `karakuri://` は、ほかのアプリも名乗れる。`verifier` を知っているアプリだけがトークンに交換できる（PKCE と同じ考え方）。`code` は 1 回限りで、1 分で期限が切れる
+- **確認の画面を必ず出す。** 細工したリンクを踏ませただけで、トークンが発行されないようにするため
+- 戻り先は `karakuri://auth` だけを受け付ける。ほかの URL へは戻さない
+- 開発中の確かめ用に、設定画面で発行したトークンを貼り付けてログインする入口も残す
+- サーバーの URL は普通の保存先に、トークンは secure の保存先に置く
+
+## 7. 通知
+
+`docs/notifications.md` の 11 章の設計どおり、何をいつ送るかはそのままにして、届け方だけを足す。
+
+| | そのまま使う | 足す |
+|---|---|---|
+| サーバー | `NotificationService`（条件、5 秒待ち、「見た」、文面）、端末の一覧、API | `PushDevice.target` の `kind: "fcm"`、`packages/push-fcm` の `PushSender` |
+| アプリ | `path` で会話を開く | FCM の受信、復号、表示 |
+
+```ts
+// PushDevice.target に足す
+{
+  kind: "fcm";
+  token: string;   // FCM の登録トークン
+  key: string;     // 端末が作った AES-256-GCM の鍵。SecretStore に暗号化して置く
+}
+```
+
+### オン・オフ
+
+- **既定はオフ。** ログインした直後には登録しない。音声アシスタントのアプリで通知を受けている人には、こちらは要らないため
+- 設定の「一般」の「この端末の通知」で、オンにすると許可を求めて端末を登録し、オフにすると登録を消す（今の `PushRegistrar` の `enable`・`disable`）
+- 最初にログインしたとき、通知をオンにするかを 1 度だけ尋ねる。断ってもあとで設定から変えられる
+- 登録の一覧はサーバーにあるので、ほかの端末（Web の設定画面）からも消せる。消されていたら、アプリは次に開いたときにオフに戻し、その旨を伝える（Web と同じ）
+- Bot ごとのオン・オフ（`notify`）は、今までどおり Bot の設定で選ぶ。端末のオン・オフとは別
+
+### 中身の扱い
+
+- **中身は暗号化して、データだけのメッセージで送る。** `PushMessage`（見出し、本文、`path`、`tag`）を、端末の鍵で AES-256-GCM で暗号化し、FCM の `data` に入れる。Google に伝わるのは、送った時刻と宛先の端末だけで、Web Push と同じになる
+- アプリは受け取ったら復号し、`expo-notifications` で通知を出す。同じ `tag` の通知は置き換える
+- 鍵は登録のたびにアプリで作り、TLS の上で登録の API に送る
+- 送信の結果は、今の `PushSender` の結果の形（`ok`・`gone`・`retry`・`failed`）に合わせる。FCM が「登録が無効」と返したら `gone`
+- FCM の鍵は、自分の Firebase プロジェクトのサービスアカウントをサーバーに置く（場所は環境変数で指定）。アプリのビルドには、同じプロジェクトの `google-services.json` を使う。利用者は本人だけなので、中継のサーバーは作らない
+- 押したら `path` の会話を開く。会話を開いたら、その会話の通知を消す（Web と同じ）
+- 同じ端末で Web 版の通知もオンにしていると 2 通届く。アプリで通知をオンにしたときに、Web 版をオフにするよう案内する
+- 通知の上での許可・拒否はさせない（Web と同じ理由）
+
+## 8. 後で Web を Expo に寄せられるようにするための決まり
+
+いまは Web を置き換えないが、後で寄せる道を閉ざさないよう、アプリは次の決まりで作る。
+
+- **URL を Web と同じにする。** Expo Router のファイルの置き方を、今の Web の URL（`/b/<id>`・`/c/<id>` など）に合わせる
+- **端末でしか使えない機能は、ポートかファイルの分け方で閉じ込める。** 通知・共有メニュー・保存先などは `src/platform/` の実装か、`*.native.ts` と `*.web.ts` に分けたファイルに置く。画面のコードから `expo-notifications` などを直接呼ばない
+- **スマホの縦長の画面だけを前提にしない。** 幅に応じて、一覧と会話を横に並べられる作りにする。キーボードでの操作（Enter で送るなど）も、Web で必要になる分は考えておく
+- **ロジックは `packages/client` に置く。** アプリの中だけに、通信や状態の決まりを書かない。アプリで足したくなったら、まず `packages/client` に置けないか考える
+- **ライブラリは、Web でも動くものを優先する。** 同じくらいの候補があれば、react-native-web で動く方を選ぶ
+- **見た目の部品は `src/ui/` にまとめる。** 画面から直接、細かいスタイルを書き散らさない
+
+寄せるかどうかは、アプリの画面がそろった時点で、Expo の Web 出力と今の Web を、次の点で比べて決める。
+
+- 文字の選択とコピー、Markdown の表示、PC の広い画面での見やすさ
+- 最初の表示の速さ
+- Web だけの機能（設定の画面、プラグインの画面、MCP Apps、音声通話、Web Push）の移しやすさ
+
+## 9. iPhone 版を作るとき
+
+- 画面とロジックはそのまま使う
+- 通知は FCM のまま、Firebase に APNs の鍵を登録する。Apple Developer Program の登録が要る
+- iPhone では、データだけの通知は確実には届かない。暗号化した中身は、通知を表示する前に書き換える仕組み（Notification Service Extension）で復号する
+- ログインの戻り先は、同じ `karakuri://auth` を使う
+
+## 10. 試して確かめること
+
+作り始める前、または最初に確かめる。結果はこの章に書き足す。
+
+- `expo/fetch` で SSE（`/v1/events` と実行ごとのイベント）を、届いた順に少しずつ受け取れるか。開発用のビルドとリリースビルドの両方で
+- pnpm のワークスペースのまま、Metro が `packages/client` と `packages/core` の型を解決できるか。だめなら `apps/mobile` だけ設定を足す
+- AES-256-GCM の復号を、アプリが裏にある間の FCM の受信の処理の中でできるか。使うライブラリ
+- Markdown の表示に使うライブラリ（表、コード、リンク、Web との見た目の差）
+- 共有メニューから受け取るのに使うライブラリ
+- WebView に読み込むプラグインの画面と MCP Apps のファイルの認証。期限の短い使い捨ての URL か、WebView にだけ渡す Cookie か
+- 部品で作る画面の形式。Block Kit・Adaptive Cards・A2UI などを比べ、React Native で描く部品が揃っているか、自分で決めた方がよいか
+- 音声通話で、PCM の取り込み（エコー除去つき）と、途切れない再生ができるライブラリ。だめなら自作モジュール（Kotlin）にする
+
+## 11. 作る順番
+
+全部作る。段階ごとに、使える状態にしてから次へ進む。
+
+### 準備
+
+1. **`packages/client` を切り出す。** 3 章の表のとおりに移し、Web をそれを使うように変える。Web の動きは変えない。偽のポートでテストを書く
+2. **サーバーにアプリのログインを足す。** `/auth/app/*` と `DELETE /v1/tokens/current`。テストを書く
+
+### 段階 1：毎日使える最小限
+
+3. **`apps/mobile` を作る。** Expo Router、ログイン、メインの Bot の会話、引き出しのメニュー、Bot とチャットの会話、承認と質問のカード、画像の添付、モデルと思考の深さの切り替え
+4. **通知を足す。** `packages/push-fcm`、`kind: "fcm"`、アプリの受信と表示、設定の「この端末の通知」のオン・オフ
+5. **共有メニューを足す**
+
+### 段階 2：設定と Bot のパネル
+
+6. **設定の各画面。** 一般、提供元、モデル、エージェント、道具（許可の条件、MCP の接続と OAuth のログインを含む）、スキル、予定、記憶（中期・長期）、プラグイン（入れる・設定・ログ）、音声
+7. **Bot のパネル。** 予定、中期記憶、裏の処理、購読
+
+### 段階 3：プラグインの画面と音声
+
+8. **プラグインの画面と MCP Apps。** WebView と、iframe と共通のブリッジ。プラグインの設定タブも
+9. **部品で作る画面。** 形式を決め、サーバー・`plugin-sdk`・Web・アプリに足す
+10. **音声通話。** `AudioPort` と、`useVoiceCall` の共有
+
+### 段階 4：端末の機能
+
+11. **ウィジェットとクイック設定のタイル**
+
+### 後で
+
+- iPhone 版（9 章）
+- Expo の Web 出力と今の Web の比較（8 章）

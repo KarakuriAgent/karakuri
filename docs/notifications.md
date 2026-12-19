@@ -182,6 +182,8 @@ notify?: boolean;
 
 ## 11. 後でモバイルアプリを作るとき
 
+アプリの設計は [docs/mobile-app.md](mobile-app.md) の 7 章。FCM だけで送り（iPhone も FCM から APNs に中継する）、中身は端末の鍵で暗号化することにした。
+
 アプリでは、各プラットフォームの仕組みを使う（iOS は APNs、Android は FCM）。アプリの中の WebView では、Web Push に頼れないため。ホーム画面に追加した Web 版の分は、Web Push のまま残す。
 
 | | そのまま使う | 足す |
