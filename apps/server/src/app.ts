@@ -821,7 +821,7 @@ function mountWeb(app: Hono<{ Variables: AuthVariables }>, webDir: string, auth:
       },
     }),
   );
-  for (const f of ["favicon.svg", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "badge.png"]) app.get(`/${f}`, serveStatic({ root }));
+  for (const f of ["favicon.png", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "badge.png"]) app.get(`/${f}`, serveStatic({ root }));
   app.get("/sw.js", serveStatic({ root, onFound: (_p, c) => void c.header("Cache-Control", "no-cache") }));
   app.get("*", auth.pageMiddleware(), (c) => {
     c.header("Cache-Control", "no-store");

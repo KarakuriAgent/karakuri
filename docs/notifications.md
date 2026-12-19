@@ -116,7 +116,7 @@ notify?: boolean;
 
 ## 6. 画面の側
 
-**ホーム画面に追加できるようにする**：`manifest.webmanifest`（`display: standalone`）、PNG のアイコン（180・192・512）、`sw.js` を足す。この 3 種類は、ログインなしで配信する（今は `/assets` と `favicon.svg` 以外がログイン画面に移ってしまう）。`sw.js` は `no-cache`。
+**ホーム画面に追加できるようにする**：`manifest.webmanifest`（`display: standalone`）、PNG のアイコン（180・192・512）、`sw.js` を足す。この 3 種類は、ログインなしで配信する（今は `/assets` と `favicon.png` 以外がログイン画面に移ってしまう）。`sw.js` は `no-cache`。
 
 **`sw.js` は通知だけを扱う。** 画面や API のキャッシュはしない。古い画面が残る問題を持ち込まないため。
 
