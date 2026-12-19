@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isPageChanged, isSafeImageUrl, refreshMs, type UiField } from "../src";
+import { fieldVisible, hasSettingsTab, formInitialValues, formMissing, formSubmitValues, isPageChanged, isSafeImageUrl, refreshMs, type UiField } from "../src";
 
 const fields: UiField[] = [
   { name: "mode", label: "方式", type: "select", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
@@ -38,6 +38,13 @@ describe("parts pages", () => {
     expect(formMissing(fields, { ...values, mode: "b" })).toBe(true);
     expect(formSubmitValues(fields, values)).toEqual({ mode: "a", tags: ["x"], on: true, n: 3 });
     expect(formSubmitValues(fields, { ...values, mode: "b", host: "https://h", key: "s" })).toEqual({ mode: "b", host: "https://h", key: "s", tags: ["x"], on: true, n: 3 });
+  });
+
+  it("shows a settings tab for HTML with an entry, or for parts", () => {
+    expect(hasSettingsTab({})).toBe(false);
+    expect(hasSettingsTab({ ui: { pages: [], settingsTab: { label: "x" } } })).toBe(false);
+    expect(hasSettingsTab({ ui: { pages: [], settingsTab: { label: "x" } }, uiEntries: { pages: {}, settingsTab: "a.html" } })).toBe(true);
+    expect(hasSettingsTab({ ui: { pages: [], settingsTab: { label: "x", kind: "parts" } } })).toBe(true);
   });
 
   it("shows only https and data:image pictures", () => {

@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import { PLUGIN_API_VERSION, PLUGIN_CAPABILITIES, type PluginCapability, type PluginManifest } from "@karakuri/plugin-sdk";
+import { PLUGIN_API_VERSION, PLUGIN_CAPABILITIES, SETTINGS_PAGE_ID, type PluginCapability, type PluginManifest } from "@karakuri/plugin-sdk";
 
 export const MANIFEST_FILE = "karakuri-plugin.json";
 
@@ -36,22 +36,31 @@ const uiPageSchema = z
   .refine((p) => p.kind === "parts" || !!p.entry, { message: "HTML のページには entry を書いてください", path: ["entry"] })
   .refine((p) => p.kind !== "parts" || !p.entry, { message: "部品で作るページ（kind: \"parts\"）に entry は書けません", path: ["entry"] });
 
-const uiSettingsTabSchema = z.object({
-  label: z.string().trim().min(1).max(40),
-  entry: z.string().min(1).max(300),
-});
+const uiSettingsTabSchema = z
+  .object({
+    label: z.string().trim().min(1).max(40),
+    kind: z.enum(["html", "parts"]).optional(),
+    entry: z.string().min(1).max(300).optional(),
+  })
+  .refine((p) => p.kind === "parts" || !!p.entry, { message: "HTML の設定タブには entry を書いてください", path: ["entry"] })
+  .refine((p) => p.kind !== "parts" || !p.entry, { message: "部品で作る設定タブ（kind: \"parts\"）に entry は書けません", path: ["entry"] });
 
 const connectDomainSchema = z.string().regex(/^(https|wss):\/\/[a-z0-9.-]+(:\d{1,5})?$/i, "connectDomains は https:// または wss:// のオリジンで指定してください");
 
-const uiSchema = z.object({
-  pages: z
-    .array(uiPageSchema)
-    .max(20)
-    .refine((ps) => new Set(ps.map((p) => p.id)).size === ps.length, "ページ ID が重複しています")
-    .optional(),
-  settingsTab: uiSettingsTabSchema.optional(),
-  connectDomains: z.array(connectDomainSchema).max(20).optional(),
-});
+const uiSchema = z
+  .object({
+    pages: z
+      .array(uiPageSchema)
+      .max(20)
+      .refine((ps) => new Set(ps.map((p) => p.id)).size === ps.length, "ページ ID が重複しています")
+      .optional(),
+    settingsTab: uiSettingsTabSchema.optional(),
+    connectDomains: z.array(connectDomainSchema).max(20).optional(),
+  })
+  .refine((ui) => ui.settingsTab?.kind !== "parts" || !ui.pages?.some((p) => p.id === SETTINGS_PAGE_ID), {
+    message: `設定タブを部品で作るときは、ページ ID '${SETTINGS_PAGE_ID}' を使えません`,
+    path: ["pages"],
+  });
 
 export const pluginManifestSchema = z.object({
   id: z
@@ -179,7 +188,7 @@ export function readManifest(dir: string): { manifest: PluginManifest; entryPath
   const caps = [...new Set(m.capabilities)] as PluginCapability[];
   if (m.ui && caps.includes("ui")) {
     for (const p of m.ui.pages ?? []) if (p.entry) resolveInsideDir(dir, p.entry, { mustExist: true });
-    if (m.ui.settingsTab) resolveInsideDir(dir, m.ui.settingsTab.entry, { mustExist: true });
+    if (m.ui.settingsTab?.entry) resolveInsideDir(dir, m.ui.settingsTab.entry, { mustExist: true });
   }
   return { manifest: { ...m, capabilities: caps }, entryPath };
 }

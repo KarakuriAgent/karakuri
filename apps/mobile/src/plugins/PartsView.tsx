@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronRight } from "lucide-react-native";
-import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl, type UiActionRequest, type UiBlock, type UiField } from "@karakuri/client";
+import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl, type UiActionRequest, type UiBlock, type UiField, type UiPage } from "@karakuri/client";
 import { usePartsPage } from "@karakuri/client/react";
 import { Markdown } from "../ui/Markdown";
 import { Badge, Button, Card, Checkbox, confirmAsk, Field, H2, Hint, Input, ListInput, Select, Textarea, Txt } from "../ui/kit";
@@ -53,7 +53,18 @@ export function PartsView({ pluginId, pageId }: { pluginId: string; pageId: stri
   );
 }
 
-function Blocks({ blocks, act, busy }: { blocks: UiBlock[]; act: Act; busy: boolean }) {
+/** 道具の結果のカードの中に出す。押す部品（ボタン・フォーム）は出さず、切り替えは見るだけ */
+export function PartsBlocks({ page }: { page: UiPage }) {
+  return (
+    <View style={{ gap: 12 }}>
+      {page.title ? <H2 style={{ fontSize: 14 }}>{page.title}</H2> : null}
+      <Blocks blocks={page.blocks} busy={false} />
+    </View>
+  );
+}
+
+/** act がなければ、見るだけ */
+function Blocks({ blocks, act, busy }: { blocks: UiBlock[]; act?: Act; busy: boolean }) {
   return (
     <>
       {blocks.map((b, i) => (
@@ -63,7 +74,7 @@ function Blocks({ blocks, act, busy }: { blocks: UiBlock[]; act: Act; busy: bool
   );
 }
 
-function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolean }) {
+function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boolean }) {
   const t = useTheme();
   switch (b.type) {
     case "text":
@@ -85,9 +96,9 @@ function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolea
           {b.items.map((it, i) => (
             <Pressable
               key={i}
-              disabled={!it.action || busy}
-              onPress={() => it.action && void act({ action: it.action })}
-              style={({ pressed }) => [s.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: t.cardBorder }, pressed && it.action ? { backgroundColor: t.hover } : null]}
+              disabled={!it.action || !act || busy}
+              onPress={() => it.action && void act?.({ action: it.action })}
+              style={({ pressed }) => [s.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: t.cardBorder }, pressed && it.action && act ? { backgroundColor: t.hover } : null]}
             >
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: "500", color: t.text }}>
@@ -100,7 +111,7 @@ function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolea
                 ) : null}
               </View>
               {it.badge ? <Badge tone={it.badge.tone}>{it.badge.text}</Badge> : null}
-              {it.action ? <ChevronRight size={16} color={t.placeholder} /> : null}
+              {it.action && act ? <ChevronRight size={16} color={t.placeholder} /> : null}
             </Pressable>
           ))}
         </View>
@@ -142,6 +153,7 @@ function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolea
         </View>
       );
     case "buttons":
+      if (!act) return null;
       return (
         <View style={s.buttons}>
           {b.buttons.map((btn, i) => (
@@ -161,10 +173,11 @@ function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolea
         </View>
       );
     case "form":
+      if (!act) return null;
       // 画面が作り直されたら、入力も最初の値に戻す
       return <PartsForm key={`${b.id}:${JSON.stringify(b.values ?? {})}`} block={b} act={act} busy={busy} />;
     case "toggle":
-      return <Checkbox label={b.label} checked={b.value} disabled={busy} onChange={(v) => void act({ action: b.action, value: v })} />;
+      return <Checkbox label={b.label} checked={b.value} disabled={busy || !act} onChange={(v) => void act?.({ action: b.action, value: v })} />;
     case "divider":
       return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.cardBorder }} />;
     default:

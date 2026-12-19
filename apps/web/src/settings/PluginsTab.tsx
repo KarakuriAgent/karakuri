@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, ExternalLink, GitBranch, Power, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react";
+import { hasSettingsTab } from "@karakuri/client";
 import { api, type PluginInfoView, type PluginLogLine, type PluginSettingsView } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
@@ -403,7 +404,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {p.ui?.settingsTab && (
+          {hasSettingsTab(p) && (
             <Button size="sm" onClick={() => navigate(`/settings/plugin/${encodeURIComponent(p.id)}`)}>
               <ExternalLink className="size-3.5" /> 設定
             </Button>

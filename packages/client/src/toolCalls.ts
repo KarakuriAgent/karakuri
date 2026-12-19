@@ -15,6 +15,8 @@ export interface ToolCallView {
   fullOutputId?: string;
   /** サーバーが用意した画面 */
   appId?: string;
+  /** 部品で描く結果（押す部品は出さない） */
+  ui?: ToolResultPart["ui"];
   /** 道具が作ったファイル（生成した画像など） */
   files?: ToolResultPart["files"];
   /** 承認や禁止の印 */
@@ -25,11 +27,12 @@ export interface ToolCallView {
   question?: ToolQuestion;
 }
 
-const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "appId" | "files" | "approval"> => ({
+const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "appId" | "ui" | "files" | "approval"> => ({
   status: r.isError ? "error" : "done",
   content: r.content,
   fullOutputId: r.fullOutputId,
   appId: r.appId,
+  ui: r.ui,
   files: r.files,
   approval: r.approval,
 });

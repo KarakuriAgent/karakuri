@@ -21,6 +21,7 @@ import {
   type ToolDriver,
 } from "@karakuri/core";
 import {
+  SETTINGS_PAGE_ID,
   verifyHmacSha256,
   type KarakuriPlugin,
   type PluginAuthedRouter,
@@ -544,8 +545,13 @@ export class PluginManager {
       registerPage(pageId: string, handler: PluginPageHandler) {
         requireCap("ui");
         if (!handler || typeof handler.render !== "function") throw invalid("部品で作る画面には render() を渡してください");
-        const page = item.manifest?.ui?.pages?.find((p) => p.id === pageId);
-        if (!page || page.kind !== "parts") throw invalid(`マニフェストの ui.pages に、kind: "parts" のページ '${pageId}' がありません`);
+        const ui = item.manifest?.ui;
+        const parts = pageId === SETTINGS_PAGE_ID ? ui?.settingsTab?.kind === "parts" : ui?.pages?.find((p) => p.id === pageId)?.kind === "parts";
+        if (!parts) {
+          throw invalid(
+            pageId === SETTINGS_PAGE_ID ? `マニフェストの ui.settingsTab が kind: "parts" ではありません` : `マニフェストの ui.pages に、kind: "parts" のページ '${pageId}' がありません`,
+          );
+        }
         if (stagedPages.has(pageId)) throw invalid(`ページ '${pageId}' は既に登録されています`);
         stagedPages.set(pageId, handler);
       },
@@ -1125,13 +1131,15 @@ export class PluginManager {
     const ui = hasUi
       ? {
           pages: (i.manifest!.ui!.pages ?? []).map(({ id, label, icon, kind, placement }) => ({ id, label, ...(icon ? { icon } : {}), ...(kind === "parts" ? { kind } : {}), placement })),
-          ...(i.manifest!.ui!.settingsTab ? { settingsTab: { label: i.manifest!.ui!.settingsTab.label } } : {}),
+          ...(i.manifest!.ui!.settingsTab
+            ? { settingsTab: { label: i.manifest!.ui!.settingsTab.label, ...(i.manifest!.ui!.settingsTab.kind === "parts" ? { kind: "parts" as const } : {}) } }
+            : {}),
         }
       : undefined;
     const uiEntries = hasUi
       ? {
           pages: Object.fromEntries((i.manifest!.ui!.pages ?? []).flatMap((p) => (p.entry ? [[p.id, normalizeUiRelPath(p.entry)]] : []))),
-          ...(i.manifest!.ui!.settingsTab ? { settingsTab: normalizeUiRelPath(i.manifest!.ui!.settingsTab.entry) } : {}),
+          ...(i.manifest!.ui!.settingsTab?.entry ? { settingsTab: normalizeUiRelPath(i.manifest!.ui!.settingsTab.entry) } : {}),
         }
       : undefined;
     const settings = await this.readSettingsView(i);

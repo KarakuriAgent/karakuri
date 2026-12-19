@@ -5,7 +5,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { File as FsFile } from "expo-file-system";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { AlertTriangle, ChevronRight, ExternalLink, GitBranch, Power, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react-native";
-import type { PluginInfoView, PluginLogLine, PluginSettingsView } from "@karakuri/client";
+import { hasSettingsTab, type PluginInfoView, type PluginLogLine, type PluginSettingsView } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Badge, Button, Card, Checkbox, confirmAsk, Field, H2, Hint, Input, ListInput, mono, Select, Textarea, Txt, withoutBlankLines, type IconType, type Tone } from "../ui/kit";
 import { useTheme } from "../ui/theme";
@@ -437,7 +437,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
         </Button>
         <Button size="sm" variant="danger" icon={Trash2} accessibilityLabel="削除" onPress={() => void remove()} disabled={busy} />
       </View>
-      {p.ui?.settingsTab && p.uiEntries?.settingsTab && (
+      {hasSettingsTab(p) && (
         <View style={{ marginTop: 8 }}>
           <Button size="sm" icon={ExternalLink} onPress={() => router.push(`/settings/plugin/${encodeURIComponent(p.id)}`)}>
             設定

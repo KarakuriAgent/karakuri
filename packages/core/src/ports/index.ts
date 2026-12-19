@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────
 // ポート（差し替えポイント）。アダプタはこれらを実装する。
 // ─────────────────────────────────────────────────────────────
-import type { AppView, AppViewData,
+import type { AppView, AppViewData, UiPage,
   AgentProfile,
   ApprovalMark,
   ApprovalSummary,
@@ -113,6 +113,8 @@ export interface ToolResultMeta {
   fullOutputId?: string;
   /** サーバーが用意した画面の ID */
   appId?: string;
+  /** 部品で描く結果（そろえ済み） */
+  ui?: UiPage;
   /** 道具が作ったファイル */
   files?: ToolFileRef[];
   approval?: ApprovalMark;
@@ -158,6 +160,8 @@ export interface ToolResult {
   isError?: boolean;
   /** サーバーが用意した画面。モデルには渡さない */
   app?: AppViewData;
+  /** 部品で描く結果（docs/plugins.md の部品で作る画面と同じ形）。モデルには渡さず、道具のカードに出す。押す部品は出さない */
+  ui?: UiPage;
   /** ユーザーに見せるファイル（生成した画像など）。モデルには渡さず、保存した ID だけを伝える */
   files?: { name: string; mimeType: string; data: Uint8Array }[];
 }

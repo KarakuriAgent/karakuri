@@ -3,6 +3,8 @@ import { ArrowLeft, BookOpen, Bot, Brain, CalendarClock, Boxes, Mic, Plug, Puzzl
 import { backToChat, navigate, type SettingsTab } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
+import { hasSettingsTab, SETTINGS_PAGE_ID } from "@karakuri/client";
+import { PartsView } from "../components/PartsView";
 import { PluginFrame } from "../components/PluginFrame";
 import { GeneralTab } from "./GeneralTab";
 import { ProvidersTab } from "./ProvidersTab";
@@ -35,7 +37,7 @@ export function SettingsPage({ tab, pluginId }: { tab: SettingsTab; pluginId?: s
   const loginNeeded = toolProviders.some((p) => p.enabled && p.login?.state === "required");
   const pluginProblem = !!plugins.configError || plugins.plugins.some((p) => p.status === "failed" || p.status === "degraded");
   const voiceProblem = !!voiceStatus?.enabled && !voiceStatus.connected;
-  const pluginTabs = plugins.plugins.filter((p) => p.ui?.settingsTab && p.uiEntries?.settingsTab);
+  const pluginTabs = plugins.plugins.filter(hasSettingsTab);
   const activePlugin = tab === "plugin" && pluginId ? pluginTabs.find((p) => p.id === pluginId) : undefined;
   const current = tab !== "plugin" ? TABS.find((t) => t.id === tab) : undefined;
 
@@ -89,19 +91,23 @@ export function SettingsPage({ tab, pluginId }: { tab: SettingsTab; pluginId?: s
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto">
         {tab === "plugin" ? (
-          activePlugin && activePlugin.uiEntries?.settingsTab ? (
+          activePlugin ? (
             <div className="flex h-full flex-col">
               <div className="border-b border-zinc-200 px-4 py-4 sm:px-8 dark:border-zinc-800">
                 <h1 className="text-xl font-semibold tracking-tight">{activePlugin.ui!.settingsTab!.label}</h1>
                 <p className="mt-0.5 text-xs text-zinc-500">プラグイン：{activePlugin.name} (v{activePlugin.version})</p>
               </div>
               <div className="min-h-0 flex-1">
-                <PluginFrame
-                  pluginId={activePlugin.id}
-                  entryPath={activePlugin.uiEntries.settingsTab}
-                  title={activePlugin.ui!.settingsTab!.label}
-                  placement="settings"
-                />
+                {activePlugin.ui!.settingsTab!.kind === "parts" ? (
+                  <PartsView key={activePlugin.id} pluginId={activePlugin.id} pageId={SETTINGS_PAGE_ID} />
+                ) : (
+                  <PluginFrame
+                    pluginId={activePlugin.id}
+                    entryPath={activePlugin.uiEntries!.settingsTab!}
+                    title={activePlugin.ui!.settingsTab!.label}
+                    placement="settings"
+                  />
+                )}
               </div>
             </div>
           ) : (

@@ -112,8 +112,14 @@ export interface PluginPageHandler {
 
 export interface PluginUiSettingsTab {
   label: string;
-  entry: string;
+  /** html（既定）は entry の HTML を出す。parts は registerPage(SETTINGS_PAGE_ID, ...) の部品で描く */
+  kind?: "html" | "parts";
+  /** html のときだけ。parts には書かない */
+  entry?: string;
 }
+
+/** 部品で作る設定タブのページ ID。ui.pages では使えない */
+export const SETTINGS_PAGE_ID = "settings";
 
 export interface PluginUiManifest {
   pages?: PluginUiPage[];
@@ -305,7 +311,8 @@ export interface PluginContext {
   registerWebSocketProxy(resolve: PluginWebSocketResolver): void;
   /**
    * 部品で作る画面（/v1/plugins/:pluginId/ui/:pageId）。capabilities に "ui" が必要。
-   * マニフェストの ui.pages に、同じ id で kind: "parts" のページが要る
+   * マニフェストの ui.pages に、同じ id で kind: "parts" のページが要る。
+   * 設定タブを部品で作るときは、ui.settingsTab に kind: "parts" を書き、pageId に SETTINGS_PAGE_ID（"settings"）を渡す
    */
   registerPage(pageId: string, handler: PluginPageHandler): void;
   /** 部品で作る画面が変わったことを、開いている画面に知らせる（読み直させる） */
@@ -375,7 +382,7 @@ export interface PluginInfo {
   };
   ui?: {
     pages: { id: string; label: string; icon?: string; kind?: "parts"; placement: "sidebar" }[];
-    settingsTab?: { label: string };
+    settingsTab?: { label: string; kind?: "parts" };
   };
   settings?: PluginSettingsView;
 }

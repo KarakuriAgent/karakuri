@@ -1,6 +1,7 @@
 // 道具の呼び出しと結果を 1 枚のカードに
 import { Check, ChevronRight, Ellipsis, X } from "lucide-react-native";
 import { AppFrame } from "../plugins/AppFrame";
+import { PartsBlocks } from "../plugins/PartsView";
 import { useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { argsSummary, commandOf, showArgs, skillOf, type ToolCallView } from "@karakuri/client";
@@ -94,6 +95,11 @@ export function ToolCardView({ call }: { call: ToolCallView }) {
       {call.pending && <ApprovalCard approval={call.pending} />}
       {call.question && <QuestionCard question={call.question} />}
       {call.appId ? <AppFrame id={call.appId} /> : null}
+      {call.ui ? (
+        <View style={[s.ui, { borderColor: t.cardBorder }]}>
+          <PartsBlocks page={call.ui} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -103,4 +109,5 @@ const s = StyleSheet.create({
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
   mono: { fontFamily: "monospace", fontSize: 12.5, lineHeight: 18 },
   image: { width: "100%", aspectRatio: 1, borderRadius: 10 },
+  ui: { borderWidth: 1, borderRadius: 10, padding: 12 },
 });

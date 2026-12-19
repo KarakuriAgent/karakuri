@@ -19,6 +19,12 @@ describe("toolCallViews", () => {
     expect(v.has("r1")).toBe(false);
   });
 
+  it("carries the parts of a result to its card", () => {
+    const ui = { blocks: [{ type: "divider" }] };
+    const v = toolCallViews([user("u"), msg("a1", "assistant", [call("0")]), msg("r1", "tool", [{ ...result("0", "one"), ui }])], [], false);
+    expect(v.get("a1")![0]!.ui).toEqual(ui);
+  });
+
   it("shows live state only on the last response", () => {
     const ms = [user("u"), msg("a1", "assistant", [call("0")]), msg("a2", "assistant", [call("0"), call("1")])];
     const live = [{ callId: "0", name: "t", done: true, content: [{ type: "text", text: "x" }] } as any];

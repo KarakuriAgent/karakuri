@@ -103,6 +103,25 @@ describe("ToolRunner", () => {
     expect(got).toEqual([undefined, "y.png"]);
   });
 
+  it("keeps a parts result for the card only, cleaned, and never for failures", async () => {
+    const { runner } = make(32_768);
+    const ui = { title: "表", refreshSeconds: 10, blocks: [{ type: "stats", items: [{ label: "数", value: 3 }] }, { type: "nope" }] } as any;
+    const r = await runner.wrap(spec(async () => ({ ...text("結果"), ui }))).execute({}, ctx());
+    expect(r).not.toHaveProperty("ui");
+    expect(r.content).toEqual([{ type: "text", text: "結果" }, { type: "text", text: expect.stringContaining("画面の部品") }]);
+    expect(runner.resultMeta.get("c")?.ui).toEqual({ title: "表", blocks: [{ type: "stats", items: [{ label: "数", value: "3" }] }] });
+
+    await runner.wrap(spec(async () => ({ ...text("失敗"), isError: true, ui }))).execute({}, ctx({ callId: "e" }));
+    expect(runner.resultMeta.get("e")?.ui).toBeUndefined();
+    // 空になったもの、大きすぎるものは残さない
+    const empty = await runner.wrap(spec(async () => ({ ...text("x"), ui: { blocks: [{ type: "nope" }] } as any }))).execute({}, ctx({ callId: "x" }));
+    expect(empty.content).toHaveLength(1);
+    expect(runner.resultMeta.get("x")?.ui).toBeUndefined();
+    const big = { blocks: Array.from({ length: 50 }, () => ({ type: "text", text: "あ".repeat(10_000) })) };
+    await runner.wrap(spec(async () => ({ ...text("x"), ui: big as any }))).execute({}, ctx({ callId: "b" }));
+    expect(runner.resultMeta.get("b")?.ui).toBeUndefined();
+  });
+
   it("drops images that do not fit", async () => {
     const { runner } = make(32_768);
     const image = { type: "image" as const, mimeType: "image/png", data: "x" };

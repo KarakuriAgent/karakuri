@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { ChevronRight, Puzzle } from "lucide-react-native";
+import { hasSettingsTab } from "@karakuri/client";
 import { useApp } from "@karakuri/client/react";
 import { Page } from "../../src/settings/Page";
 import { TABS } from "../../src/settings/tabs";
@@ -18,7 +19,7 @@ export default function SettingsIndex() {
     tools: toolProviders.some((p) => p.enabled && p.login?.state === "required") ? "ログインが必要なものがあります" : undefined,
     plugins: plugins.configError || plugins.plugins.some((p) => p.status === "failed" || p.status === "degraded") ? "エラーのあるプラグインがあります" : undefined,
   };
-  const pluginTabs = plugins.plugins.filter((p) => p.ui?.settingsTab && p.uiEntries?.settingsTab);
+  const pluginTabs = plugins.plugins.filter(hasSettingsTab);
   return (
     <Page title="設定" fallback="/">
       <View style={[s.list, { borderColor: t.cardBorder }]}>

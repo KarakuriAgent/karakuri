@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl } from "@karakuri/client";
 import { usePartsPage } from "@karakuri/client/react";
-import type { UiActionRequest, UiBlock, UiField } from "../lib/api";
+import type { UiActionRequest, UiBlock, UiField, UiPage } from "../lib/api";
 import { Markdown } from "../chat/Messages";
 import { Badge, Button, Card, Checkbox, cx, Field, Input, ListInput, Select, Textarea } from "./ui";
 
@@ -38,7 +38,18 @@ export function PartsView({ pluginId, pageId }: { pluginId: string; pageId: stri
   );
 }
 
-function Blocks({ blocks, act, busy }: { blocks: UiBlock[]; act: Act; busy: boolean }) {
+/** 道具の結果のカードの中に出す。押す部品（ボタン・フォーム）は出さず、切り替えは見るだけ */
+export function PartsBlocks({ page }: { page: UiPage }) {
+  return (
+    <div className="space-y-3">
+      {page.title && <h3 className="text-sm font-semibold">{page.title}</h3>}
+      <Blocks blocks={page.blocks} busy={false} />
+    </div>
+  );
+}
+
+/** act がなければ、見るだけ */
+function Blocks({ blocks, act, busy }: { blocks: UiBlock[]; act?: Act; busy: boolean }) {
   return (
     <>
       {blocks.map((b, i) => (
@@ -48,7 +59,7 @@ function Blocks({ blocks, act, busy }: { blocks: UiBlock[]; act: Act; busy: bool
   );
 }
 
-function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolean }) {
+function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boolean }) {
   switch (b.type) {
     case "text":
       return (
@@ -76,10 +87,10 @@ function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolea
                   {it.subtitle && <div className="truncate text-xs text-zinc-500">{it.subtitle}</div>}
                 </div>
                 {it.badge && <Badge tone={it.badge.tone}>{it.badge.text}</Badge>}
-                {it.action && <ChevronRight className="size-4 shrink-0 text-zinc-400" />}
+                {it.action && act && <ChevronRight className="size-4 shrink-0 text-zinc-400" />}
               </>
             );
-            return it.action ? (
+            return it.action && act ? (
               <button
                 key={i}
                 className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left hover:bg-zinc-50 disabled:opacity-60 dark:hover:bg-zinc-800/60"
@@ -135,6 +146,7 @@ function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolea
         </div>
       );
     case "buttons":
+      if (!act) return null;
       return (
         <div className="flex flex-wrap gap-2">
           {b.buttons.map((btn, i) => (
@@ -151,10 +163,11 @@ function Block({ block: b, act, busy }: { block: UiBlock; act: Act; busy: boolea
         </div>
       );
     case "form":
+      if (!act) return null;
       // 画面が作り直されたら、入力も最初の値に戻す
       return <PartsForm key={`${b.id}:${JSON.stringify(b.values ?? {})}`} block={b} act={act} busy={busy} />;
     case "toggle":
-      return <Checkbox label={b.label} checked={b.value} disabled={busy} onChange={(v) => void act({ action: b.action, value: v })} />;
+      return <Checkbox label={b.label} checked={b.value} disabled={busy || !act} onChange={(v) => void act?.({ action: b.action, value: v })} />;
     case "divider":
       return <hr className="border-zinc-200 dark:border-zinc-800" />;
     default:

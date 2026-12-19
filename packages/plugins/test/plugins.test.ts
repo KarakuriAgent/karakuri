@@ -427,6 +427,44 @@ describe("PluginManager discovery, validation, isolation", () => {
     await pm.stopAll();
   });
 
+  it("lets the settings tab be a parts page under the id 'settings'", async () => {
+    const tab = (id: string, ui: Record<string, unknown>) =>
+      writePlugin(join(pluginsDir, id), { id, name: id, version: "1.0.0", apiVersion: 1, entry: "./index.mjs", capabilities: ["ui"], ui }, "export default { setup() {} };", { "ui/index.html": "<html></html>" });
+    tab("parts-tab", { settingsTab: { label: "設定", kind: "parts" } });
+    tab("parts-tab-entry", { settingsTab: { label: "設定", kind: "parts", entry: "./ui/index.html" } });
+    tab("html-tab-no-entry", { settingsTab: { label: "設定" } });
+    tab("clash", { settingsTab: { label: "設定", kind: "parts" }, pages: [{ id: "settings", label: "x", kind: "parts", placement: "sidebar" }] });
+    // HTML の設定タブなら、ページ ID 'settings' も使える
+    tab("html-ok", { settingsTab: { label: "設定", entry: "./ui/index.html" }, pages: [{ id: "settings", label: "x", kind: "parts", placement: "sidebar" }] });
+
+    const pm = new PluginManager({ pluginsDir, configPath, dataDir, logger: silent });
+    await pm.load();
+    const byId = Object.fromEntries((await pm.list()).plugins.map((p) => [p.id, p]));
+    expect(byId["parts-tab"]).toMatchObject({ status: "active", ui: { settingsTab: { label: "設定", kind: "parts" } }, uiEntries: { pages: {} } });
+    expect(byId["parts-tab"]?.uiEntries).not.toHaveProperty("settingsTab");
+    expect(byId["parts-tab-entry"]?.status).toBe("failed");
+    expect(byId["html-tab-no-entry"]?.status).toBe("failed");
+    expect(byId.clash?.status).toBe("failed");
+    expect(byId["html-ok"]).toMatchObject({ status: "active", ui: { settingsTab: { label: "設定" } }, uiEntries: { settingsTab: "ui/index.html" } });
+    await pm.stopAll();
+
+    const render = () => ({ blocks: [{ type: "text" as const, text: "設定" }] });
+    const inline = new PluginManager({
+      pluginsDir: join(root, "none"),
+      configPath,
+      dataDir,
+      logger: silent,
+      inline: [
+        { manifest: { id: "ok", name: "Ok", version: "1", apiVersion: 1, entry: "x.mjs", capabilities: ["ui"], ui: { settingsTab: { label: "設定", kind: "parts" } } }, plugin: { setup: (ctx) => ctx.registerPage("settings", { render }) } },
+        { manifest: { id: "html", name: "Html", version: "1", apiVersion: 1, entry: "x.mjs", capabilities: ["ui"], ui: { settingsTab: { label: "設定", entry: "x.html" } } }, plugin: { setup: (ctx) => ctx.registerPage("settings", { render }) } },
+      ],
+    });
+    await inline.load();
+    expect(await inline.renderPage("ok", "settings")).toEqual({ blocks: [{ type: "text", text: "設定" }] });
+    expect((await inline.list()).plugins.find((p) => p.id === "html")?.status).toBe("failed");
+    await inline.stopAll();
+  });
+
   it("verifies HMAC-SHA256 signatures with timing-safe comparison", () => {
     const secret = "top-secret";
     const body = '{"event":"moved"}';

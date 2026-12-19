@@ -223,7 +223,7 @@ Expo Router を使い、**URL を Web と同じにする**。通知の `path` �
 - プラグインが React Native のコードを持ち込む方式は取らない。アプリの中でネイティブのコードを後から読み込めず、プラグインを入れるたびにアプリの作り直しになるため
 - 向くもの：設定のフォーム、状態の一覧やダッシュボード、ボタンでの操作、定期的に変わる表示。向かないもの（HTML のまま）：VNC・地図・お絵描きのように自由に描くもの、ドラッグ操作の多い画面、1 秒に何度も変わる表示
 - 部品の形式は、Slack の Block Kit に寄せて karakuri で小さく決めた（10 章。部品の一覧は `docs/plugins.md` の 9 章）
-- 同じ部品を、道具の結果のカードや会話の中の小さな画面にも使えるようにしておく
+- 同じ部品を、プラグインの設定タブと、道具の結果のカード（見るだけ）にも使う
 
 | | 足すもの |
 |---|---|
@@ -370,14 +370,14 @@ POST /auth/native/token { code, code_verifier } ──────────�
 - **設定と Bot のパネルは、Web の部品を同じ名前で移した。** `apps/mobile/src/ui/kit.tsx` が Web の `components/ui.tsx` と同じ名前の部品（Button、Input、Select、Card、Modal など）を持ち、`src/settings/`・`src/bots/` は Web と同じファイル名・同じ props にした。見た目はまず Web に合わせ、アプリらしい形はあとで変える
 - **ファイルの取り込みは `expo-document-picker`、声の試し聞きは `expo-audio`、日時は `@react-native-community/datetimepicker`。** Android ではフォルダを選べないので、スキルは選んだファイルをフォルダの直下に置く。中にフォルダがあるスキルは Web で足す
 - **プラグインの画面は、サーバーの入れ物の画面（`/plugin-ui-host`）を WebView で開く。** アプリは Bearer で `POST /v1/plugins/:id/ui-ticket` から 1 回・1 分だけの券をもらい、`/plugin-ui-host?ticket=…` を開く。サーバーは券と引き換えに、そのプラグインの `/plugin-ui/<id>/` だけに効く Cookie（12 時間）を渡し、中に Web と同じ sandbox の iframe でプラグインの画面を開く。iframe とアプリの間の postMessage は入れ物の画面が中継し（ArrayBuffer は base64 にする）、API と WebSocket はアプリが Bearer で代わりに呼ぶ。決まりの中身（`createPluginBridge`）は `packages/client` に移し、Web の iframe と共有した
-- **MCP Apps は、画面の HTML を Bearer で読み、WebView の中の `srcdoc` の sandbox の iframe で動かす。** CSP は中身の先頭に meta で入れる。会話の入力欄に足す・次の発言に添える（`ui/message`・`ui/update-model-context`）は、まだアプリにない
+- **MCP Apps は、画面の HTML を Bearer で読み、WebView の中の `srcdoc` の sandbox の iframe で動かす。** CSP は中身の先頭に meta で入れる。会話の入力欄に足す・次の発言に添える（`ui/message`・`ui/update-model-context`）も Web と同じ
 - **共有メニューは `expo-share-intent` で受け取る。** 文字・URL・画像（複数可）を受け、`/share` の画面で送り先の Bot と一言を選んで送る。画像は長い辺を 1600px までに縮める（`expo-image-manipulator`。Bot のアイコンも同じ部品で 256px にする）
 - **通知は `expo-notifications` で受け取る。** FCM のデータだけのメッセージは、アプリが閉じていても `expo-task-manager` の裏の処理で受け取れる。そのため裏の処理は、画面より前（`apps/mobile/index.ts`）で登録する。開くのは `@noble/ciphers`（JS だけの AES-GCM）。同じ `tag` は通知の ID にして置き換える
 - **Firebase の設定（`google-services.json`）は、リポジトリに入れない。** CI では Secrets の `GOOGLE_SERVICES_JSON` から作り、なければ通知なしで作る。サーバーは `KARAKURI_FCM_SERVICE_ACCOUNT` があるときだけ FCM で送り、`GET /v1/push` の `kinds` に `fcm` を入れる。アプリはそれを見て、オンにできるかを決める
 - **日時は、端末の日付と時刻を選ぶ部品で入れる**（予定・中期記憶の期限。`src/ui/DateTimeField.tsx`）
 - **音声通話は `react-native-audio-api` で作った。** Web Audio と同じ形（AudioContext・AudioBuffer）なので、再生の順番の決め方や字幕・承認の扱いは `packages/client` の `useVoiceCall` を Web と共有し、端末ごとに違うのはマイク・再生・WebSocket のつなぎ方（`VoiceAudio`）だけにした。マイクは `AudioRecorder` の `voiceCommunication`（エコー除去つき）で 24 kHz・モノラルを受け、音の経路は通話用（`inCommunication`）でスピーカーから出す。WebSocket には React Native の 3 つ目の引数で `Authorization` を付ける。通話はアプリ全体で 1 つ持つので、画面を移っても切れない。通話の間は「通話中」の通知を出し、マイクのフォアグラウンドサービスにする（`RecordingNotificationManager`）。画面を消しても、ほかのアプリに移っても続き、通知から終了と消音ができる
 - **MCP のログインは、外のブラウザで開く。** 終わるとブラウザは Web の画面に戻るので、アプリでは結果のお知らせが出ない。アプリに戻ったときに設定を読み直して、ログインの状態を出し直す
-- **部品で作る画面は、Slack の Block Kit に寄せた karakuri の小さな形にした。** 型つきの部品（文字、Markdown、画像、カード、一覧、表、数値、ボタン、フォーム、切り替え、区切り）の平らな並びで、ボタンは `action` の名前だけを持ち、押すとプラグインが新しい画面を返す。Adaptive Cards（テンプレートと式）と A2UI（エージェントが画面を流し込む）は、要るものより大きいので使わなかった。どの部品も `kit.tsx` の部品と `Markdown` で描け、足したライブラリはない（`docs/plugins.md` の 9 章）
+- **部品で作る画面は、Slack の Block Kit に寄せた karakuri の小さな形にした。** 型つきの部品（文字、Markdown、画像、カード、一覧、表、数値、ボタン、フォーム、切り替え、区切り）の平らな並びで、ボタンは `action` の名前だけを持ち、押すとプラグインが新しい画面を返す。Adaptive Cards（テンプレートと式）と A2UI（エージェントが画面を流し込む）は、要るものより大きいので使わなかった。どの部品も `kit.tsx` の部品と `Markdown` で描け、足したライブラリはない。同じ部品で、プラグインの設定タブ（`kind: "parts"`）と、道具の結果のカード（`ToolResult.ui`。見るだけ）も描く（`docs/plugins.md` の 9 章）
 
 ### まだ確かめていないこと
 

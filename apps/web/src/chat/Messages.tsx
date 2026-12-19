@@ -11,6 +11,7 @@ import { AppView, ToolCard } from "./ToolCard";
 import { ToolFiles } from "./ToolFiles";
 import type { ToolCallView } from "@karakuri/client";
 import type { Draft } from "@karakuri/client";
+import { PartsBlocks } from "../components/PartsView";
 import { cx } from "../components/ui";
 
 type Part = ChatMessage["parts"][number];
@@ -189,6 +190,11 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
       <Fragment key={i}>
         <ToolCard call={c} />
         {c.appId && <AppView id={c.appId} />}
+        {c.ui && (
+          <div className="my-2 rounded-xl border border-zinc-200 p-3.5 dark:border-zinc-800">
+            <PartsBlocks page={c.ui} />
+          </div>
+        )}
         {c.files && c.files.length > 0 && <ToolFiles files={c.files} />}
         {c.name === "save_schedule" && c.status === "done" && c.content && <SavedSchedule result={textOf(c.content)} />}
       </Fragment>

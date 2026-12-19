@@ -82,7 +82,8 @@ export type PluginInfoView = {
   ui?: {
     /** kind: "parts" は部品で作る画面（uiEntries には載らない） */
     pages: { id: string; label: string; icon?: string; kind?: "parts"; placement: "sidebar" }[];
-    settingsTab?: { label: string };
+    /** kind: "parts" は部品で作る設定タブ（ページ ID は "settings"） */
+    settingsTab?: { label: string; kind?: "parts" };
   };
   uiEntries?: {
     /** HTML のページだけ */

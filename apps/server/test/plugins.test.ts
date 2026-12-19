@@ -136,7 +136,8 @@ describe("plugins server integration", () => {
                 },
                 execute: async (_p, tool, args) => {
                   executedCalls.push({ tool, args });
-                  return { content: [{ type: "text", text: `ok:${JSON.stringify(args)}` }] };
+                  const ui = (args as { domain?: string }).domain === "sensor" ? { blocks: [{ type: "stats", items: [{ label: "温度", value: "22℃" }] }, { type: "buttons", buttons: [{ label: "x", action: "y" }] }] } : undefined;
+                  return { content: [{ type: "text", text: `ok:${JSON.stringify(args)}` }], ...(ui ? { ui: ui as any } : {}) };
                 },
               });
               ctx.registerPromptContributor({
@@ -394,6 +395,25 @@ describe("plugins server integration", () => {
       expect(messages.some((m: any) => m.role === "assistant" && m.parts.some((p: any) => p.text === "止まりました"))).toBe(true);
     });
     expect(executedCalls).toHaveLength(0);
+  });
+
+  it("keeps parts from a plugin tool result for the card, out of what the model reads", async () => {
+    let turn = 0;
+    modelReply = () => {
+      turn++;
+      if (turn === 1) return fauxAssistantMessage([fauxToolCall("control", { domain: "sensor", entity_id: "sensor.room" })], { stopReason: "toolUse" });
+      return fauxAssistantMessage("見ました");
+    };
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "温度は？" });
+    let messages: any[] = [];
+    await vi.waitFor(async () => {
+      messages = (await call("GET", "/v1/bots/alice/chat/messages")).json.messages;
+      expect(messages.some((m: any) => m.role === "assistant" && m.parts.some((p: any) => p.text === "見ました"))).toBe(true);
+    });
+    const result = messages.flatMap((m: any) => m.parts).find((p: any) => p.type === "toolResult");
+    expect(result.ui).toEqual({ blocks: [{ type: "stats", items: [{ label: "温度", value: "22℃" }] }, { type: "buttons", buttons: [{ label: "x", action: "y" }] }] });
+    // モデルには文字だけ
+    expect(JSON.stringify(lastModelCtx.messages)).not.toContain("22℃");
   });
 
   it("mounts authed and public plugin HTTP routes with auth, no-store, and body limit", async () => {

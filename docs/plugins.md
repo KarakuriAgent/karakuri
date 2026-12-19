@@ -106,6 +106,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 | `capabilities` | 使う権限の配列（下の表）。空でもよい |
 | `ui` | `capabilities` に `"ui"` があるときだけ有効。`entry` はフォルダ内の相対パスのみ |
 | `ui.pages[].kind` | `"html"`（既定。`entry` の HTML を出す）か `"parts"`（部品で作る画面。`entry` は書かない。9 章） |
+| `ui.settingsTab.kind` | ページと同じ。`"parts"` のときはページ ID `settings` で中身を返す。そのときは `ui.pages` に ID `settings` を使えない |
 
 ### 権限（`capabilities`）一覧
 
@@ -182,6 +183,7 @@ export default definePlugin({
 - 既存の `ToolDriver`（[docs/tools.md](tools.md)・[docs/mcp.md の 12 章](mcp.md#12-core-と-api-の変更)）をそのまま登録できる。設定フォーム（`fields`）、秘密の暗号化保管（`SecretStore`）、OAuth ログイン（`login`）、引数検査と禁止（`assess`）、リソース変更の見張り（`watch`）、長い処理（`tasks`）、会話内画面（`apps`）、スキル同梱（`skills`）、ログ（`logs`）がすべてそのまま動く
 - `driver.kind` は `<pluginId>` または `<pluginId>:<name>` のみ許可する（例：`homeassistant`、`google:calendar`）。組み込みや他プラグインと衝突しない
 - `driver.system = true` はプラグインからは禁止する（削除できない組み込み道具専用）
+- 結果に `ui`（部品で作る画面と同じ形の `{ title?, blocks }`）を付けると、Web とアプリの道具のカードに部品で出す（9 章）
 - **OAuth コールバックの汎用化**：現在 `apps/server/src/app.ts` の `/oauth/callback` が `@karakuri/tools-mcp` の `LoginFailure` 型を直接 import している箇所を `@karakuri/core` に移す。これにより、`ToolDriver.login` を実装したプラグイン（#9 Google など）も同じ `/oauth/callback` をそのまま使える
 
 ### プロンプト（`ctx.registerPromptContributor(contributor)`、`prompts`）
@@ -407,7 +409,22 @@ ctx.pageChanged("status");
 - 本体は返った JSON をそろえてから画面に渡す。知らない部品や形の違う部品は捨てる。部品は入れ子も含めて 200 個、文字列は 10,000 文字、表の行と一覧の項目は 500 まで。`render` / `action` は 15 秒で打ち切る
 - プラグインが投げたエラーは、ふつうのエラーの答えになる（`KarakuriError` はその種類のまま、ほかは 502）
 - 型（`UiPage`・`UiBlock`・`UiActionRequest`・`UiActionResult`）は `@karakuri/plugin-sdk` から使える。描く側の共通の処理は `packages/client` の `usePartsPage` と `parts.ts`
-- 設定タブ（`ui.settingsTab`）は HTML のまま
+- 設定タブも部品で作れる。`ui.settingsTab` に `kind: "parts"` を書き（`entry` は書かない）、`ctx.registerPage("settings", ...)`（SDK の `SETTINGS_PAGE_ID`）で中身を返す。API も `/v1/plugins/:id/ui/settings` で同じ
+
+#### 道具の結果に添える部品
+
+道具の結果（`ToolResult`）に `ui: { title?, blocks }` を付けると、Web とアプリの道具のカードの下に部品で出す。プラグインの道具に限らず、どの道具でも使える。
+
+```ts
+execute: async () => ({
+  content: [{ type: "text", text: "室温は 22℃ です" }],
+  ui: { blocks: [{ type: "stats", items: [{ label: "室温", value: "22℃" }] }] },
+}),
+```
+
+- モデルが読むのは `content` の文字だけ。`ui` は渡さず、「画面の部品でもユーザーに見えている」という一文だけを結果の後ろに足す（MCP Apps の画面と同じ）
+- 本体（`ToolRunner`）が画面と同じ決まりでそろえ、結果のメッセージ（`toolResult` の `ui`）に残す。`refreshSeconds` と `toast` は捨てる。そろえた後の JSON が 20 万文字を超えるもの、部品が 1 つも残らないもの、エラーの結果のものは残さない
+- カードの中では見るだけ。ボタンとフォームは出さず、一覧の項目は押せず、切り替えは今の状態を出すだけ。操作が要るなら、部品で作るページに分ける
 
 ## 10. 画面と API
 

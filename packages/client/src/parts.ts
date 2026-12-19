@@ -1,6 +1,15 @@
 // 部品で作る画面（プラグインのページ）の、描き方によらない扱い。Web とアプリで同じにする
-import type { ServerEvent, UiField, UiPage } from "./api";
+import type { PluginInfoView, ServerEvent, UiField, UiPage } from "./api";
 import { withoutBlankLines } from "./form";
+
+/** 部品で作る設定タブのページ ID。plugin-sdk の SETTINGS_PAGE_ID と同じ */
+export const SETTINGS_PAGE_ID = "settings";
+
+/** 設定タブを出せるか。HTML なら入口のファイルが、部品なら印が要る */
+export function hasSettingsTab(p: Pick<PluginInfoView, "ui" | "uiEntries">): boolean {
+  const tab = p.ui?.settingsTab;
+  return !!tab && (tab.kind === "parts" || !!p.uiEntries?.settingsTab);
+}
 
 /** 読み直しの間隔の下限（秒）。サーバーと同じ */
 export const MIN_REFRESH_SECONDS = 5;

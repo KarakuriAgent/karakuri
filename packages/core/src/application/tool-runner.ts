@@ -2,6 +2,7 @@
 import type { ToolFileRef } from "../domain/types.js";
 import type { AppViewRepo, Clock, IdGenerator, Logger, ToolContext, ToolFileRepo, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
 import { stopwatch } from "../util/stopwatch.js";
+import { sanitizeUiPage } from "../util/ui-parts.js";
 import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
 import type { Interact, Interaction } from "./interactions.js";
 import type { GateCheck } from "./tool-gate.js";
@@ -23,6 +24,8 @@ const UPDATE_INTERVAL_MS = 1_000;
 /** 道具が作るファイルの上限。1 回の呼び出しにつき */
 const MAX_FILES = 4;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** 会話に残す、部品で描く結果の大きさ（JSON の文字数） */
+const MAX_UI_CHARS = 200_000;
 
 const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
@@ -99,7 +102,7 @@ export class ToolRunner {
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
-        return this.limit(await this.show(spec, await this.keep(result, ctx), ctx), ctx);
+        return this.limit(await this.show(spec, this.parts(await this.keep(result, ctx), ctx), ctx), ctx);
       },
     };
   }
@@ -142,6 +145,22 @@ export class ToolRunner {
     }
     if (refs.length) this.resultMeta.set(ctx.callId, { ...this.resultMeta.get(ctx.callId), files: refs });
     return { ...rest, content: [...rest.content, { type: "text", text: notes.join("\n") }] };
+  }
+
+  /** 部品で描く結果をそろえて、結果の印に残す。大きすぎれば捨てる */
+  private parts(r: ToolResult, ctx: ToolContext): ToolResult {
+    const { ui, ...rest } = r;
+    if (!ui || r.isError) return rest;
+    try {
+      const { toast: _t, refreshSeconds: _r, ...page } = sanitizeUiPage(ui);
+      if (!page.blocks.length) return rest;
+      if (JSON.stringify(page).length > MAX_UI_CHARS) throw new Error("too large");
+      this.resultMeta.set(ctx.callId, { ...this.resultMeta.get(ctx.callId), ui: page });
+      return { ...rest, content: [...rest.content, { type: "text", text: "[この結果は、画面の部品でもユーザーに見えています]" }] };
+    } catch (e) {
+      this.d.logger.warn("tool ui dropped", { callId: ctx.callId, error: String(e) });
+      return rest;
+    }
   }
 
   /** 画面を残し、出したことをモデルに伝える。残せなくても、結果は渡す */
