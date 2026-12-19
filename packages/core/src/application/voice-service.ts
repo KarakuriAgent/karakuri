@@ -472,10 +472,17 @@ export class VoiceSessionService {
 
     // 実行・読み上げ状態
     let currentRunId: string | null = null;
-    /** バージインで読み上げを止めた時点の runId（その実行の発話中に割り込んだかの判定に使う） */
-    let interruptedSpeakingRunId: string | null = null;
-    /** 現在の実行で 1 文でも TTS を開始したか（思考・ツール中か発話開始後かの区別） */
-    let currentRunStartedSpeaking = false;
+    /**
+     * 読み上げを止めた実行。止めた後に届く delta・最後の flush・承認の案内も含め、この実行の文はもう読まない。
+     * 止める（abort）のは非同期で、止まり切るまでの間にも文が届くため、実行が終わるまで覚えておく
+     */
+    const mutedRuns = new Set<string>();
+    /** 今の実行が回答の本文を書き始めたか。書き始めていれば新しい発言は割り込み、まだなら言い足し（steer） */
+    let currentRunHasText = false;
+    /** 実行の終わり（run.completed / run.failed）を待つもの */
+    const runFinishWaiters = new Map<string, Array<() => void>>();
+    /** 確定した発言を 1 つずつ順に処理する（前の発言の abort 待ちと次の発言が混ざらないように） */
+    let turnChain: Promise<void> = Promise.resolve();
     let sawEndSession = false;
 
     let irodoriV5Active = false;
@@ -568,6 +575,7 @@ export class VoiceSessionService {
     };
 
     const enqueueSpeech = (text: string, runId?: string) => {
+      if (runId && mutedRuns.has(runId)) return;
       const prepared = prepareSpeechText(text, {
         preserveIrodoriV5Tags: irodoriV5Active,
         irodoriState: irodoriV5Active ? irodoriState : undefined,
@@ -596,13 +604,10 @@ export class VoiceSessionService {
       try {
         while (ttsQueue.length > 0 && !closed) {
           const item = ttsQueue.shift()!;
+          if (item.runId && mutedRuns.has(item.runId)) continue;
           const segId = nextSegmentId++;
           const ac = new AbortController();
           ttsAbort = ac;
-
-          if (item.runId && item.runId === currentRunId) {
-            currentRunStartedSpeaking = true;
-          }
 
           // 最新のエージェント設定（通話中の声設定変更にも対応）
           const latestAgent = agentId ? ((await this.d.stores.agents.get(agentId)) ?? agentProfile) : agentProfile;
@@ -680,6 +685,41 @@ export class VoiceSessionService {
       }
     };
 
+    /** 今の実行の残りを読まないようにする（音も止めるのは clearTts） */
+    const muteCurrentRun = () => {
+      if (currentRunId) mutedRuns.add(currentRunId);
+    };
+
+    /** 実行が終わるまで待つ。届かなくても上限で進める */
+    const waitRunFinished = (runId: string, timeoutMs = 8_000) =>
+      new Promise<void>((resolve) => {
+        if (currentRunId !== runId || closed) return resolve();
+        const timer = setTimeout(done, timeoutMs);
+        function done() {
+          clearTimeout(timer);
+          resolve();
+        }
+        const list = runFinishWaiters.get(runId) ?? [];
+        list.push(done);
+        runFinishWaiters.set(runId, list);
+      });
+
+    const resolveRunFinished = (runId: string) => {
+      const list = runFinishWaiters.get(runId);
+      runFinishWaiters.delete(runId);
+      for (const done of list ?? []) done();
+    };
+
+    /** 今の実行を止め、読み上げを止め、終わるまで待つ（次の発言を新しい実行として始めるため） */
+    const cancelCurrentRun = async (reason: "barge_in" | "abort") => {
+      const runId = currentRunId;
+      muteCurrentRun();
+      clearTts(reason);
+      if (!runId) return;
+      await abortTargetRun();
+      await waitRunFinished(runId);
+    };
+
     const abortTargetRun = async () => {
       try {
         if (targetKind === "bot" && targetBotId) {
@@ -707,11 +747,11 @@ export class VoiceSessionService {
         if (targetKind === "bot" && targetBotId) {
           await this.d.bots.send(targetBotId, { text }, { override, voice: true });
         } else if (sessionId) {
-          // 思考中・ツール実行中の言い足しは steer で差し込む
-          if (currentRunId !== null && !currentRunStartedSpeaking) {
+          // 思考中・ツール実行中の言い足しは steer で差し込む。差し込めなければ止めて新しい実行にする
+          if (currentRunId !== null && !currentRunHasText) {
             const steered = await this.d.chat.steer(sessionId, { text }, { voice: true });
             if (steered) return;
-            await this.d.chat.abort(sessionId);
+            await cancelCurrentRun("abort");
           }
           await this.d.chat.send(sessionId, { text }, { voice: true });
         }
@@ -724,44 +764,28 @@ export class VoiceSessionService {
       }
     };
 
-    const handleFinalTranscript = async (rawText: string) => {
-      resetSilenceTimer();
-      const text = rawText.trim();
-      if (!text) {
-        // 咳払い・物音などの空文字は無視し、仮吹き出しだけ消す
-        sendSafe({ type: "user.transcript", text: "", final: true });
-        return;
-      }
+    /**
+     * 確定した発言を処理する。turnChain で 1 つずつ順に呼ぶ。
+     * - 「ストップ」等：実行と読み上げを止めるだけ
+     * - 回答を書き始めた実行がある：その実行を止め、終わるのを待ってから新しい実行として送る
+     * - 思考中・道具の実行中：言い足し（steer）として送る
+     * - 前の返答の読み上げだけが残っている：読み上げを止めて送る
+     */
+    const handleFinalTranscript = async (text: string) => {
+      if (closed) return;
+      const busy = currentRunId !== null || isAiSpeaking();
 
-      sendSafe({ type: "user.transcript", text, final: true });
-
-      // 明示的な停止ワード（「ストップ」「やめて」等）で AI が動作中／発話中なら止めるだけにする
-      if (
-        STOP_COMMAND_RE.test(text) &&
-        (currentRunId !== null || interruptedSpeakingRunId !== null || isAiSpeaking())
-      ) {
-        interruptedSpeakingRunId = null;
-        clearTts("abort");
-        await abortTargetRun();
+      if (STOP_COMMAND_RE.test(text) && busy) {
+        await cancelCurrentRun("abort");
         emitStatus("listening");
         return;
       }
 
-      // まだ発話中なら TTS をクリア
-      if (isAiSpeaking()) {
-        interruptedSpeakingRunId = currentRunId;
+      const answering = currentRunId !== null && (currentRunHasText || mutedRuns.has(currentRunId));
+      if (answering) {
+        await cancelCurrentRun("barge_in");
+      } else if (isAiSpeaking()) {
         clearTts("barge_in");
-      }
-
-      // すでに回答を読み上げ始めていた実行への割り込みなら、残りの生成を止めて新しいターンにする
-      if (
-        (interruptedSpeakingRunId !== null && interruptedSpeakingRunId === currentRunId) ||
-        (currentRunId !== null && currentRunStartedSpeaking)
-      ) {
-        interruptedSpeakingRunId = null;
-        await abortTargetRun();
-      } else {
-        interruptedSpeakingRunId = null;
       }
 
       await sendUserUtterance(text);
@@ -783,8 +807,7 @@ export class VoiceSessionService {
           switch (re.type) {
             case "run.started": {
               currentRunId = re.runId;
-              currentRunStartedSpeaking = false;
-              interruptedSpeakingRunId = null;
+              currentRunHasText = false;
               sawEndSession = false;
               splitter.reset();
               irodoriState = createIrodoriTurnState();
@@ -792,7 +815,7 @@ export class VoiceSessionService {
               break;
             }
             case "thinking.delta": {
-              if (!currentRunStartedSpeaking) {
+              if (re.runId === currentRunId && !currentRunHasText) {
                 emitStatus("thinking", undefined, re.runId);
               }
               break;
@@ -802,8 +825,9 @@ export class VoiceSessionService {
               break;
             }
             case "text.delta": {
-              // すでにこの実行の読み上げをバージインで中断していたら残りの delta は読まない
-              if (interruptedSpeakingRunId && interruptedSpeakingRunId === re.runId) break;
+              // 今の実行の文だけを読む。止めた実行の残りの delta は読まない
+              if (re.runId !== currentRunId || mutedRuns.has(re.runId)) break;
+              if (re.delta.trim()) currentRunHasText = true;
               const sentences = splitter.push(re.delta);
               for (const s of sentences) enqueueSpeech(s, re.runId);
               break;
@@ -835,28 +859,22 @@ export class VoiceSessionService {
               break;
             }
             case "message.completed": {
-              if (!interruptedSpeakingRunId || interruptedSpeakingRunId !== re.runId) {
-                for (const rest of splitter.flush()) enqueueSpeech(rest, re.runId);
-              } else {
-                splitter.reset();
-              }
+              if (re.runId !== currentRunId) break;
+              if (mutedRuns.has(re.runId)) splitter.reset();
+              else for (const rest of splitter.flush()) enqueueSpeech(rest, re.runId);
               irodoriState = createIrodoriTurnState();
               break;
             }
             case "run.completed":
             case "run.failed": {
-              if (!interruptedSpeakingRunId || interruptedSpeakingRunId !== re.runId) {
-                for (const rest of splitter.flush()) enqueueSpeech(rest, re.runId);
-              } else {
-                splitter.reset();
-              }
-              if (currentRunId === re.runId) {
+              if (re.runId === currentRunId) {
+                if (mutedRuns.has(re.runId)) splitter.reset();
+                else for (const rest of splitter.flush()) enqueueSpeech(rest, re.runId);
                 currentRunId = null;
-                currentRunStartedSpeaking = false;
+                currentRunHasText = false;
               }
-              if (interruptedSpeakingRunId === re.runId) {
-                interruptedSpeakingRunId = null;
-              }
+              mutedRuns.delete(re.runId);
+              resolveRunFinished(re.runId);
               resetSilenceTimer();
               if (sawEndSession && !ttsRunning && ttsQueue.length === 0) {
                 endSessionLater();
@@ -913,6 +931,7 @@ export class VoiceSessionService {
         farewellTimer = null;
       }
       hubAbort.abort();
+      for (const runId of [...runFinishWaiters.keys()]) resolveRunFinished(runId);
       ttsQueue.length = 0;
       if (ttsAbort) {
         ttsAbort.abort();
@@ -1029,7 +1048,9 @@ export class VoiceSessionService {
               resetSilenceTimer();
               sendSafe({ type: "user.speech_started" });
               if (isAiSpeaking()) {
-                interruptedSpeakingRunId = currentRunId;
+                // 音はすぐ止める。実行は止めない（咳払いや物音かもしれない）が、読み上げていた実行の残りはもう読まない。
+                // 前の返答の再生だけが残っていて今の実行がまだ考え中なら、その実行は止めない（言い足しになる）
+                if (currentRunHasText) muteCurrentRun();
                 clearTts("barge_in");
                 emitStatus("listening");
               }
@@ -1042,7 +1063,14 @@ export class VoiceSessionService {
                 draftTarget(text);
                 return;
               }
-              void handleFinalTranscript(text);
+              resetSilenceTimer();
+              const finalText = text.trim();
+              // 咳払い・物音などの空文字は無視し、仮吹き出しだけ消す
+              sendSafe({ type: "user.transcript", text: finalText, final: true });
+              if (!finalText) return;
+              turnChain = turnChain
+                .then(() => handleFinalTranscript(finalText))
+                .catch((e) => this.d.logger.warn("voice turn failed", { error: String(e) }));
             },
             onError: (err) => {
               if (closed) return;
@@ -1126,7 +1154,7 @@ export class VoiceSessionService {
             if (muted) transcription?.clear();
             break;
           case "input.interrupt":
-            interruptedSpeakingRunId = null;
+            muteCurrentRun();
             clearTts("interrupt");
             void abortTargetRun();
             emitStatus("listening");

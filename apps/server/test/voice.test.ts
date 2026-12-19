@@ -590,4 +590,87 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
       ws2.close();
     }
   });
+  it("does not read the old answer after an interruption, even while the old run is still stopping", async () => {
+    const stores = createMemoryStores();
+    const authSessions = new MemoryAuthSessionStore();
+    const speech = new FakeSpeechBackend();
+    const c = createContainer(cfg, { stores, authSessions, speech, logger: silent });
+    await c.voice.seedLocalIfUnconfigured();
+    const app = createApp({
+      config: c.config, chat: c.chat, bots: c.bots, memory: c.memory, tools: c.tools, skills: c.skills,
+      approvals: c.approvals, questions: c.questions, apps: c.apps, subscriptions: c.subscriptions,
+      schedules: c.schedules, notifications: c.notifications, voice: c.voice, hub: c.hub, logger: silent,
+      auth: c.auth, version: "test",
+    });
+    const session = await authSessions.create({ sub: "u1", email: "me@example.com" }, 3_600_000);
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await app.request(path, {
+        method,
+        headers: { cookie: `${SESSION_COOKIE}=${session.token}`, origin: ORIGIN, "content-type": "application/json" },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const txt = await res.text();
+      return { status: res.status, json: txt ? JSON.parse(txt) : undefined };
+    };
+    await call("POST", "/v1/providers", { id: "faux", kind: "faux-voice", baseUrl: "http://faux.invalid" });
+    await call("POST", "/v1/models", { providerId: "faux", modelId: "faux-1", contextWindow: 16_000, maxTokens: 1000 });
+    await call("POST", "/v1/agents", { id: "chat", name: "Chat", modelId: "faux/faux-1" });
+    await call("POST", "/v1/agents", { id: "kanon", name: "花音", modelId: "faux/faux-1", systemPrompt: "花音です。" });
+    const { token: apiToken } = (await call("POST", "/v1/tokens", { label: "Test" })).json;
+
+    server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+    attachVoiceWebSocket(server, { auth: c.auth, voice: c.voice, logger: silent });
+    await new Promise((r) => server!.once("listening", r));
+    const port = (server.address() as AddressInfo).port;
+    const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts?: unknown) => any }).WebSocket;
+
+    faux.setResponses([fauxAssistantMessage("新しい答えです。"), fauxAssistantMessage("二つ目の新しい答えです。")]);
+
+    const ws = new WsCtor(`ws://127.0.0.1:${port}/v1/voice`, { headers: { Authorization: `Bearer ${apiToken}` } });
+    try {
+      const ev: VoiceServerEvent[] = [];
+      await new Promise<void>((resolve, reject) => {
+        ws.addEventListener("open", () => resolve());
+        ws.addEventListener("error", (e: unknown) => reject(e));
+      });
+      ws.addEventListener("message", (m: { data: unknown }) => {
+        if (typeof m.data === "string") ev.push(JSON.parse(m.data) as VoiceServerEvent);
+      });
+      ws.send(JSON.stringify({ type: "session.start", target: { kind: "bot", botId: "kanon" }, inputSampleRate: 24_000 }));
+      await vi.waitFor(() => expect(ev.some((e) => e.type === "session.ready")).toBe(true));
+      const ready = ev.find((e): e is Extract<VoiceServerEvent, { type: "session.ready" }> => e.type === "session.ready")!;
+      // 止める指示を受けても、しばらく文を出し続ける実行（abort が非同期で効くまでの間）を hub に直接流して再現する
+      const emitRun = (event: Parameters<typeof c.hub.publish>[0] extends { event: infer E } ? E : never) =>
+        c.hub.publish({ sessionId: ready.sessionId, agentId: ready.agentId, event } as Parameters<typeof c.hub.publish>[0]);
+      const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+      const clears = () => ev.filter((e) => e.type === "tts.clear").length;
+
+      // 1) 読み上げ中の実行に割り込む。止めている間に届いた続きと、最後に残った文は読まない
+      emitRun({ type: "run.started", runId: "run_old1", sessionId: ready.sessionId } as never);
+      emitRun({ type: "text.delta", runId: "run_old1", messageId: "m1", delta: "古い答えの一文目です。" } as never);
+      await vi.waitFor(() => expect(speech.synthesizedTexts).toContain("古い答えの一文目です。"));
+      speech.events!.onTranscript("やっぱり別の話", true);
+      await vi.waitFor(() => expect(clears()).toBe(1));
+      emitRun({ type: "text.delta", runId: "run_old1", messageId: "m1", delta: "古い答えの続きです。まだ書き" } as never);
+      emitRun({ type: "run.failed", runId: "run_old1", error: "aborted", aborted: true } as never);
+      await vi.waitFor(() => expect(speech.synthesizedTexts).toContain("新しい答えです。"));
+
+      // 2) 回答を書き始めたが、まだ 1 文も読んでいない実行への発言も、言い足しではなく割り込みにする
+      emitRun({ type: "run.started", runId: "run_old2", sessionId: ready.sessionId } as never);
+      emitRun({ type: "text.delta", runId: "run_old2", messageId: "m2", delta: "書きかけの古い答え" } as never);
+      speech.events!.onTranscript("ストップじゃなくて次の質問", true);
+      await vi.waitFor(() => expect(clears()).toBe(2));
+      emitRun({ type: "text.delta", runId: "run_old2", messageId: "m2", delta: "の続きです。" } as never);
+      emitRun({ type: "run.completed", runId: "run_old2", usage } as never);
+      await vi.waitFor(() => expect(speech.synthesizedTexts).toContain("二つ目の新しい答えです。"));
+
+      expect(speech.synthesizedTexts.join("|")).not.toContain("続き");
+      expect(speech.synthesizedTexts.join("|")).not.toContain("書きかけ");
+
+      ws.send(JSON.stringify({ type: "session.stop" }));
+      await vi.waitFor(() => expect(c.voice.hasActiveSession()).toBe(false));
+    } finally {
+      ws.close();
+    }
+  });
 });
