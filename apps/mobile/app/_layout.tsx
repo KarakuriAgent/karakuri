@@ -23,7 +23,8 @@ function Gate() {
   if (!loaded) return <ActivityIndicator style={{ flex: 1, backgroundColor: t.bg }} />;
 
   const stack = (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}>
+    // Web と同じく、画面は切り替えるだけで、横から滑らせたりしない
+    <Stack screenOptions={{ headerShown: false, animation: "none", contentStyle: { backgroundColor: t.bg } }}>
       <Stack.Protected guard={!!session}>
         <Stack.Screen name="index" />
         <Stack.Screen name="b/[botId]" />
