@@ -381,14 +381,13 @@ POST /auth/native/token { code, code_verifier } ──────────�
 
 ### まだ確かめていないこと
 
+どれも実機で試す。
 
 - `expo/fetch` で SSE（`/v1/events` と実行ごとのイベント）を、届いた順に少しずつ受け取れるか。開発用のビルドとリリースビルドの両方で
-- pnpm のワークスペースのまま、Metro が `packages/client` と `packages/core` の型を解決できるか。だめなら `apps/mobile` だけ設定を足す
-- AES-256-GCM の復号を、アプリが裏にある間の FCM の受信の処理の中でできるか。使うライブラリ
-- Markdown の表示に使うライブラリ（表、コード、リンク、Web との見た目の差）
-- 共有メニューから受け取るのに使うライブラリ
-- WebView に読み込むプラグインの画面と MCP Apps のファイルの認証。期限の短い使い捨ての URL か、WebView にだけ渡す Cookie か
-- 音声通話で、エコー除去と途切れない再生が実機で十分か（`react-native-audio-api`）。だめなら自作モジュール（Kotlin）にする
+- アプリが閉じているときに FCM のメッセージを受け、開いて通知を出せるか
+- プラグインの画面で、WebView の中の sandbox の iframe に Cookie（`krk_pui`）が付くか
+- 音声通話で、エコー除去と途切れない再生が十分か（`react-native-audio-api`）。だめなら自作モジュール（Kotlin）にする。画面を消しても通話が続くか
+- ウィジェットの描き直しと、タイルから開いたときに入力欄にカーソルが入るか
 
 ## 11. 作る順番
 
