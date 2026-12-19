@@ -1,7 +1,7 @@
 // Web の settings/ToolsTab.tsx を移したもの
-import { useEffect, useRef, useState } from "react";
-import { AppState, Pressable, Text, View } from "react-native";
-import * as Linking from "expo-linking";
+import { useEffect, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import * as WebBrowser from "expo-web-browser";
 import { router } from "expo-router";
 import { ChevronRight, LogIn, LogOut, Pencil, Plus, Puzzle, RefreshCw, Trash2 } from "lucide-react-native";
 import { ACTION_LABEL, cleanPolicies, describeAction, toolLoginMessage, toolLoginOutcome, type ToolAction, type ToolKind, type ToolPolicy, type ToolProviderView } from "@karakuri/client";
@@ -14,9 +14,14 @@ import { useTheme } from "../ui/theme";
 
 type Api = ReturnType<typeof useClient>["api"];
 
-/** 相手の画面をブラウザで開く。許可すると、サーバーの Web の画面に戻る。アプリに戻ったら読み直す */
-const goToLogin = async (api: Api, id: string) => {
-  await Linking.openURL((await api.startToolLogin(id)).url);
+/** ログインの結果をアプリで受ける戻り先（サーバーの APP_TOOL_LOGIN_RETURN と同じ） */
+const RETURN = "app.karakuri.mobile:/tools-login";
+
+/** 相手の画面をブラウザで開く。許可すると、サーバーが結果（?login=）を付けてアプリに戻す。途中で閉じたら undefined */
+const goToLogin = async (api: Api, id: string): Promise<string | undefined> => {
+  const r = await WebBrowser.openAuthSessionAsync((await api.startToolLogin(id, "app")).url, RETURN);
+  if (r.type !== "success") return undefined;
+  return new URL(r.url.replace(/^[^?]*/, "https://x/")).searchParams.get("login") ?? "failed";
 };
 
 function ErrorNote({ children }: { children: string }) {
@@ -39,26 +44,17 @@ export function ToolsTab() {
     api.toolKinds().then(setKinds, report);
   }, [report, editing, api]);
 
-  // ブラウザでのログインから戻ってきたら、ログインの状態を読み直して結果を知らせる（Web の ?login= の代わり）
-  // サーバーは結果を Web の画面に返すので、断られたのか時間切れなのかまでは分からない
-  const loggingIn = useRef<string | null>(null);
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", (s) => {
-      const id = loggingIn.current;
-      if (s !== "active" || !id) return;
-      loggingIn.current = null;
-      (async () => {
-        const after = (await api.toolProviders()).find((p) => p.id === id);
-        const { text, kind } = toolLoginMessage(toolLoginOutcome(after));
-        toast(text, kind);
-        await reloadConfig();
-      })().catch(report);
-    });
-    return () => sub.remove();
-  }, [api, reloadConfig, toast, report]);
   const login = async (id: string) => {
-    loggingIn.current = id;
-    await goToLogin(api, id);
+    const result = await goToLogin(api, id);
+    if (result) {
+      const { text, kind } = toolLoginMessage(result);
+      toast(text, kind);
+    } else {
+      // 閉じたとき。ほかの画面で済ませたかもしれないので、状態だけ見る
+      const after = (await api.toolProviders()).find((p) => p.id === id);
+      if (toolLoginOutcome(after) === "ok") toast("ログインしました", "success");
+    }
+    await reloadConfig();
   };
 
   const run = async (id: string, fn: () => Promise<unknown>) => {

@@ -70,6 +70,21 @@ describe("MCP OAuth through the API", () => {
     for (const text of [...bodies, ...logs]) expect(text).not.toMatch(/(at|rt)-[0-9a-f]{8}-/);
   });
 
+  it("returns the result to the app when the app started the login", async () => {
+    const r = await app.request("/v1/tool-providers/acct/login", {
+      method: "POST",
+      headers: { cookie, origin: ORIGIN, host: "karakuri.test", "x-forwarded-proto": "https", "content-type": "application/json" },
+      body: JSON.stringify({ returnTo: "app" }),
+    });
+    const url = ((await r.json()) as { url: string }).url;
+    const q = idp.approve(url);
+    expect((await back(q)).headers.get("location")).toBe("app.karakuri.mobile:/tools-login?login=ok&provider=acct");
+    // 一度使った state は、もうアプリには返さない
+    expect((await back(q)).headers.get("location")).toBe("/settings/tools?login=failed");
+    // Web から始めたものは、これまでどおり Web の画面へ
+    expect((await back(idp.approve(await start()))).headers.get("location")).toBe("/settings/tools?login=ok&provider=acct");
+  });
+
   it("removes the saved login with the provider or when the URL changes", async () => {
     await back(idp.approve(await start()));
     await send("PUT", "/v1/tool-providers/acct", { name: "経理", config: { url: `${idp.url}?other`, auth: "oauth" } });

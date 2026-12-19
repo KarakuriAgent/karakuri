@@ -218,7 +218,8 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     deleteToolProvider: (id: string) => json<void>("DELETE", `/v1/tool-providers/${enc(id)}`),
     setToolSecret: (id: string, name: string, value: string) => json<void>("PUT", `/v1/tool-providers/${enc(id)}/secrets/${enc(name)}`, { value }),
     refreshTools: (id: string) => json<ToolProviderView>("POST", `/v1/tool-providers/${enc(id)}/refresh`),
-    startToolLogin: (id: string) => json<{ url: string }>("POST", `/v1/tool-providers/${enc(id)}/login`),
+    /** returnTo: "app" なら、結果を Web の画面ではなくアプリ（app.karakuri.mobile:/tools-login?login=…）に返す */
+    startToolLogin: (id: string, returnTo?: "web" | "app") => json<{ url: string }>("POST", `/v1/tool-providers/${enc(id)}/login`, returnTo ? { returnTo } : undefined),
     toolLogout: (id: string) => json<ToolProviderView>("DELETE", `/v1/tool-providers/${enc(id)}/login`),
     toolPrompts: (id: string) => json<ToolPrompt[]>("GET", `/v1/tool-providers/${enc(id)}/prompts`),
     toolPrompt: (id: string, name: string, args: Record<string, string>) => json<ToolPromptResult>("POST", `/v1/tool-providers/${enc(id)}/prompts/get`, { name, args }),

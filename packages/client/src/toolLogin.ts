@@ -1,4 +1,4 @@
-// 道具のログインの結果。Web は戻り先の ?login=、アプリはブラウザから戻ったときの状態の差で決める
+// 道具のログインの結果。Web もアプリも、サーバーが戻り先に付ける ?login= で知る
 import type { ToolProviderView } from "./api";
 
 export const TOOL_LOGIN_FAILED: Record<string, string> = {
@@ -13,7 +13,7 @@ export function toolLoginMessage(result: string): { text: string; kind: "success
   return { text: TOOL_LOGIN_FAILED[result] ?? TOOL_LOGIN_FAILED.failed!, kind: "error" };
 }
 
-/** ブラウザから戻ったあとの状態で、結果を決める。理由までは分からないので、失敗は「failed」 */
+/** ?login= を受け取れなかったとき（ブラウザを閉じた）に、今の状態で決める */
 export function toolLoginOutcome(after: Pick<ToolProviderView, "login"> | undefined): "ok" | "failed" {
   return after?.login?.state === "ok" ? "ok" : "failed";
 }

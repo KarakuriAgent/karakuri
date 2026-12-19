@@ -376,7 +376,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 - **Firebase の設定（`google-services.json`）は、リポジトリに入れない。** CI では Secrets の `GOOGLE_SERVICES_JSON` から作り、なければ通知なしで作る。サーバーは `KARAKURI_FCM_SERVICE_ACCOUNT` があるときだけ FCM で送り、`GET /v1/push` の `kinds` に `fcm` を入れる。アプリはそれを見て、オンにできるかを決める
 - **日時は、端末の日付と時刻を選ぶ部品で入れる**（予定・中期記憶の期限。`src/ui/DateTimeField.tsx`）
 - **音声通話は `react-native-audio-api` で作った。** Web Audio と同じ形（AudioContext・AudioBuffer）なので、再生の順番の決め方や字幕・承認の扱いは `packages/client` の `useVoiceCall` を Web と共有し、端末ごとに違うのはマイク・再生・WebSocket のつなぎ方（`VoiceAudio`）だけにした。マイクは `AudioRecorder` の `voiceCommunication`（エコー除去つき）で 24 kHz・モノラルを受け、音の経路は通話用（`inCommunication`）でスピーカーから出す。WebSocket には React Native の 3 つ目の引数で `Authorization` を付ける。通話はアプリ全体で 1 つ持つので、画面を移っても切れない。通話の間は「通話中」の通知を出し、マイクのフォアグラウンドサービスにする（`RecordingNotificationManager`）。画面を消しても、ほかのアプリに移っても続き、通知から終了と消音ができる
-- **MCP のログインは、外のブラウザで開く。** 終わるとブラウザは Web の画面に戻るので、アプリでは結果のお知らせが出ない。アプリに戻ったときに設定を読み直して、ログインの状態を出し直す
+- **MCP のログインは、ブラウザのログイン用の画面（`openAuthSessionAsync`）で開く。** アプリは `POST /v1/tool-providers/:id/login` に `{ "returnTo": "app" }` を付け、サーバーはその state のときだけ、結果を Web の画面ではなく `app.karakuri.mobile:/tools-login?login=…` に返す。戻り先は決まった 1 つだけで、任意の URL には返さない
 - **部品で作る画面は、Slack の Block Kit に寄せた karakuri の小さな形にした。** 型つきの部品（文字、Markdown、画像、カード、一覧、表、数値、ボタン、フォーム、切り替え、区切り）の平らな並びで、ボタンは `action` の名前だけを持ち、押すとプラグインが新しい画面を返す。Adaptive Cards（テンプレートと式）と A2UI（エージェントが画面を流し込む）は、要るものより大きいので使わなかった。どの部品も `kit.tsx` の部品と `Markdown` で描け、足したライブラリはない。同じ部品で、プラグインの設定タブ（`kind: "parts"`）と、道具の結果のカード（`ToolResult.ui`。見るだけ）も描く（`docs/plugins.md` の 9 章）
 
 ### まだ確かめていないこと

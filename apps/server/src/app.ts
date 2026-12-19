@@ -158,11 +158,25 @@ async function body<T>(c: Context, schema: ZodType<T>): Promise<T> {
   return schema.parse(raw);
 }
 
+/** アプリから始めた道具のログインの戻り先。Web の画面ではなくアプリに結果を返す（決まった 1 つだけ） */
+export const APP_TOOL_LOGIN_RETURN = "app.karakuri.mobile:/tools-login";
+const toolLoginSchema = z.object({ returnTo: z.enum(["web", "app"]).optional() });
+
 const pluginUiTicketSchema = z.object({ path: z.string().min(1).max(500) });
 const pluginPageActionSchema = z.object({ action: z.string().min(1).max(200), values: z.record(z.string(), z.unknown()).optional(), value: z.unknown().optional() });
 
 export function createApp(d: AppDeps) {
   const pluginUi = d.pluginUi ?? new PluginUiAccess();
+  /** アプリから始めたログインの state。戻り先をアプリにする（10 分で忘れる） */
+  const appLogins = new Map<string, number>();
+  const rememberAppLogin = (url: string) => {
+    const state = new URL(url).searchParams.get("state");
+    if (!state) return;
+    const now = Date.now();
+    for (const [k, at] of appLogins) if (now - at > 10 * 60_000) appLogins.delete(k);
+    if (appLogins.size >= 100) appLogins.delete(appLogins.keys().next().value!);
+    appLogins.set(state, now);
+  };
   const app = new Hono<{ Variables: AuthVariables }>();
 
   app.onError((err, c) => {
@@ -187,6 +201,8 @@ export function createApp(d: AppDeps) {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
     let result: string;
+    const state = new URL(c.req.url).searchParams.get("state");
+    const toApp = !!state && appLogins.delete(state);
     try {
       const { providerId } = await d.tools.finishLogin(new URL(c.req.url).searchParams, c.get("user").sub);
       result = `login=ok&provider=${encodeURIComponent(providerId)}`;
@@ -195,7 +211,7 @@ export function createApp(d: AppDeps) {
       d.logger.warn("tool login failed", { error: e instanceof KarakuriError ? e.message : "internal" });
       result = `login=${why ?? "failed"}`;
     }
-    return c.redirect(`/settings/tools?${result}`);
+    return c.redirect(toApp ? `${APP_TOOL_LOGIN_RETURN}?${result}` : `/settings/tools?${result}`);
   });
 
   app.get("/v1/me", (c) => c.json({ ...c.get("user"), via: c.get("authVia") }));
@@ -423,9 +439,12 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
   /** 開く URL を返す。許可すると /oauth/callback に戻る */
-  app.post("/v1/tool-providers/:id/login", async (c) =>
-    c.json(await d.tools.startLogin(c.req.param("id"), { redirectUrl: `${d.auth.publicOrigin(c)}${OAUTH_CALLBACK}`, userId: c.get("user").sub })),
-  );
+  app.post("/v1/tool-providers/:id/login", async (c) => {
+    const { returnTo } = c.req.header("content-type")?.includes("json") ? await body(c, toolLoginSchema) : {};
+    const started = await d.tools.startLogin(c.req.param("id"), { redirectUrl: `${d.auth.publicOrigin(c)}${OAUTH_CALLBACK}`, userId: c.get("user").sub });
+    if (returnTo === "app") rememberAppLogin(started.url);
+    return c.json(started);
+  });
   app.delete("/v1/tool-providers/:id/login", async (c) => c.json(await d.tools.logout(c.req.param("id"))));
   /** つながらなくても 200。理由は check.error に入る */
   app.post("/v1/tool-providers/:id/refresh", async (c) => c.json(await d.tools.refresh(c.req.param("id"))));

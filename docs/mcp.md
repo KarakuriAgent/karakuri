@@ -61,7 +61,7 @@
 
 1. 画面の「ログイン」で `POST /v1/tool-providers/:id/login` を呼ぶ。karakuri が認可サーバーを調べ、必要なら自分を登録し、開く URL を返す
 2. 画面は、同じタブでその URL に移る。別窓はスマホで止められやすい
-3. 許可すると `/oauth/callback` に戻る。karakuri がトークンを受け取って保存し、道具の一覧を取り直して、設定の「道具」へ移す
+3. 許可すると `/oauth/callback` に戻る。karakuri がトークンを受け取って保存し、道具の一覧を取り直して、設定の「道具」へ移す。アプリから始めたとき（`{ "returnTo": "app" }`）は、結果をアプリ（`app.karakuri.mobile:/tools-login?login=…`）に返す
 
 ### karakuri の登録
 
@@ -385,7 +385,7 @@ type ToolLogin = { state: "none" | "ok" | "required" };   // まだ・済み・�
 | GET・POST | `/v1/questions` | 質問の一覧と回答 |
 | GET・POST | `/v1/apps/:id`・`/frame`・`/allow`・`/tools` | 画面に渡すもの、HTML、通信先の許可、画面からの道具の呼び出し |
 | GET | `/oauth/client-metadata.json` | CIMD。ログインなし |
-| GET | `/oauth/callback` | 認可サーバーからの戻り先。`/settings/tools` へ移す |
+| GET | `/oauth/callback` | 認可サーバーからの戻り先。`/settings/tools`（アプリから始めたときはアプリ）へ移す |
 
 登録、削除、一覧の更新、共通の決まりは、今の `/v1/tool-providers` をそのまま使う。
 
