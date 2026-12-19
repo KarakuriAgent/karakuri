@@ -4,7 +4,6 @@ import { useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
   Modal as RNModal,
   Platform,
   Pressable,
@@ -22,6 +21,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, ChevronDown, X } from "lucide-react-native";
+import { KeyboardSpace } from "./keyboard";
 import { useTheme, type Theme } from "./theme";
 
 export { numOrUndef, withoutBlankLines } from "@karakuri/client";
@@ -345,7 +345,7 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
   const { height } = useWindowDimensions();
   return (
     <RNModal visible={open} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={s.backdropWrap}>
+      <KeyboardSpace style={s.backdropWrap}>
         <Pressable style={s.backdrop} onPress={onClose} accessibilityLabel="閉じる" />
         <View style={[s.sheet, { backgroundColor: t.sheet, maxHeight: Math.min(height * 0.92, height - insets.top) }]}>
           <View style={[s.sheetHead, { borderColor: t.cardBorder }]}>
@@ -359,7 +359,7 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
           </ScrollView>
           {footer ? <View style={[s.sheetFoot, { borderColor: t.cardBorder, paddingBottom: 12 + insets.bottom }]}>{footer}</View> : null}
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardSpace>
     </RNModal>
   );
 }

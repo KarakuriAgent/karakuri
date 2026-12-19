@@ -1,6 +1,6 @@
 // サーバーの URL を入れてログインする（docs/mobile-app.md の 6 章）
 import { useEffect, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSession } from "../src/session";
 import { Button, Field, Hint, Input } from "../src/ui/kit";
@@ -35,7 +35,7 @@ export default function Login() {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
       <ScrollView contentContainerStyle={[s.root, { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 24 }]} keyboardShouldPersistTaps="handled">
         <View>
           <Text style={[s.title, { color: t.text }]}>karakuri</Text>
@@ -67,7 +67,7 @@ export default function Login() {
           </Button>
         )}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

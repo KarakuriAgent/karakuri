@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
 import { BlurTargetView } from "expo-blur";
-import { ActivityIndicator, Animated, Easing, FlatList, Keyboard, KeyboardAvoidingView, Modal as RNModal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, FlatList, Keyboard, Modal as RNModal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { accentOf, timeLabel, toolCallViews, withAttached, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
 import { useApp, useClient, useSeen } from "@karakuri/client/react";
@@ -435,7 +435,7 @@ export function Conversation(p: ConversationProps) {
   return (
     <AppHostContext.Provider value={host}>
     <AskContext.Provider value={(a) => setAskingId(a.id)}>
-    <KeyboardAvoidingView style={[s.root, { backgroundColor: l.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <View style={[s.root, { backgroundColor: l.bg }]}>
       <View style={{ flex: 1 }}>
         {/* 見出しの下に潜る中身。丸いボタンや名前の札が、ここをぼかして後ろに敷く */}
         <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
@@ -512,7 +512,7 @@ export function Conversation(p: ConversationProps) {
           {composer}
         </View>
       ) : null}
-    </KeyboardAvoidingView>
+    </View>
     </AskContext.Provider>
     </AppHostContext.Provider>
   );

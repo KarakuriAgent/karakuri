@@ -14,6 +14,7 @@ import { SessionProvider, useSession } from "../src/session";
 import { Toasts } from "../src/ui/Toasts";
 import { useTheme } from "../src/ui/theme";
 import { VoiceProvider } from "../src/voice/VoiceCall";
+import { KeyboardSpace } from "../src/ui/keyboard";
 import { WidgetSync } from "../src/widget/WidgetSync";
 
 function Gate() {
@@ -65,7 +66,9 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <SessionProvider>
           <View style={{ flex: 1, backgroundColor: t.bg }} onTouchStart={touched}>
-            <Gate />
+            <KeyboardSpace>
+              <Gate />
+            </KeyboardSpace>
             <Toasts />
           </View>
           <StatusBar style="auto" />
