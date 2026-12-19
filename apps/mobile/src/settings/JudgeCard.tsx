@@ -8,7 +8,7 @@ import { useTheme } from "../ui/theme";
 
 function ErrorNote({ children }: { children: string }) {
   const t = useTheme();
-  return <Text style={{ borderRadius: 8, overflow: "hidden", backgroundColor: t.tones.red.bg, color: t.tones.red.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14 }}>{children}</Text>;
+  return <Text style={{ borderRadius: 8, overflow: "hidden", backgroundColor: t.tones.red.bg, color: t.tones.red.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, lineHeight: 20 }}>{children}</Text>;
 }
 
 /** 「自動」にした道具を判定する AI */
@@ -83,7 +83,7 @@ export function AgentJudge({ value, onChange, agentModelId }: { value: Judge; on
   return (
     <View style={{ gap: 12 }}>
       <View style={{ gap: 4 }}>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: t.label }}>自動判定</Text>
+        <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.label }}>自動判定</Text>
         <Hint small>「自動」にした道具を使う直前の判定です。設定の「道具」にある共通の設定に、ここでの設定を重ねます。</Hint>
       </View>
       <Field label="判定に使うモデル" hint={effective !== agentModelId ? "道具の引数と、ユーザーの直近の発言が、このモデルの提供元に送られます" : undefined}>
@@ -104,10 +104,10 @@ export function AgentJudge({ value, onChange, agentModelId }: { value: Judge; on
         <Textarea rows={3} maxLength={4000} value={value.guide ?? ""} onChangeText={(v) => onChange({ ...value, guide: v })} placeholder="ページの読み取りは自由。メールの送信は拒否" />
       </Field>
       {common?.guide ? (
-        <View style={{ borderRadius: 8, backgroundColor: t.surface, paddingHorizontal: 12, paddingVertical: 8 }}>
-          <Text style={{ fontSize: 12, fontWeight: "500", color: t.muted }}>共通の目安</Text>
+        <View style={{ borderRadius: 8, backgroundColor: t.side, paddingHorizontal: 12, paddingVertical: 8 }}>
+          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: "500", color: t.subtle }}>共通の目安</Text>
           <ScrollView style={{ marginTop: 4, maxHeight: 128 }} nestedScrollEnabled>
-            <Text selectable style={{ fontSize: 12, lineHeight: 17, color: t.muted }}>
+            <Text selectable style={{ fontSize: 12, lineHeight: 16, color: t.subtle }}>
               {common.guide}
             </Text>
           </ScrollView>

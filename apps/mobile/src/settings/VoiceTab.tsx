@@ -15,8 +15,8 @@ const PREVIEW_DEFAULT_TEXT = "こんにちは、音声通話の準備ができ�
 function Row({ label, children }: { label: string; children: ReactNode }) {
   const t = useTheme();
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-      <Text style={{ width: 120, fontSize: 12, lineHeight: 20, color: t.muted }}>{label}</Text>
+    <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
+      <Text style={{ width: 120, fontSize: 12, lineHeight: 16, color: t.subtle }}>{label}</Text>
       <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{children}</View>
     </View>
   );
@@ -137,7 +137,7 @@ export function VoiceTab() {
 
   const voiceChoices = [...new Set([...(status?.voices ?? []), ...(voice ? [voice] : []), "none"])];
   const botNames = bots.map((b) => b.name).filter(Boolean);
-  const monoText = { fontFamily: mono, fontSize: 12, lineHeight: 20, color: t.text };
+  const monoText = { fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text };
 
   return (
     <View style={{ gap: 24 }}>
@@ -217,6 +217,8 @@ export function VoiceTab() {
           <Hint small>Bot ごとに個別の声を設定することもできます（Bot の編集画面）</Hint>
         </View>
 
+        {/* grid gap-3（スマホの幅では 1 列） */}
+        <View style={{ gap: 12 }}>
         <Field label="声（voice）" hint="--add-voice で登録した声、またはモデルの話者名">
           <Select
             title="声（voice）"
@@ -230,6 +232,7 @@ export function VoiceTab() {
             <Input keyboardType="decimal-pad" value={speed} onChangeText={setSpeed} placeholder="1.0" />
           </Field>
         )}
+        </View>
 
         {(caps?.voiceCaption || voiceCaption.trim().length > 0) && (
           <Field label="声質の説明（voice_caption・任意）" hint="Irodori-TTS v5 などで声の雰囲気を文章で指定できます（空ならモデルの既定）">
@@ -259,12 +262,14 @@ export function VoiceTab() {
           <Hint small>通話中は AI が話している間もマイクが有効なままで、話し始めると即座に読み上げを止めて聞き取ります</Hint>
         </View>
 
+        <View style={{ gap: 12 }}>
         <Field label="発話終了とみなす無音時間（ms）" hint="短いほどテンポが速くなり、長いほど考える間を待ちます（既定 500）">
           <Input keyboardType="number-pad" value={silenceMs} onChangeText={setSilenceMs} placeholder="500" />
         </Field>
         <Field label="発話検出のしきい値（0.1〜0.9）" hint="周囲の雑音で誤反応する場合は 0.6〜0.7 に上げます（既定 0.5）">
           <Input keyboardType="decimal-pad" value={threshold} onChangeText={setThreshold} placeholder="0.5" />
         </Field>
+        </View>
 
         {(caps?.transcriptMode || saved?.asr.transcriptMode) && (
           <Field label="書き起こしモード（Haas v1.5）" hint="「言い直し・フィラー整形」を選ぶと、「えーと」や言い淀みを整えた文を会話に送ります">
@@ -290,7 +295,7 @@ export function VoiceTab() {
           <View style={{ gap: 12 }}>
             <View>
               <Checkbox label="登録済みの Bot 名を自動でカスタム語彙に含める" checked={autoBotKeywords} onChange={setAutoBotKeywords} />
-              {autoBotKeywords && botNames.length > 0 && <Hint small>対象: {botNames.join("、")}</Hint>}
+              {autoBotKeywords && botNames.length > 0 && <Hint small style={{ marginTop: 4 }}>対象: {botNames.join("、")}</Hint>}
             </View>
             <Field label="追加のカスタム語彙（1 行に 1 語・任意）" hint="固有名詞や専門用語の認識精度を上げます。Haas では「Karakuri=カラクリ」のように読みも添えられます">
               <Textarea

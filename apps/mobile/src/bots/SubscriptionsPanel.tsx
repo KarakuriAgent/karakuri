@@ -131,16 +131,16 @@ export function SubscriptionsPanel({ bot, onClose }: { bot: BotView; onClose(): 
               <SubscriptionForm bot={bot} initial={s} onDone={done} />
             ) : (
               <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                <View style={{ flex: 1, gap: 4 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                     <Txt style={{ fontWeight: "500" }}>{toolProviders.find((p) => p.id === s.providerId)?.name ?? s.providerId}</Txt>
                     <Status s={s} />
                   </View>
-                  <Text selectable style={{ fontFamily: mono, fontSize: 12, color: t.muted }}>
+                  <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.subtle }}>
                     {s.uri}
                   </Text>
                   <Txt>{s.instruction}</Txt>
-                  {s.status?.error && <Text style={{ fontSize: 12, color: t.danger }}>{s.status.error}</Text>}
+                  {s.status?.error && <Text style={{ fontSize: 12, lineHeight: 16, color: t.danger }}>{s.status.error}</Text>}
                   {s.status?.state === "watching" && s.status.at && (
                     <Hint small>
                       {when(s.status.at)} から見張っています{s.status.lostAt && `（その前に切れたのは ${when(s.status.lostAt)}）`}。つながっていない間の変更は届きません

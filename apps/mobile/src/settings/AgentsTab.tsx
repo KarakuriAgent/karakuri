@@ -39,16 +39,16 @@ export function AgentsTab() {
               <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
                 <Avatar agent={a} size={40} />
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                    <Txt numberOfLines={1} style={{ fontWeight: "500", flexShrink: 1 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Txt numberOfLines={1} style={{ fontSize: 16, lineHeight: 24, fontWeight: "500", flexShrink: 1 }}>
                       {a.name}
                     </Txt>
                     <Badge tone={isChat ? "green" : "zinc"}>{isChat ? "チャット用" : `Bot · ${groups.find((g) => g.id === a.groupId)?.name ?? ""}`}</Badge>
                     {a.id === settings.mainBotId && <Badge tone="amber">メイン</Badge>}
                   </View>
-                  <Text style={{ fontFamily: mono, fontSize: 12, color: t.muted }}>{a.id}</Text>
+                  <Text style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.subtle }}>{a.id}</Text>
                 </View>
-                <View style={{ flexDirection: "row" }}>
+                <View style={{ flexDirection: "row", flexShrink: 0 }}>
                   <Button size="sm" variant="ghost" icon={Pencil} onPress={() => setEditing(a)} accessibilityLabel="編集" />
                   {!isChat && (
                     <Button
@@ -75,7 +75,7 @@ export function AgentsTab() {
                 {a.params?.temperature !== undefined && <Badge>temp {a.params.temperature}</Badge>}
               </View>
               {a.systemPrompt ? (
-                <Text numberOfLines={3} style={{ fontSize: 14, lineHeight: 20, color: t.muted }}>
+                <Text numberOfLines={3} style={{ fontSize: 14, lineHeight: 20, color: t.subtle }}>
                   {a.systemPrompt}
                 </Text>
               ) : null}

@@ -1,6 +1,6 @@
 // Web の bots/SchedulesPanel.tsx を移したもの
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, useColorScheme, View } from "react-native";
 import { ChevronRight, Pencil, Play, Plus, Trash2 } from "lucide-react-native";
 import { ApiError, dayNames, fromForm, runLabel, scheduleIdOf, toForm, whenLabel, type BotView, type ScheduleRunView, type ScheduleView, type WhenKind } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
@@ -36,21 +36,6 @@ const KINDS: { value: WhenKind; label: string }[] = [
 ];
 const DAYS = [...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: `${i + 1} 日` })), { value: "L", label: "末日" }];
 
-/** 文字の大きさをそろえた、選べる小さな札（曜日に使う） */
-function Chip({ on, label, onPress }: { on: boolean; label: string; onPress(): void }) {
-  const t = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked: on }}
-      style={{ minWidth: 40, alignItems: "center", borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, borderColor: on ? t.primary : t.border, backgroundColor: on ? t.primary : t.field }}
-    >
-      <Text style={{ fontSize: 14, color: on ? t.onPrimary : t.text }}>{label}</Text>
-    </Pressable>
-  );
-}
-
 /** Web の <details>。押すと中を開く */
 function Details({ summary, children }: { summary: ReactNode; children: ReactNode }) {
   const t = useTheme();
@@ -58,7 +43,7 @@ function Details({ summary, children }: { summary: ReactNode; children: ReactNod
   return (
     <View style={{ gap: 4 }}>
       <Pressable onPress={() => setOpen(!open)} accessibilityRole="button" accessibilityState={{ expanded: open }} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-        <ChevronRight size={12} color={t.muted} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
+        <ChevronRight size={12} color={t.subtle} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
         <Hint small style={{ flex: 1 }}>
           {summary}
         </Hint>
@@ -71,8 +56,8 @@ function Details({ summary, children }: { summary: ReactNode; children: ReactNod
 function Pre({ children, error }: { children: string; error?: boolean }) {
   const t = useTheme();
   return (
-    <ScrollView nestedScrollEnabled style={{ maxHeight: 240, borderRadius: 8, backgroundColor: t.surface }} contentContainerStyle={{ padding: 8 }}>
-      <Text selectable style={{ fontFamily: mono, fontSize: 12, color: error ? t.danger : t.text }}>
+    <ScrollView nestedScrollEnabled style={{ maxHeight: 240, borderRadius: 8, backgroundColor: t.nav }} contentContainerStyle={{ padding: 8 }}>
+      <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: error ? t.danger : t.subtle }}>
         {children}
       </Text>
     </ScrollView>
@@ -130,40 +115,43 @@ function ScheduleForm({ bot, initial, onDone }: { bot: BotView; initial?: Schedu
       <Field label="名前">
         <Input value={name} maxLength={100} onChangeText={setName} placeholder="朝の確認" />
       </Field>
-      <Field label="いつ">
-        <Select title="いつ" value={form.kind} options={KINDS} onChange={(kind) => set({ kind })} />
-      </Field>
-      {form.kind === "once" && (
-        <Field label="日時">
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <DateTimeField mode="date" style={{ width: 150 }} value={atDate} onChange={(d) => setAt(d, atTime)} placeholder="2026-12-31" accessibilityLabel="日付" />
-            <DateTimeField mode="time" style={{ width: 110 }} value={atTime} onChange={(tm) => setAt(atDate, tm)} placeholder="09:00" accessibilityLabel="時刻" />
-          </View>
+      {/* Web と同じく、幅を決めた欄を横に並べ、入りきらなければ折り返す */}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-end", gap: 12 }}>
+        <Field label="いつ" style={{ width: 144 }}>
+          <Select title="いつ" value={form.kind} options={KINDS} onChange={(kind) => set({ kind })} />
         </Field>
-      )}
-      {form.kind === "monthly" && (
-        <Field label="日">
-          <Select title="日" value={form.day} options={DAYS} onChange={(day) => set({ day })} />
-        </Field>
-      )}
-      {(form.kind === "daily" || form.kind === "weekly" || form.kind === "monthly") && (
-        <Field label="時刻">
-          <DateTimeField mode="time" style={{ width: 110 }} value={form.time} onChange={(time) => set({ time })} placeholder="07:00" accessibilityLabel="時刻" />
-        </Field>
-      )}
-      {form.kind === "cron" && (
-        <Field label="分 時 日 月 曜日">
-          <Input style={{ fontFamily: mono }} value={form.expr} maxLength={200} onChangeText={(v) => set({ expr: v })} autoCapitalize="none" autoCorrect={false} />
-        </Field>
-      )}
+        {form.kind === "once" && (
+          <Field label="日時" style={{ width: 240 }}>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <DateTimeField mode="date" style={{ flex: 1 }} value={atDate} onChange={(d) => setAt(d, atTime)} placeholder="2026-12-31" accessibilityLabel="日付" />
+              <DateTimeField mode="time" style={{ width: 96 }} value={atTime} onChange={(tm) => setAt(atDate, tm)} placeholder="09:00" accessibilityLabel="時刻" />
+            </View>
+          </Field>
+        )}
+        {form.kind === "monthly" && (
+          <Field label="日" style={{ width: 112 }}>
+            <Select title="日" value={form.day} options={DAYS} onChange={(day) => set({ day })} />
+          </Field>
+        )}
+        {(form.kind === "daily" || form.kind === "weekly" || form.kind === "monthly") && (
+          <Field label="時刻" style={{ width: 128 }}>
+            <DateTimeField mode="time" value={form.time} onChange={(time) => set({ time })} placeholder="07:00" accessibilityLabel="時刻" />
+          </Field>
+        )}
+        {form.kind === "cron" && (
+          <Field label="分 時 日 月 曜日" style={{ width: 240 }}>
+            <Input style={{ fontFamily: mono }} value={form.expr} maxLength={200} onChangeText={(v) => set({ expr: v })} autoCapitalize="none" autoCorrect={false} />
+          </Field>
+        )}
+      </View>
       {form.kind === "weekly" && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }} accessibilityLabel="曜日">
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }} accessibilityLabel="曜日">
           {dayNames.map((d, i) => (
-            <Chip key={d} label={d} on={form.days.includes(i)} onPress={() => set({ days: form.days.includes(i) ? form.days.filter((x) => x !== i) : [...form.days, i] })} />
+            <Checkbox key={d} label={d} checked={form.days.includes(i)} onChange={(on) => set({ days: on ? [...form.days, i] : form.days.filter((x) => x !== i) })} />
           ))}
         </View>
       )}
-      {runs && (typeof runs === "string" ? <Text style={{ fontSize: 12, color: t.danger }}>{runs}</Text> : <Hint small>次は {runs.map(when).join("、")}</Hint>)}
+      {runs && (typeof runs === "string" ? <Text style={{ fontSize: 12, lineHeight: 16, color: t.danger }}>{runs}</Text> : <Hint small>次は {runs.map(when).join("、")}</Hint>)}
       <Field label="何をするか">
         <Textarea rows={3} value={instruction} maxLength={4000} onChangeText={setInstruction} placeholder="例: 今日の予定を確かめて、移動が要るものを教えて" />
       </Field>
@@ -233,7 +221,8 @@ function Runs({ s }: { s: ScheduleView }) {
 function ConfirmInstruction({ s, onDone, onDelete }: { s: ScheduleView; onDone(): void; onDelete?(): void }) {
   const { api } = useClient();
   const { report } = useApp();
-  const t = useTheme();
+  // bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200
+  const c = useColorScheme() === "dark" ? { bg: "#451a0366", fg: "#fde68a" } : { bg: "#fffbeb", fg: "#78350f" };
   const [busy, setBusy] = useState(false);
   const confirm = async () => {
     setBusy(true);
@@ -247,20 +236,18 @@ function ConfirmInstruction({ s, onDone, onDelete }: { s: ScheduleView; onDone()
     onDone();
   };
   return (
-    <View style={{ gap: 8, borderRadius: 8, backgroundColor: t.tones.amber.bg, padding: 10 }}>
-      <Text style={{ fontSize: 12, lineHeight: 17, color: t.tones.amber.fg }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, borderRadius: 8, backgroundColor: c.bg, padding: 10 }}>
+      <Text style={{ flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0, fontSize: 12, lineHeight: 16, color: c.fg }}>
         Bot が書いた指示です。確認するまで、何かを変更する操作は自動判定で止まりやすくなります。{onDelete && "確認しなくても、予定は動きます。"}
       </Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
-        {onDelete && (
-          <Button size="sm" variant="danger" disabled={busy} onPress={onDelete}>
-            予定を削除
-          </Button>
-        )}
-        <Button size="sm" loading={busy} onPress={() => void confirm()}>
-          内容を確認した
+      {onDelete && (
+        <Button size="sm" variant="danger" disabled={busy} onPress={onDelete}>
+          予定を削除
         </Button>
-      </View>
+      )}
+      <Button size="sm" loading={busy} onPress={() => void confirm()}>
+        内容を確認した
+      </Button>
     </View>
   );
 }
@@ -317,8 +304,8 @@ export function ScheduleList({ bot }: { bot?: BotView }) {
           const last = s.lastRun && runLabel(s.lastRun);
           return (
             <View key={s.id} style={[{ gap: 8, padding: 12 }, sep]}>
-              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 4 }}>
-                <View style={{ flex: 1, gap: 4 }}>
+              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                     <Txt style={{ fontWeight: "500" }}>{s.name}</Txt>
                     {!bot && <Hint small>{owner?.name ?? s.agentId}</Hint>}
@@ -330,6 +317,8 @@ export function ScheduleList({ bot }: { bot?: BotView }) {
                     {s.script && " ・ スクリプトあり"}
                     {s.nextRunAt && ` ・ 次は ${when(s.nextRunAt)}`}
                   </Hint>
+                  <Txt>{s.instruction}</Txt>
+                  {s.problem && <Text style={{ fontSize: 12, lineHeight: 16, color: t.danger }}>{s.problem}</Text>}
                 </View>
                 <Button size="sm" variant="ghost" accessibilityLabel="今すぐ実行" icon={Play} onPress={() => act(() => api.runSchedule(s.agentId, s.id))} />
                 <Button size="sm" variant="ghost" accessibilityLabel="編集" icon={Pencil} onPress={() => setEditing(s.id)} />
@@ -343,16 +332,16 @@ export function ScheduleList({ bot }: { bot?: BotView }) {
                   }}
                 />
               </View>
-              <Txt>{s.instruction}</Txt>
-              {s.problem && <Text style={{ fontSize: 12, color: t.danger }}>{s.problem}</Text>}
               {s.instructionBy === "bot" && !s.endedAt && <ConfirmInstruction s={s} onDone={() => void changed()} />}
-              {!s.endedAt && <Checkbox label="有効" checked={s.enabled} onChange={(enabled) => act(() => api.updateSchedule(s.agentId, s.id, { enabled }))} />}
-              <Pressable onPress={() => setOpened(opened === s.id ? null : s.id)} accessibilityRole="button" accessibilityState={{ expanded: opened === s.id }} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                <ChevronRight size={12} color={t.muted} style={{ transform: [{ rotate: opened === s.id ? "90deg" : "0deg" }] }} />
-                <Hint small style={{ flex: 1 }}>
-                  実行の記録{last && `（前回 ${when(s.lastRun!.dueAt)}：${last.text}）`}
-                </Hint>
-              </Pressable>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 16, rowGap: 4 }}>
+                {!s.endedAt && <Checkbox label="有効" checked={s.enabled} onChange={(enabled) => act(() => api.updateSchedule(s.agentId, s.id, { enabled }))} />}
+                <Pressable onPress={() => setOpened(opened === s.id ? null : s.id)} accessibilityRole="button" accessibilityState={{ expanded: opened === s.id }} style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}>
+                  <ChevronRight size={12} color={t.subtle} style={{ transform: [{ rotate: opened === s.id ? "90deg" : "0deg" }] }} />
+                  <Hint small style={{ flexShrink: 1 }}>
+                    実行の記録{last && `（前回 ${when(s.lastRun!.dueAt)}：${last.text}）`}
+                  </Hint>
+                </Pressable>
+              </View>
               {opened === s.id && <Runs s={s} />}
             </View>
           );
@@ -401,16 +390,16 @@ export function SavedSchedule({ result }: { result: string }) {
     announce();
   };
   return (
-    <View style={{ marginTop: 8, gap: 8, borderWidth: 1, borderColor: t.cardBorder, borderRadius: 12, padding: 12 }}>
-      <Txt style={{ fontSize: 13 }}>
+    <View style={{ marginTop: 8, gap: 8, alignSelf: "flex-start", maxWidth: "100%", borderWidth: 1, borderColor: t.cardBorder, borderRadius: 12, padding: 12 }}>
+      <Txt style={{ fontSize: 13, lineHeight: 19 }}>
         <Text style={{ fontWeight: "500" }}>{s.name}</Text>
-        <Text style={{ fontSize: 12, color: t.muted }}>
+        <Text style={{ fontSize: 12, color: t.subtle }}>
           {"  "}
           {whenLabel(s.when)}
           {s.nextRunAt ? ` ・ 次は ${when(s.nextRunAt)}` : " ・ 停止中"}
         </Text>
       </Txt>
-      <Txt style={{ fontSize: 13 }}>{s.instruction}</Txt>
+      <Txt style={{ fontSize: 13, lineHeight: 19 }}>{s.instruction}</Txt>
       <ConfirmInstruction
         s={s}
         onDone={changed}

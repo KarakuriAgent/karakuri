@@ -37,7 +37,7 @@ export function ServerExtras({ provider: p }: { provider: ToolProviderView }) {
   const toggle = (k: Section, label: string) => (
     <Pressable onPress={() => setOpen(open === k ? null : k)} accessibilityState={{ expanded: open === k }} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <ChevronRight size={14} color={t.muted} style={{ transform: [{ rotate: open === k ? "90deg" : "0deg" }] }} />
-      <Text style={{ fontSize: 13, color: t.muted }}>{label}</Text>
+      <Text style={{ fontSize: 13, lineHeight: 19, color: t.muted }}>{label}</Text>
     </Pressable>
   );
   if (!prompts.length && !skills.length && !logs.length) return null;
@@ -55,7 +55,7 @@ export function ServerExtras({ provider: p }: { provider: ToolProviderView }) {
           <View style={{ gap: 6 }}>
             {prompts.map((x) => (
               <View key={x.name}>
-                <Text style={{ fontSize: 13, fontWeight: "500", color: t.text }}>{x.label ?? x.name}</Text>
+                <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.muted }}>{x.label ?? x.name}</Text>
                 {x.description ? <Hint small>{x.description}</Hint> : null}
               </View>
             ))}
@@ -70,7 +70,7 @@ export function ServerExtras({ provider: p }: { provider: ToolProviderView }) {
               <View key={s.uri} style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-                    <Text style={{ fontSize: 13, fontWeight: "500", color: t.text }}>{s.name}</Text>
+                    <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.muted }}>{s.name}</Text>
                     {s.changed ? <Badge tone="amber">更新あり</Badge> : s.local ? <Badge tone="green">取り込み済み</Badge> : null}
                   </View>
                   <Hint small>{s.problem ? `取り込めません：${s.problem}` : s.description}</Hint>
@@ -104,14 +104,14 @@ export function ServerExtras({ provider: p }: { provider: ToolProviderView }) {
               サーバーが送ってきた警告とエラー。karakuri を再起動すると消えます。
             </Hint>
             <Pressable hitSlop={6} onPress={() => void loadLogs().then(setLogs, report)} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <RefreshCw size={12} color={t.muted} />
-              <Text style={{ fontSize: 12, color: t.muted }}>読み直す</Text>
+              <RefreshCw size={12} color={t.subtle} />
+              <Text style={{ fontSize: 12, lineHeight: 16, color: t.subtle }}>読み直す</Text>
             </Pressable>
           </View>
-          <ScrollView style={{ maxHeight: 256, borderRadius: 8, backgroundColor: t.surface }} contentContainerStyle={{ padding: 12, gap: 4 }} nestedScrollEnabled>
+          <ScrollView style={{ maxHeight: 256, borderRadius: 8, backgroundColor: t.side }} contentContainerStyle={{ padding: 12, gap: 4 }} nestedScrollEnabled>
             {[...logs].reverse().map((l, i) => (
-              <Text key={i} selectable style={{ fontFamily: mono, fontSize: 12, color: t.text }}>
-                <Text style={{ color: t.muted }}>
+              <Text key={i} selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text }}>
+                <Text style={{ color: t.subtle }}>
                   {new Date(l.at).toLocaleString("ja-JP")} {l.level}
                 </Text>{" "}
                 {l.text}

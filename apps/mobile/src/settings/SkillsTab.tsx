@@ -1,6 +1,6 @@
 // Web の settings/SkillsTab.tsx を移したもの
 import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { File as FsFile } from "expo-file-system";
 import { ArrowLeft, FileText, FileUp, PencilLine, Plus, RefreshCw, Trash2, Upload } from "lucide-react-native";
@@ -65,7 +65,7 @@ export function SkillsTab() {
         <Card key={`${s.name}-${i}`} padding={0}>
           <Pressable onPress={() => setEditing(s.name)} style={({ pressed }) => ({ padding: 16, gap: 4, borderRadius: 12, backgroundColor: pressed ? t.hover : "transparent" })}>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-              <Txt style={{ fontWeight: "500" }}>{s.name}</Txt>
+              <Txt style={{ fontSize: 16, lineHeight: 24, fontWeight: "500" }}>{s.name}</Txt>
               {s.error && <Badge tone="amber">使えません</Badge>}
               {s.scripts && <Badge>スクリプト付き</Badge>}
               {s.from && <Badge>{s.from}から</Badge>}
@@ -75,7 +75,7 @@ export function SkillsTab() {
                 </Badge>
               ))}
             </View>
-            <Text numberOfLines={2} style={{ fontSize: 14, lineHeight: 20, color: s.error ? t.tones.amber.fg : t.muted }}>
+            <Text numberOfLines={2} style={{ fontSize: 14, lineHeight: 20, color: s.error ? t.tones.amber.fg : t.subtle }}>
               {s.error ?? s.description}
             </Text>
           </Pressable>
@@ -152,8 +152,8 @@ function AddSkill({ onClose }: { onClose(): void }) {
             ] as const
           ).map(([Icon, title, desc, go]) => (
             <Pressable key={title} onPress={go} style={({ pressed }) => ({ borderWidth: 1, borderColor: t.cardBorder, borderRadius: 12, padding: 16, gap: 4, backgroundColor: pressed ? t.hover : "transparent" })}>
-              <Icon size={20} color={t.muted} />
-              <Txt style={{ marginTop: 4, fontWeight: "500" }}>{title}</Txt>
+              <Icon size={20} color={t.subtle} />
+              <Txt style={{ marginTop: 4, fontSize: 16, lineHeight: 24, fontWeight: "500" }}>{title}</Txt>
               <Hint>{desc}</Hint>
             </Pressable>
           ))}
@@ -170,13 +170,14 @@ function AddSkill({ onClose }: { onClose(): void }) {
           <Hint>
             {picked.length} ファイル（{fileSize(picked.reduce((n, f) => n + f.size, 0))}）
           </Hint>
-          <View style={{ borderRadius: 8, backgroundColor: t.surface, padding: 12 }}>
+          {/* max-h-60 で、中だけ流す */}
+          <ScrollView style={{ maxHeight: 240, borderRadius: 8, backgroundColor: t.secondaryHover }} contentContainerStyle={{ padding: 12 }} nestedScrollEnabled>
             {picked.map((f) => (
-              <Text key={f.path} style={{ fontFamily: mono, fontSize: 12, color: t.text }}>
+              <Text key={f.path} style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text }}>
                 {f.path}
               </Text>
             ))}
-          </View>
+          </ScrollView>
           <Hint>外から入手したものは、中身を読んでから追加してください。選んだ Bot は、この手順に従って動きます。</Hint>
         </>
       )}
@@ -346,7 +347,7 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
       title={file ? `${name} / ${file.path}` : name}
       footer={
         <>
-          <Button style={{ marginRight: "auto" }} variant="danger" icon={Trash2} disabled={busy || !skill} onPress={() => void (file ? removeFile() : remove())}>
+          <Button style={{ marginRight: "auto" }} variant="danger" icon={Trash2} iconSize={14} disabled={busy || !skill} onPress={() => void (file ? removeFile() : remove())}>
             削除
           </Button>
           {file ? (
@@ -377,13 +378,13 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
         )
       ) : (
         <>
-          {skill.error && <Text style={{ borderRadius: 8, backgroundColor: t.tones.amber.bg, color: t.tones.amber.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14 }}>{skill.error}</Text>}
+          {skill.error && <Text style={{ borderRadius: 8, backgroundColor: t.tones.amber.bg, color: t.tones.amber.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, lineHeight: 20 }}>{skill.error}</Text>}
           <Field label="SKILL.md" hint="先頭の --- の間に、Bot に見せる説明（description）を書きます。直した内容は、Bot が次に読んだときから使われます">
             <Textarea rows={16} value={content} onChangeText={setContent} style={{ fontFamily: mono, fontSize: 12 }} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
           </Field>
           <View style={{ gap: 8 }}>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <Text style={{ fontSize: 13, fontWeight: "500", color: t.label }}>付属のファイル（{skill.files.length}）</Text>
+              <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.label }}>付属のファイル（{skill.files.length}）</Text>
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <Button size="sm" icon={Plus} disabled={busy} onPress={() => setAsking({ title: "追加するファイルの場所（例：references/example.md）", submit: addFile })}>
                   新しく書く
@@ -394,20 +395,20 @@ function EditSkill({ name, onClose }: { name: string; onClose(): void }) {
               </View>
             </View>
             {skill.files.length > 0 && (
-              <View style={{ borderWidth: 1, borderColor: t.cardBorder, borderRadius: 8, overflow: "hidden" }}>
+              <ScrollView style={{ maxHeight: 240, borderWidth: 1, borderColor: t.cardBorder, borderRadius: 8 }} nestedScrollEnabled>
                 {skill.files.map((f) => (
                   <Pressable
                     key={f.path}
                     disabled={busy}
                     onPress={() => void open(f.path)}
-                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: pressed ? t.hover : "transparent" })}
+                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: pressed ? t.secondaryHover : "transparent" })}
                   >
                     <FileText size={14} color={t.placeholder} />
-                    <Text style={{ flex: 1, fontFamily: mono, fontSize: 12, color: t.text }}>{f.path}</Text>
-                    <Text style={{ fontSize: 12, color: t.muted }}>{fileSize(f.size)}</Text>
+                    <Text style={{ flex: 1, fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text }}>{f.path}</Text>
+                    <Text style={{ fontSize: 12, lineHeight: 16, color: t.subtle }}>{fileSize(f.size)}</Text>
                   </Pressable>
                 ))}
-              </View>
+              </ScrollView>
             )}
           </View>
         </>

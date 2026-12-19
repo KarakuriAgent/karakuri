@@ -158,7 +158,8 @@ export function AgentForm({
     }
   };
 
-  const half = { flex: 1, minWidth: 140 };
+  // Web は grid-cols-2（スマホの幅でも 2 列のまま）
+  const half = { flex: 1, minWidth: 0 };
 
   return (
     <Modal
@@ -169,7 +170,7 @@ export function AgentForm({
       footer={
         <>
           {isBot && initial && (
-            <Button style={{ marginRight: "auto" }} variant="danger" icon={Trash2} disabled={busy} onPress={() => void remove()}>
+            <Button style={{ marginRight: "auto" }} variant="danger" icon={Trash2} iconSize={14} disabled={busy} onPress={() => void remove()}>
               削除
             </Button>
           )}
@@ -190,13 +191,13 @@ export function AgentForm({
         <View style={{ flex: 1, gap: 4 }}>
           <Hint>アイコンの画像。正方形に切り抜かれます</Hint>
           {avatar && (
-            <Text style={{ fontSize: 14, color: t.danger }} onPress={() => setAvatar(undefined)}>
+            <Text style={{ fontSize: 14, lineHeight: 20, color: t.danger, alignSelf: "flex-start" }} onPress={() => setAvatar(undefined)}>
               画像を外す
             </Text>
           )}
         </View>
       </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+      <View style={{ flexDirection: "row", gap: 12 }}>
         <Field label="名前" style={half}>
           <Input value={name} onChangeText={setName} placeholder={isBot ? "秘書" : "アシスタント"} />
         </Field>
@@ -221,11 +222,11 @@ export function AgentForm({
             <Select title="グループ" value={groupId} onChange={setGroupId} disabled={isMain || asMain} options={groups.map((g) => ({ value: g.id, label: g.name }))} />
           </Field>
           {initial?.groupId && groupId !== initial.groupId && (
-            <Text style={{ borderRadius: 8, backgroundColor: t.tones.amber.bg, color: t.tones.amber.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14 }}>
-              移動すると、今のグループの Bot とはやりとりできなくなります。
-            </Text>
+            <View style={{ borderRadius: 8, backgroundColor: t.tones.amber.bg, paddingHorizontal: 12, paddingVertical: 8 }}>
+              <Text style={{ color: t.tones.amber.fg, fontSize: 14, lineHeight: 20 }}>移動すると、今のグループの Bot とはやりとりできなくなります。</Text>
+            </View>
           )}
-          <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 24, rowGap: 8 }}>
             <Checkbox label="同じグループの Bot とやりとりする" checked={messaging} onChange={setMessaging} />
             <Checkbox label="メインの Bot にする" checked={!!main && groupId === MAIN_GROUP_ID} disabled={isMain || asMain || groupId !== MAIN_GROUP_ID} onChange={setMain} />
           </View>
@@ -236,7 +237,7 @@ export function AgentForm({
         <Checkbox label="端末に通知する" checked={notify} onChange={setNotify} />
         <Hint small>{isBot ? "" : "すべてのチャットに効きます。"}承認待ちは、オフでも通知します。受け取る端末は、設定の「一般」で選びます</Hint>
       </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+      <View style={{ flexDirection: "row", gap: 12 }}>
         <Field label="モデル" style={half}>
           <Select title="モデル" value={modelId} onChange={setModelId} options={models.map((m) => ({ value: m.id, label: m.id }))} />
         </Field>
@@ -251,7 +252,7 @@ export function AgentForm({
       <Field label="システムプロンプト">
         <Textarea rows={10} value={prompt} onChangeText={setPrompt} placeholder="あなたは丁寧なアシスタントです。" />
       </Field>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+      <View style={{ flexDirection: "row", gap: 12 }}>
         <Field label="temperature（任意）" hint="空ならモデルの既定値" style={half}>
           <Input keyboardType="decimal-pad" value={temp} onChangeText={setTemp} placeholder="0.7" />
         </Field>
@@ -261,16 +262,16 @@ export function AgentForm({
       </View>
       {(settings.voice?.enabled || initial?.voice) && (
         <View style={{ gap: 12, borderWidth: 1, borderColor: t.cardBorder, borderRadius: 12, padding: 16 }}>
-          <View style={{ gap: 8 }}>
-            <View>
-              <Text style={{ fontSize: 14, fontWeight: "500", color: t.text }}>音声通話の声</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <View style={{ flexShrink: 1 }}>
+              <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: "500", color: t.text }}>音声通話の声</Text>
               <Hint small>オフにすると、設定の「音声」で選んだ既定の声を使います</Hint>
             </View>
             <Checkbox label="このエージェント専用の声を使う" checked={customVoice} onChange={setCustomVoice} />
           </View>
           {customVoice && (
             <View style={{ gap: 12, paddingTop: 4 }}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+              <View style={{ flexDirection: "row", gap: 12 }}>
                 <Field label="声（voice）" style={half}>
                   <Select
                     title="声（voice）"

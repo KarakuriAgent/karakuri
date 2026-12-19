@@ -2,7 +2,6 @@
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
-import { router } from "expo-router";
 import { ChevronRight, LogIn, LogOut, Pencil, Plus, Puzzle, RefreshCw, Trash2 } from "lucide-react-native";
 import { ACTION_LABEL, cleanPolicies, describeAction, toolLoginMessage, toolLoginOutcome, type ToolAction, type ToolKind, type ToolPolicy, type ToolProviderView } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
@@ -11,6 +10,7 @@ import { PolicyEditor } from "./PolicyEditor";
 import { ServerExtras } from "./ServerExtras";
 import { Badge, Button, Card, Checkbox, confirmAsk, EmptyState, Field, Hint, Input, ListInput, Modal, mono, Select, Textarea, withoutBlankLines } from "../ui/kit";
 import { useTheme } from "../ui/theme";
+import { useOpenSettings } from "./nav";
 
 type Api = ReturnType<typeof useClient>["api"];
 
@@ -26,10 +26,11 @@ const goToLogin = async (api: Api, id: string): Promise<string | undefined> => {
 
 function ErrorNote({ children }: { children: string }) {
   const t = useTheme();
-  return <Text style={{ borderRadius: 8, overflow: "hidden", backgroundColor: t.tones.red.bg, color: t.tones.red.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14 }}>{children}</Text>;
+  return <Text style={{ borderRadius: 8, overflow: "hidden", backgroundColor: t.tones.red.bg, color: t.tones.red.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, lineHeight: 20 }}>{children}</Text>;
 }
 
 export function ToolsTab() {
+  const openSettings = useOpenSettings();
   const { api } = useClient();
   const { toolProviders, plugins, settings, reloadConfig, toast, report } = useApp();
   const t = useTheme();
@@ -89,14 +90,14 @@ export function ToolsTab() {
             <View style={{ gap: 12 }}>
               <View>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                  <Text style={{ fontSize: 15, fontWeight: "500", color: t.text }}>{p.name}</Text>
+                  <Text style={{ fontSize: 16, lineHeight: 24, fontWeight: "500", color: t.text }}>{p.name}</Text>
                   {p.system ? <Badge tone="blue">システム</Badge> : <Badge>{kinds.find((k) => k.kind === p.kind)?.label ?? p.kind}</Badge>}
                   {!p.enabled && <Badge tone="amber">無効</Badge>}
                   {p.login && (p.login.state === "ok" ? <Badge tone="green">ログイン済み</Badge> : <Badge tone="amber">ログインが必要</Badge>)}
                   {!needsLogin(p) && (p.check?.error ? <Badge tone="red">エラー</Badge> : p.check && <Badge tone="green">確認済み</Badge>)}
                   {!!p.changedTools?.length && <Badge tone="amber">変更あり</Badge>}
                 </View>
-                <Text style={{ marginTop: 4, fontFamily: mono, fontSize: 12, color: t.muted }}>{p.id}</Text>
+                <Text style={{ marginTop: 4, fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.subtle }}>{p.id}</Text>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
                 {needsLogin(p) ? (
@@ -122,7 +123,7 @@ export function ToolsTab() {
                   更新
                 </Button>
                 {pluginOwner && (
-                  <Button size="sm" variant="ghost" icon={Puzzle} onPress={() => router.push("/settings/plugins")}>
+                  <Button size="sm" variant="ghost" icon={Puzzle} onPress={() => openSettings("/settings/plugins")}>
                     プラグイン設定
                   </Button>
                 )}
@@ -145,14 +146,14 @@ export function ToolsTab() {
               </View>
             </View>
             {!!p.changedTools?.length && (
-              <Text style={{ fontSize: 12, lineHeight: 17, color: t.tones.amber.fg }}>
+              <Text style={{ fontSize: 12, lineHeight: 16, color: t.tones.amber.fg }}>
                 サーバー側で変わった道具が {p.changedTools.length} 個あります。「更新」を押すまで、Bot には前の説明のまま渡します。
               </Text>
             )}
             {!needsLogin(p) && p.check?.error ? <ErrorNote>{p.check.error}</ErrorNote> : null}
             <Pressable onPress={() => setOpen(open === p.id ? null : p.id)} accessibilityState={{ expanded: open === p.id }} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start" }}>
               <ChevronRight size={14} color={t.muted} style={{ transform: [{ rotate: open === p.id ? "90deg" : "0deg" }] }} />
-              <Text style={{ fontSize: 13, color: t.muted }}>道具 {p.expose ? `${p.tools.filter((x) => p.expose!.includes(x.name)).length} / ${p.tools.length}` : p.tools.length} 個</Text>
+              <Text style={{ fontSize: 13, lineHeight: 19, color: t.muted }}>道具 {p.expose ? `${p.tools.filter((x) => p.expose!.includes(x.name)).length} / ${p.tools.length}` : p.tools.length} 個</Text>
             </Pressable>
             {open === p.id && <CommonPolicies key={JSON.stringify([p.policies ?? {}, p.expose ?? null])} provider={p} />}
             {open === p.id && p.prompts && (
@@ -219,7 +220,7 @@ function CommonPolicies({ provider: p }: { provider: ToolProviderView }) {
             チェックした {names.filter((n) => exposed.includes(n)).length} 個を、Bot の編集画面で選べます（Bot が全部使うと、説明に約 {p.tools.reduce((n, t) => n + (exposed.includes(t.name) ? t.tokens : 0), 0).toLocaleString()} トークン）
           </Hint>
           <Pressable hitSlop={6} style={{ alignSelf: "flex-start" }} onPress={() => setExposed(all ? [] : [...new Set([...exposed, ...names])])}>
-            <Text style={{ fontSize: 12, color: th.link }}>{all ? "すべて外す" : "すべて選ぶ"}</Text>
+            <Text style={{ fontSize: 12, lineHeight: 16, color: th.link }}>{all ? "すべて外す" : "すべて選ぶ"}</Text>
           </Pressable>
         </View>
       )}
@@ -228,7 +229,7 @@ function CommonPolicies({ provider: p }: { provider: ToolProviderView }) {
         {p.tools.length > 1 && (
           <Select<ToolAction | "">
             title="まとめて変える"
-            style={{ minHeight: 34 }}
+            style={{ height: 32 }}
             value=""
             placeholder="まとめて変える…"
             options={[{ value: "", label: "まとめて変える…", disabled: true }, ...Object.entries(ACTION_LABEL).map(([a, label]) => ({ value: a as ToolAction, label }))]}
@@ -243,13 +244,14 @@ function CommonPolicies({ provider: p }: { provider: ToolProviderView }) {
         {p.tools.map((t) => (
           <View key={t.name} style={{ gap: 6 }}>
             <View>
-              <Checkbox
-                label={<Text style={{ fontSize: 14, fontWeight: "500", color: th.text }}>{t.label ?? t.name}</Text>}
-                checked={exposed.includes(t.name)}
-                onChange={(on) => setExposed(on ? [...exposed, t.name] : exposed.filter((n) => n !== t.name))}
-              />
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-                <Text style={{ fontFamily: mono, fontSize: 12, color: th.muted }}>{t.callName}</Text>
+              {/* Web と同じく、名前・呼び名・バッジを 1 行に続けて並べる */}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 4, rowGap: 2 }}>
+                <Checkbox
+                  label={<Text style={{ fontSize: 14, lineHeight: 20, fontWeight: "500", color: th.text }}>{t.label ?? t.name}</Text>}
+                  checked={exposed.includes(t.name)}
+                  onChange={(on) => setExposed(on ? [...exposed, t.name] : exposed.filter((n) => n !== t.name))}
+                />
+                <Text style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: th.subtle }}>{t.callName}</Text>
                 {p.changedTools?.includes(t.name) && <Badge tone="amber">変更あり</Badge>}
               </View>
               <Hint small>{t.description}</Hint>

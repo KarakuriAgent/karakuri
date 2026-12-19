@@ -63,18 +63,19 @@ export function DateTimeField({
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          minHeight: 40,
+          // Web の <Input type="date|time"> と同じ h-9
+          height: 36,
           borderWidth: 1,
           borderRadius: 8,
           paddingHorizontal: 12,
           borderColor: t.border,
-          backgroundColor: disabled ? t.surface : pressed ? t.hover : t.field,
+          backgroundColor: disabled ? t.fieldDisabled : pressed ? t.secondaryHover : t.field,
         },
         style,
       ]}
     >
       <Icon size={14} color={t.muted} />
-      <Text style={{ flex: 1, fontSize: 14, color: disabled ? t.muted : value ? t.text : t.placeholder }}>{value || placeholder}</Text>
+      <Text style={{ flex: 1, fontSize: 14, color: disabled ? t.fieldDisabledText : value ? t.text : t.placeholder }}>{value || placeholder}</Text>
       {clearable && value && !disabled ? (
         <Pressable onPress={() => onChange("")} hitSlop={8} accessibilityLabel="消す">
           <X size={14} color={t.muted} />

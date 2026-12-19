@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSession } from "../src/session";
-import { Button, Field, Muted } from "../src/ui/parts";
+import { Button, Field, Hint, Input } from "../src/ui/kit";
 import { useTheme } from "../src/ui/theme";
 
 export default function Login() {
@@ -37,20 +37,34 @@ export default function Login() {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={[s.root, { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 24 }]} keyboardShouldPersistTaps="handled">
-        <Text style={[s.title, { color: t.text }]}>karakuri</Text>
-        <Field label="サーバーの URL" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://karakuri.example.com" />
-        <Button variant="primary" title="ブラウザでログイン" loading={busy === "browser"} disabled={!!busy} onPress={() => void run("browser")} />
-        <Muted>ブラウザでいつものログインをしたあと、「この端末を登録しますか」で「登録する」を押すと、アプリに戻ります。</Muted>
-        {error ? <Text style={{ color: t.danger }}>{error}</Text> : null}
-        <View style={[s.sep, { backgroundColor: t.border }]} />
+        <View>
+          <Text style={[s.title, { color: t.text }]}>karakuri</Text>
+          <Text style={{ marginTop: 4, fontSize: 14, lineHeight: 20, color: t.subtle }}>サーバーにログインします</Text>
+        </View>
+        <Field label="サーバーの URL">
+          <Input value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://karakuri.example.com" />
+        </Field>
+        <View style={{ gap: 8 }}>
+          <Button variant="primary" loading={busy === "browser"} disabled={!!busy} onPress={() => void run("browser")} style={s.wide}>
+            ブラウザでログイン
+          </Button>
+          <Hint small>ブラウザでいつものログインをしたあと、「この端末を登録しますか」で「登録する」を押すと、アプリに戻ります。</Hint>
+        </View>
+        {error ? <Text style={{ fontSize: 14, lineHeight: 20, color: t.danger }}>{error}</Text> : null}
+        <View style={[s.sep, { backgroundColor: t.cardBorder }]} />
         {showToken ? (
           <>
-            <Field label="個人用 API トークン" value={token} onChangeText={setToken} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="krk_..." />
-            <Muted>Web の「設定 → 一般 → 個人用 API トークン」で発行したもの。開発中の確かめ用です。</Muted>
-            <Button title="トークンでログイン" loading={busy === "token"} disabled={!!busy || !token.trim()} onPress={() => void run("token")} />
+            <Field label="個人用 API トークン" hint="Web の「設定 → 一般 → 個人用 API トークン」で発行したもの。開発中の確かめ用です。">
+              <Input value={token} onChangeText={setToken} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="krk_..." />
+            </Field>
+            <Button loading={busy === "token"} disabled={!!busy || !token.trim()} onPress={() => void run("token")} style={s.wide}>
+              トークンでログイン
+            </Button>
           </>
         ) : (
-          <Button variant="ghost" small title="トークンを貼り付けてログイン" onPress={() => setShowToken(true)} />
+          <Button variant="ghost" size="sm" onPress={() => setShowToken(true)}>
+            トークンを貼り付けてログイン
+          </Button>
         )}
       </ScrollView>
     </KeyboardAvoidingView>
@@ -58,7 +72,9 @@ export default function Login() {
 }
 
 const s = StyleSheet.create({
-  root: { paddingHorizontal: 24, gap: 14, maxWidth: 520, width: "100%", alignSelf: "center" },
-  title: { fontSize: 28, fontWeight: "700", marginBottom: 12 },
-  sep: { height: StyleSheet.hairlineWidth, marginVertical: 8 },
+  // Web の設定の main と同じ余白（px-4）。字の大きさも設定の見出し（text-xl font-semibold tracking-tight）に合わせる
+  root: { paddingHorizontal: 16, gap: 16, maxWidth: 448, width: "100%", alignSelf: "center" },
+  title: { fontSize: 20, lineHeight: 28, fontWeight: "600", letterSpacing: -0.5 },
+  wide: { alignSelf: "stretch" },
+  sep: { height: 1, marginVertical: 4 },
 });

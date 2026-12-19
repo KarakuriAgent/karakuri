@@ -88,7 +88,7 @@ export function MemoryPanel({ bot, onClose }: { bot: AgentProfile; onClose(): vo
               <ItemForm initial={i} onCancel={() => setEditing(null)} onSave={async (b) => void ((await act(() => api.updateMemory(bot.id, i.id, b))) && setEditing(null))} />
             ) : (
               <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                <View style={{ flex: 1, gap: 4 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                   <Text selectable style={{ fontSize: 14, lineHeight: 24, color: t.text }}>
                     {i.text}
                   </Text>
@@ -113,8 +113,8 @@ export function MemoryPanel({ bot, onClose }: { bot: AgentProfile; onClose(): vo
           <View style={{ gap: 4 }}>
             {revisions.map((r) => (
               <View key={r.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <Text style={{ fontSize: 14, color: t.muted, fontVariant: ["tabular-nums"] }}>{when(r.createdAt)}</Text>
-                <Txt numberOfLines={2} style={{ flex: 1 }}>
+                <Text style={{ fontSize: 14, lineHeight: 20, color: t.subtle, fontVariant: ["tabular-nums"] }}>{when(r.createdAt)}</Text>
+                <Txt numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
                   {TRIGGERS[r.trigger]} · {r.status === "failed" ? `失敗: ${r.error ?? ""}` : `${r.accepted.length} 件の変更`}
                 </Txt>
                 {r.status === "applied" && (
@@ -150,9 +150,8 @@ function ItemForm({ initial, onSave, onCancel }: { initial?: MemoryItem; onSave(
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <Hint>期限（任意）</Hint>
         <DateTimeField mode="date" clearable style={{ width: 160 }} value={date} onChange={setDate} placeholder="2026-12-31" accessibilityLabel="期限の日付" />
-        <DateTimeField mode="time" clearable style={{ width: 120 }} value={time} disabled={!date} onChange={setTime} placeholder="10:00" accessibilityLabel="期限の時刻" />
-      </View>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <DateTimeField mode="time" clearable style={{ width: 112 }} value={time} disabled={!date} onChange={setTime} placeholder="10:00" accessibilityLabel="期限の時刻" />
+        <View style={{ flex: 1 }} />
         <Button size="sm" onPress={onCancel}>
           キャンセル
         </Button>

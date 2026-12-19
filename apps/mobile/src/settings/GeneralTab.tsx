@@ -1,6 +1,6 @@
 // Web の settings/GeneralTab.tsx と NotificationsCard.tsx を移したもの
 import { useCallback, useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Text, useColorScheme, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Check, Copy, KeyRound, LogOut, Send, Trash2 } from "lucide-react-native";
 import type { ApiTokenView, PushDeviceView } from "@karakuri/client";
@@ -63,54 +63,60 @@ function NotificationsCard() {
         <H2>通知</H2>
         <Hint>画面を閉じていても、返信・失敗・承認待ちを知らせます。Bot ごとのオン・オフは、Bot の編集画面で選べます。</Hint>
       </View>
-      <Checkbox label="この端末で受け取る" checked={on} disabled={busy || (!on && supported === false)} onChange={() => void toggle()} />
-      {supported === false && !on ? (
-        <Text style={{ fontSize: 13, color: t.warn }}>サーバーがアプリへの通知に対応していません。サーバーに KARAKURI_FCM_SERVICE_ACCOUNT を設定してください。</Text>
-      ) : (
-        <Hint small>音声アシスタントのアプリや、この端末のブラウザでも通知を受けていると、同じ知らせが重なって届きます。どれか 1 つにしてください。</Hint>
-      )}
+      {/* Web は Checkbox の下に mt-2 で注意を出す */}
+      <View style={{ gap: 8 }}>
+        <Checkbox label="この端末で受け取る" checked={on} disabled={busy || (!on && supported === false)} onChange={() => void toggle()} />
+        {supported === false && !on ? (
+          <Text style={{ fontSize: 14, lineHeight: 20, color: t.warn }}>サーバーがアプリへの通知に対応していません。サーバーに KARAKURI_FCM_SERVICE_ACCOUNT を設定してください。</Text>
+        ) : (
+          <Hint small>音声アシスタントのアプリや、この端末のブラウザでも通知を受けていると、同じ知らせが重なって届きます。どれか 1 つにしてください。</Hint>
+        )}
+      </View>
       {devices.length > 0 && (
-        <Rows bordered={false}>
-          {devices.map((d) => (
-            <View key={d.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Txt numberOfLines={1}>{d.label}</Txt>
-                <Hint small>
-                  {d.id === mine && "この端末 · "}
-                  {day(d.createdAt)} に登録
-                </Hint>
-                {d.lastError ? (
-                  <Text style={{ fontSize: 12, color: t.danger }}>
-                    {day(d.lastError.at)} に送れませんでした：{d.lastError.message}
-                  </Text>
-                ) : null}
+        <View style={{ borderTopWidth: 1, borderColor: t.cardBorder }}>
+          <Rows bordered={false}>
+            {devices.map((d) => (
+              <View key={d.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Txt numberOfLines={1}>{d.label}</Txt>
+                  <Hint small>
+                    {d.id === mine && "この端末 · "}
+                    {day(d.createdAt)} に登録
+                  </Hint>
+                  {d.lastError ? (
+                    <Text style={{ fontSize: 12, lineHeight: 16, color: t.danger }}>
+                      {day(d.lastError.at)} に送れませんでした：
+                      {d.lastError.message}
+                    </Text>
+                  ) : null}
+                </View>
+                <Button
+                  size="sm"
+                  icon={Send}
+                  disabled={busy}
+                  onPress={run(async () => {
+                    const r = await api.testPushDevice(d.id);
+                    if (!r.ok) throw new Error(`送れませんでした：${r.error}`);
+                    toast("送りました。届かないときは、端末の側の通知の設定を確認してください");
+                  })}
+                >
+                  試しに送る
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon={Trash2}
+                  accessibilityLabel={`${d.label} を削除`}
+                  disabled={busy}
+                  onPress={run(async () => {
+                    if (d.id === mine) return disablePush(api);
+                    if (await confirmAsk(`「${d.label}」に通知を送るのをやめますか？`, { ok: "やめる", destructive: true })) await api.deletePushDevice(d.id);
+                  })}
+                />
               </View>
-              <Button
-                size="sm"
-                icon={Send}
-                disabled={busy}
-                onPress={run(async () => {
-                  const r = await api.testPushDevice(d.id);
-                  if (!r.ok) throw new Error(`送れませんでした：${r.error}`);
-                  toast("送りました。届かないときは、端末の側の通知の設定を確認してください");
-                })}
-              >
-                試しに送る
-              </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                icon={Trash2}
-                accessibilityLabel={`${d.label} を削除`}
-                disabled={busy}
-                onPress={run(async () => {
-                  if (d.id === mine) return disablePush(api);
-                  if (await confirmAsk(`「${d.label}」に通知を送るのをやめますか？`, { ok: "やめる", destructive: true })) await api.deletePushDevice(d.id);
-                })}
-              />
-            </View>
-          ))}
-        </Rows>
+            ))}
+          </Rows>
+        </View>
       )}
     </Card>
   );
@@ -120,6 +126,7 @@ function ApiTokensCard() {
   const { api } = useClient();
   const { toast, report } = useApp();
   const t = useTheme();
+  const dark = useColorScheme() === "dark";
   const [tokens, setTokens] = useState<ApiTokenView[]>([]);
   const [label, setLabel] = useState("");
   const [creating, setCreating] = useState(false);
@@ -161,36 +168,44 @@ function ApiTokensCard() {
         <H2>個人用 API トークン</H2>
         <Hint small>モバイル音声アシスタントアプリや常駐ブリッジから Bearer 認証で接続するためのトークンです</Hint>
       </View>
-      <Field label="端末・用途の名前">
-        <Input value={label} onChangeText={setLabel} placeholder="Android (Pixel / Even G2)" onSubmitEditing={() => void create()} returnKeyType="done" />
-      </Field>
-      <Button icon={KeyRound} loading={creating} disabled={!label.trim()} onPress={() => void create()}>
-        トークンを発行
-      </Button>
+      {/* スマホの幅では、欄とボタンを縦に gap-2 で並べる */}
+      <View style={{ gap: 8 }}>
+        <Field label="端末・用途の名前">
+          <Input value={label} onChangeText={setLabel} placeholder="Android (Pixel / Even G2)" onSubmitEditing={() => void create()} returnKeyType="done" />
+        </Field>
+        <Button icon={KeyRound} loading={creating} disabled={!label.trim()} onPress={() => void create()}>
+          トークンを発行
+        </Button>
+      </View>
       {issued && (
-        <View style={{ borderWidth: 1, borderColor: t.tones.green.fg + "66", backgroundColor: t.tones.green.bg, borderRadius: 12, padding: 14, gap: 8 }}>
-          <Text style={{ fontSize: 12, fontWeight: "500", color: t.tones.green.fg }}>このトークンは一度だけ表示されます。アプリの設定に貼り付けて保管してください。</Text>
-          <Text selectable style={{ fontFamily: mono, fontSize: 12, color: t.text, backgroundColor: t.field, borderRadius: 8, padding: 8 }}>
-            {issued}
-          </Text>
-          <Button
-            size="sm"
-            icon={copied ? Check : Copy}
-            onPress={async () => {
-              await Clipboard.setStringAsync(issued);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1800);
-            }}
-          >
-            {copied ? "コピー済み" : "コピー"}
-          </Button>
+        <View style={{ borderWidth: 1, borderColor: dark ? "#065f46" : "#6ee7b7", backgroundColor: dark ? "#022c2266" : "#ecfdf5b3", borderRadius: 12, padding: 14, gap: 8 }}>
+          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: "500", color: t.tones.green.fg }}>このトークンは一度だけ表示されます。アプリの設定に貼り付けて保管してください。</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text
+              selectable
+              style={{ flex: 1, minWidth: 0, fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text, backgroundColor: t.field, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 }}
+            >
+              {issued}
+            </Text>
+            <Button
+              size="sm"
+              icon={copied ? Check : Copy}
+              onPress={async () => {
+                await Clipboard.setStringAsync(issued);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1800);
+              }}
+            >
+              {copied ? "コピー済み" : "コピー"}
+            </Button>
+          </View>
         </View>
       )}
       {tokens.length > 0 && (
         <Rows>
           {tokens.map((x) => (
             <View key={x.id} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 10 }}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Txt numberOfLines={1} style={{ fontWeight: "500" }}>
                   {x.label}
                 </Txt>
@@ -254,12 +269,13 @@ export function GeneralTab() {
             ] as const
           ).map(([k, v]) => (
             <View key={k} style={{ flexDirection: "row" }}>
-              <Text style={{ width: 96, fontSize: 14, color: t.muted }}>{k}</Text>
+              <Text style={{ width: 128, fontSize: 14, lineHeight: 20, color: t.subtle }}>{k}</Text>
               <Txt style={{ flex: 1 }}>{v}</Txt>
             </View>
           ))}
         </View>
         <Button
+          style={{ marginTop: 4 }}
           icon={LogOut}
           onPress={async () => {
             if (await confirmAsk("この端末のトークンをサーバーから消します。もう一度使うときは、ログインし直してください。", { title: "ログアウトしますか", ok: "ログアウト", destructive: true })) {

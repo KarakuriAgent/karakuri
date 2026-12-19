@@ -55,13 +55,13 @@ export function ProvidersTab() {
           <Card key={p.id} padding={16} style={{ gap: 12 }}>
             <View style={{ gap: 4 }}>
               <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                <Txt style={{ fontWeight: "500" }}>{p.id}</Txt>
+                <Txt style={{ fontSize: 16, lineHeight: 24, fontWeight: "500" }}>{p.id}</Txt>
                 <Badge>{p.kind}</Badge>
                 {p.catalog && <Badge tone="blue">カタログ: {p.catalog}</Badge>}
                 {p.autoSeeded && <Badge tone="amber">自動登録</Badge>}
                 {p.hasApiKey ? <Badge tone="green">API キー設定済み</Badge> : p.apiKeyEnv ? <Badge>env: {p.apiKeyEnv}</Badge> : <Badge>キーなし</Badge>}
               </View>
-              <Text numberOfLines={1} style={{ fontFamily: mono, fontSize: 12, color: t.muted }}>
+              <Text numberOfLines={1} style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.subtle }}>
                 {p.baseUrl}
               </Text>
               <Hint small>モデル {count} 件</Hint>
@@ -170,7 +170,7 @@ function CatalogForm({ onClose, onCustom }: { onClose(): void; onCustom(): void 
       </Field>
       {entry && (
         <>
-          <Text style={{ borderRadius: 8, backgroundColor: t.surface, paddingHorizontal: 12, paddingVertical: 8, fontFamily: mono, fontSize: 12, color: t.muted }}>
+          <Text style={{ borderRadius: 8, backgroundColor: t.secondaryHover, paddingHorizontal: 12, paddingVertical: 8, fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.muted }}>
             {entry.kind} · {entry.baseUrl}
           </Text>
           <Field label="ID" hint={`省略時は ${entry.catalog}`}>
@@ -282,15 +282,20 @@ function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; 
         />
       </Field>
       <View style={{ borderWidth: 1, borderColor: t.cardBorder, borderRadius: 8, padding: 12, gap: 12 }}>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: t.text }}>モデル取得時の既定値</Text>
-        <Field label="コンテキスト長">
-          <Input keyboardType="number-pad" value={ctx} onChangeText={setCtx} placeholder="32768" />
-        </Field>
-        <Field label="最大出力トークン">
-          <Input keyboardType="number-pad" value={maxTok} onChangeText={setMaxTok} placeholder="8192" />
-        </Field>
-        <Checkbox label="推論（thinking）対応" checked={reasoning} onChange={setReasoning} />
-        <Checkbox label="画像入力" checked={image} onChange={setImage} />
+        <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.text }}>モデル取得時の既定値</Text>
+        {/* Web と同じく、スマホの幅でも 2 列（grid-cols-2 gap-3） */}
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          <Field label="コンテキスト長" style={{ flex: 1 }}>
+            <Input keyboardType="number-pad" value={ctx} onChangeText={setCtx} placeholder="32768" />
+          </Field>
+          <Field label="最大出力トークン" style={{ flex: 1 }}>
+            <Input keyboardType="number-pad" value={maxTok} onChangeText={setMaxTok} placeholder="8192" />
+          </Field>
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 20, rowGap: 8 }}>
+          <Checkbox label="推論（thinking）対応" checked={reasoning} onChange={setReasoning} />
+          <Checkbox label="画像入力" checked={image} onChange={setImage} />
+        </View>
       </View>
     </Modal>
   );
@@ -333,7 +338,7 @@ function ApiKeyModal({ provider, onClose }: { provider: ProviderConfig; onClose(
         </Footer>
       }
     >
-      <Hint style={{ fontSize: 14, lineHeight: 20 }}>
+      <Hint>
         {provider.hasApiKey ? "設定済みです。新しい値を入れると上書きします。" : "未設定です。"}
         保存した値はサーバーで暗号化され、画面には二度と表示されません。
         {provider.apiKeyEnv && ` 未設定のときは環境変数 ${provider.apiKeyEnv} を使います。`}
@@ -343,23 +348,23 @@ function ApiKeyModal({ provider, onClose }: { provider: ProviderConfig; onClose(
   );
 }
 
-/** 一覧の行の、チェックの四角（Web の <input type="checkbox">） */
+/** 一覧の行の、チェックの四角（Web の <input type="checkbox" className="size-4">。kit の Checkbox と同じ形） */
 function CheckBoxMark({ checked }: { checked: boolean }) {
   const t = useTheme();
   return (
     <View
       style={{
-        width: 18,
-        height: 18,
-        borderRadius: 4,
-        borderWidth: 1.5,
-        borderColor: checked ? t.primary : t.border,
-        backgroundColor: checked ? t.primary : "transparent",
+        width: 16,
+        height: 16,
+        borderRadius: 3,
+        borderWidth: 1,
+        borderColor: checked ? t.primary : t.checkBorder,
+        backgroundColor: checked ? t.primary : t.field,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      {checked ? <Check size={13} color={t.onPrimary} strokeWidth={3} /> : null}
+      {checked ? <Check size={12} color={t.onPrimary} strokeWidth={3} /> : null}
     </View>
   );
 }
@@ -420,7 +425,7 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
       title={`モデルを取得: ${provider.id}`}
       footer={
         <Footer>
-          <Hint style={{ marginRight: "auto", fontSize: 14 }}>{picked.size} 件選択</Hint>
+          <Hint style={{ marginRight: "auto" }}>{picked.size} 件選択</Hint>
           <Button onPress={onClose}>閉じる</Button>
           <Button variant="primary" loading={busy} disabled={picked.size === 0} onPress={() => void register()}>
             {updating === 0 ? "登録" : updating === picked.size ? "更新" : "登録・更新"}
@@ -429,15 +434,15 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
       }
     >
       {error && (
-        <Text style={{ borderRadius: 8, backgroundColor: t.tones.red.bg, color: t.tones.red.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14 }}>{error}</Text>
+        <Text style={{ borderRadius: 8, backgroundColor: t.tones.red.bg, color: t.tones.red.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, lineHeight: 20 }}>{error}</Text>
       )}
       {warning && (
-        <Text style={{ borderRadius: 8, backgroundColor: t.tones.amber.bg, color: t.tones.amber.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14 }}>
+        <Text style={{ borderRadius: 8, backgroundColor: t.tones.amber.bg, color: t.tones.amber.fg, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, lineHeight: 20 }}>
           {warning}
           {"\n"}代わりに組み込みの一覧を表示しています。新しいモデルは含まれません。
         </Text>
       )}
-      {!items && !error && <Hint style={{ fontSize: 14 }}>読み込み中…</Hint>}
+      {!items && !error && <Hint>読み込み中…</Hint>}
       {items && (
         <>
           <View style={{ justifyContent: "center" }}>
@@ -463,31 +468,32 @@ function DiscoverModal({ provider, onClose }: { provider: ProviderConfig; onClos
                   paddingHorizontal: 12,
                   paddingVertical: 8,
                   backgroundColor: pressed ? t.hover : "transparent",
+                  // divide-zinc-100（ダークは zinc-800）
                   borderTopWidth: i > 0 ? 1 : 0,
-                  borderColor: t.cardBorder,
+                  borderColor: t.hover,
                 })}
               >
                 <CheckBoxMark checked={picked.has(m.modelId)} />
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text numberOfLines={1} style={{ fontFamily: mono, fontSize: 13, color: t.text }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={{ fontFamily: mono, fontSize: 13, lineHeight: 20, color: t.text }}>
                     {m.modelId}
                   </Text>
                   {m.name && m.name !== m.modelId && (
-                    <Hint small style={{ marginTop: -2 }}>
+                    <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: t.subtle }}>
                       {m.name}
-                    </Hint>
+                    </Text>
                   )}
-                  {/* 幅が狭いので、Web で右に並べるバッジは名前の下に置く */}
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-                    {m.reasoning && <Badge tone="blue">思考</Badge>}
-                    {m.input.includes("image") && <Badge>画像</Badge>}
-                    {m.contextGuessed ? <Badge tone="amber">長さ不明（仮 {Math.round(m.contextWindow / 1000)}K）</Badge> : <Badge>{Math.round(m.contextWindow / 1000)}K</Badge>}
-                    {m.registered && <Badge tone="green">登録済み</Badge>}
-                  </View>
+                </View>
+                {/* Web と同じく、バッジは右に並べる（shrink-0） */}
+                <View style={{ flexDirection: "row", gap: 4, flexShrink: 0 }}>
+                  {m.reasoning && <Badge tone="blue">思考</Badge>}
+                  {m.input.includes("image") && <Badge>画像</Badge>}
+                  {m.contextGuessed ? <Badge tone="amber">長さ不明（仮 {Math.round(m.contextWindow / 1000)}K）</Badge> : <Badge>{Math.round(m.contextWindow / 1000)}K</Badge>}
+                  {m.registered && <Badge tone="green">登録済み</Badge>}
                 </View>
               </Pressable>
             ))}
-            {shown.length === 0 && <Hint style={{ paddingHorizontal: 12, paddingVertical: 16, fontSize: 14 }}>該当なし</Hint>}
+            {shown.length === 0 && <Hint style={{ paddingHorizontal: 12, paddingVertical: 16 }}>該当なし</Hint>}
           </View>
         </>
       )}

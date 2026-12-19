@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { ChevronRight, Square } from "lucide-react-native";
 import type { BotView, ToolJob } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
-import { Badge, Button, Hint, Modal, mono } from "../ui/kit";
+import { Badge, Button, Hint, Modal, mono, type IconType } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 
 const POLL_MS = 5_000;
@@ -44,6 +44,9 @@ function duration(j: ToolJob): string {
   return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分` : `${Math.floor(s / 3600)} 時間 ${Math.floor((s % 3600) / 60)} 分`;
 }
 
+/** Web の Square（size-3 fill-current）。止めるボタンの塗った四角 */
+const FilledSquare: IconType = ({ color }) => <Square size={12} color={color} fill={color} />;
+
 function JobRow({ botId, job, reload }: { botId: string; job: ToolJob; reload(): Promise<void> }) {
   const { api } = useClient();
   const { report } = useApp();
@@ -72,8 +75,8 @@ function JobRow({ botId, job, reload }: { botId: string; job: ToolJob; reload():
   return (
     <View style={{ borderWidth: 1, borderColor: t.cardBorder, borderRadius: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8 }}>
-        <Pressable style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }} onPress={() => setOpen(!open)} accessibilityRole="button" accessibilityState={{ expanded: open }}>
-          <ChevronRight size={14} color={t.muted} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
+        <Pressable style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }} onPress={() => setOpen(!open)} accessibilityRole="button" accessibilityState={{ expanded: open }}>
+          <ChevronRight size={14} color={t.text} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
           <Text numberOfLines={1} style={{ flex: 1, fontFamily: mono, fontSize: 13, color: t.text }}>
             {job.command}
           </Text>
@@ -83,22 +86,20 @@ function JobRow({ botId, job, reload }: { botId: string; job: ToolJob; reload():
           {LABEL[job.status]}
           {job.status === "exited" && !job.remote && job.exitCode !== 0 && `（${job.exitCode}）`}
         </Badge>
-      </View>
-      {job.status === "running" && (
-        <View style={{ paddingHorizontal: 12, paddingBottom: 8, alignItems: "flex-end" }}>
-          <Button size="sm" variant="danger" icon={Square} loading={stopping} onPress={() => void stop()}>
+        {job.status === "running" && (
+          <Button size="sm" variant="danger" icon={FilledSquare} loading={stopping} onPress={() => void stop()}>
             停止
           </Button>
-        </View>
-      )}
+        )}
+      </View>
       {open && (
         <View style={{ gap: 8, borderTopWidth: 1, borderColor: t.cardBorder, padding: 12 }}>
-          <Text selectable style={{ fontFamily: mono, fontSize: 12, color: t.muted }}>
+          <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.subtle }}>
             {job.command}
             {job.cwd && `\n場所：${job.cwd}`}
           </Text>
-          <ScrollView nestedScrollEnabled style={{ maxHeight: 384, borderRadius: 8, backgroundColor: t.surface }} contentContainerStyle={{ padding: 12 }}>
-            <Text selectable style={{ fontFamily: mono, fontSize: 12, color: t.text }}>
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 384, borderRadius: 8, backgroundColor: t.nav }} contentContainerStyle={{ padding: 12 }}>
+            <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text }}>
               {output === undefined ? "読み込んでいます…" : output || "（まだ出力はありません）"}
             </Text>
           </ScrollView>

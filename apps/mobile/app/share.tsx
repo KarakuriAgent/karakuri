@@ -8,11 +8,13 @@ import { useApp, useClient } from "@karakuri/client/react";
 import { shrink } from "../src/platform/image";
 import { Page } from "../src/settings/Page";
 import { Button, Field, Hint, Select, Textarea } from "../src/ui/kit";
+import { useTheme } from "../src/ui/theme";
 
 const MAX_IMAGES = 4;
 
 export default function Share() {
   const { api } = useClient();
+  const t = useTheme();
   const { bots, settings, report } = useApp();
   const { shareIntent, resetShareIntent } = useShareIntentContext();
   const [botId, setBotId] = useState(settings.mainBotId ?? bots[0]?.id);
@@ -76,17 +78,16 @@ export default function Share() {
       {images.length > 0 && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {images.map((im, i) => (
-            <Image key={i} source={{ uri: `data:${im.mimeType};base64,${im.data}` }} style={{ width: 88, height: 88, borderRadius: 8 }} />
+            <Image key={i} source={{ uri: `data:${im.mimeType};base64,${im.data}` }} style={{ width: 88, height: 88, borderRadius: 8, borderWidth: 1, borderColor: t.cardBorder }} />
           ))}
         </View>
       )}
       {others > 0 && <Hint>画像のほかのファイル（{others} 個）は送れません。</Hint>}
-      <View style={{ flexDirection: "row", gap: 8 }}>
+      {/* Web の Modal の footer と同じく、右に寄せて「やめる」「送る」の順 */}
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <Button onPress={close}>やめる</Button>
         <Button variant="primary" icon={Send} loading={sending} disabled={loading || !botId || (!text.trim() && !images.length)} onPress={() => void send()}>
           送る
-        </Button>
-        <Button variant="ghost" onPress={close}>
-          やめる
         </Button>
       </View>
     </Page>

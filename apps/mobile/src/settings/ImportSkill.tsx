@@ -38,7 +38,7 @@ export function ImportSkill({ providerId, from, skill, onClose, onDone }: { prov
     }
   };
 
-  const amber = { fontSize: 14, color: t.tones.amber.fg } as const;
+  const amber = { fontSize: 14, lineHeight: 20, color: t.tones.amber.fg } as const;
 
   return (
     <Modal
@@ -73,15 +73,15 @@ export function ImportSkill({ providerId, from, skill, onClose, onDone }: { prov
                   onPress={() => setFile(f.path)}
                   style={{ borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: on ? t.primary : t.surface }}
                 >
-                  <Text style={{ fontFamily: mono, fontSize: 12, color: on ? t.onPrimary : t.text }}>
+                  <Text style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: on ? t.onPrimary : t.text }}>
                     {f.path}（{fileSize(f.size)}）
                   </Text>
                 </Pressable>
               );
             })}
           </View>
-          <ScrollView style={{ maxHeight: 320, borderRadius: 8, backgroundColor: t.surface }} contentContainerStyle={{ padding: 12 }} nestedScrollEnabled>
-            <Text selectable style={{ fontFamily: mono, fontSize: 12, color: t.text }}>
+          <ScrollView style={{ maxHeight: 320, borderRadius: 8, backgroundColor: t.side }} contentContainerStyle={{ padding: 12 }} nestedScrollEnabled>
+            <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text }}>
               {shown?.text ?? "文字のファイルではないので、表示できません"}
             </Text>
           </ScrollView>

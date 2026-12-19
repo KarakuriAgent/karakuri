@@ -204,6 +204,7 @@ Expo Router を使い、**URL を Web と同じにする**。通知の `path` �
 - 入力の決まり（予定の入力欄の変換、道具の許可の条件の整理など）は、すでに `packages/client` に移した純粋関数を使い、Web と食い違わないようにする
 - ファイルを選ぶもの（スキルのフォルダ、プラグインの ZIP、Bot のアイコン）は `expo-document-picker` と `expo-image-picker` を使う
 - 長い文の編集（スキルの `SKILL.md` など）は、普通の複数行の入力欄で始める
+- 見た目と動きは、Web をスマホで開いたときと同じにする。「会話に戻る」と横に流せるタブの列を上に置き、タブを替えても画面を積まずに中身だけを替える。`/settings` は「一般」を開く
 
 ### 会話の画面
 
@@ -367,7 +368,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 - **Markdown は、`marked` で分解して自分で描く。** 余分なネイティブの部品が要らず、表・コード・リンク・取り消し線を Web と同じに出せる。`javascript:` などのリンクは開かない
 - **ブラウザでのログインから戻る URL を、Expo Router も画面の行き先として扱う。** Android では `app.karakuri.mobile:/oauth?code=...` がアプリに届くと、`expo-web-browser` とは別に Expo Router も `/oauth` を開こうとし、「Unmatched Route」が出る。`app/+native-intent.tsx` でこの URL だけ画面を動かさないようにした
 - **実機で、ログインと会話の送受信は動いた**（`expo/fetch`）。返事が少しずつ表示されるかは、まだよく見ていない
-- **設定と Bot のパネルは、Web の部品を同じ名前で移した。** `apps/mobile/src/ui/kit.tsx` が Web の `components/ui.tsx` と同じ名前の部品（Button、Input、Select、Card、Modal など）を持ち、`src/settings/`・`src/bots/` は Web と同じファイル名・同じ props にした。見た目はまず Web に合わせ、アプリらしい形はあとで変える
+- **設定と Bot のパネルは、Web の部品を同じ名前で移した。** `apps/mobile/src/ui/kit.tsx` が Web の `components/ui.tsx` と同じ名前の部品（Button、Input、Select、Card、Modal など）を持ち、`src/settings/`・`src/bots/` は Web と同じファイル名・同じ props にした。見た目は Web をスマホで開いたときと同じにした（Tailwind の値をそのまま移す）。画面の切り替えはアニメーションなしで、引き出しのメニューは Web と同じく会話の画面を横へずらして出す
 - **ファイルの取り込みは `expo-document-picker`、声の試し聞きは `expo-audio`、日時は `@react-native-community/datetimepicker`。** Android ではフォルダを選べないので、スキルは選んだファイルをフォルダの直下に置く。中にフォルダがあるスキルは Web で足す
 - **プラグインの画面は、サーバーの入れ物の画面（`/plugin-ui-host`）を WebView で開く。** アプリは Bearer で `POST /v1/plugins/:id/ui-ticket` から 1 回・1 分だけの券をもらい、`/plugin-ui-host?ticket=…` を開く。サーバーは券と引き換えに、そのプラグインの `/plugin-ui/<id>/` だけに効く Cookie（12 時間）を渡し、中に Web と同じ sandbox の iframe でプラグインの画面を開く。iframe とアプリの間の postMessage は入れ物の画面が中継し（ArrayBuffer は base64 にする）、API と WebSocket はアプリが Bearer で代わりに呼ぶ。決まりの中身（`createPluginBridge`）は `packages/client` に移し、Web の iframe と共有した
 - **MCP Apps は、画面の HTML を Bearer で読み、WebView の中の `srcdoc` の sandbox の iframe で動かす。** CSP は中身の先頭に meta で入れる。会話の入力欄に足す・次の発言に添える（`ui/message`・`ui/update-model-context`）も Web と同じ

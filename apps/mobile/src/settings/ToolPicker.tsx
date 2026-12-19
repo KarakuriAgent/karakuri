@@ -1,7 +1,6 @@
 // Web の settings/ToolPicker.tsx を移したもの
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { router } from "expo-router";
 import { ChevronRight } from "lucide-react-native";
 import type { ToolBinding, ToolPolicy, ToolProviderView } from "@karakuri/client";
 import { describeAction } from "@karakuri/client";
@@ -10,6 +9,7 @@ import { CommandSettingsEditor } from "./CommandSettings";
 import { PolicyEditor } from "./PolicyEditor";
 import { Checkbox, Hint } from "../ui/kit";
 import { useTheme } from "../ui/theme";
+import { useOpenSettings } from "./nav";
 
 /** Bot が使う道具を 1 つずつ選ぶ */
 export function ToolPicker({
@@ -27,6 +27,7 @@ export function ToolPicker({
   secrets: Record<string, string>;
   onSecrets(v: Record<string, string>): void;
 }) {
+  const openSettings = useOpenSettings();
   const { toolProviders } = useApp();
   const th = useTheme();
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -43,12 +44,14 @@ export function ToolPicker({
   };
   const shown = (p: ToolProviderView) => p.tools.filter((t) => !p.expose || p.expose.includes(t.name));
   const usable = toolProviders.filter((p) => p.enabled).flatMap((p) => shown(p).filter((t) => chosen(p.id).includes(t.name)));
-  const amber = { fontSize: 12, color: th.tones.amber.fg } as const;
+  const amber = { fontSize: 12, lineHeight: 16, color: th.tones.amber.fg } as const;
+  // 説明などは、チェックの四角（16）と間（8）の分だけ下げる（Web の pl-6）
+  const indent = { paddingLeft: 24 } as const;
 
   return (
     <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: th.label }}>道具</Text>
+        <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: th.label }}>道具</Text>
         {usable.length > 0 && (
           <Hint small style={{ flexShrink: 1, textAlign: "right" }}>
             {usable.length} 個 · 説明に約 {usable.reduce((n, t) => n + t.tokens, 0).toLocaleString()} トークン
@@ -57,9 +60,9 @@ export function ToolPicker({
       </View>
       {toolProviders.length === 0 && (
         <View style={{ borderWidth: 1, borderStyle: "dashed", borderColor: th.border, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 }}>
-          <Text style={{ fontSize: 14, color: th.muted }}>
+          <Text style={{ fontSize: 14, lineHeight: 20, color: th.subtle }}>
             まだ登録されていません。
-            <Text style={{ color: th.link }} onPress={() => router.push("/settings/tools")}>
+            <Text style={{ color: th.link }} onPress={() => openSettings("/settings/tools")}>
               設定の「道具」
             </Text>
             から追加できます。
@@ -81,7 +84,7 @@ export function ToolPicker({
                 style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}
               >
                 <ChevronRight size={14} color={th.text} style={{ transform: [{ rotate: isOpen ? "90deg" : "0deg" }] }} />
-                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, fontWeight: "500", color: th.text }}>
+                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, fontWeight: "500", color: th.text }}>
                   {p.name}
                 </Text>
                 <Hint small>
@@ -92,7 +95,7 @@ export function ToolPicker({
               </Pressable>
               {isOpen && names.length > 0 && (
                 <Pressable hitSlop={6} onPress={() => set(p.id, all ? missing : [...missing, ...names])}>
-                  <Text style={{ fontSize: 12, color: th.link }}>{all ? "すべて外す" : "すべて選ぶ"}</Text>
+                  <Text style={{ fontSize: 12, lineHeight: 16, color: th.link }}>{all ? "すべて外す" : "すべて選ぶ"}</Text>
                 </Pressable>
               )}
             </View>
@@ -104,11 +107,11 @@ export function ToolPicker({
                 {shown(p).map((t) => (
                   <View key={t.name}>
                     <Checkbox label={t.label ?? t.name} checked={sel.includes(t.name)} onChange={(on) => set(p.id, on ? [...sel, t.name] : sel.filter((n) => n !== t.name))} />
-                    <Text numberOfLines={2} style={{ fontSize: 12, lineHeight: 17, color: th.muted }}>
+                    <Text numberOfLines={2} style={{ ...indent, fontSize: 12, lineHeight: 16, color: th.subtle }}>
                       {t.description}
                     </Text>
                     {sel.includes(t.name) && (
-                      <View style={{ marginTop: 6 }}>
+                      <View style={{ ...indent, marginTop: 6 }}>
                         <PolicyEditor
                           tool={t}
                           value={policiesOf(p.id)[t.name]}
@@ -123,7 +126,7 @@ export function ToolPicker({
                 {missing.map((n) => (
                   <View key={n}>
                     <Checkbox label={n} checked onChange={() => set(p.id, sel.filter((x) => x !== n))} />
-                    <Text style={amber}>{p.tools.some((t) => t.name === n) ? "設定の「道具」で、Bot に見せないことにしています" : "見つかりません"}。今は使われません</Text>
+                    <Text style={[amber, indent]}>{p.tools.some((t) => t.name === n) ? "設定の「道具」で、Bot に見せないことにしています" : "見つかりません"}。今は使われません</Text>
                   </View>
                 ))}
               </View>

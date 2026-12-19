@@ -1,6 +1,6 @@
 // Web の settings/ModelsTab.tsx を移したもの
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { Pencil, Plus, Trash2 } from "lucide-react-native";
 import { thinkingLabel, thinkingOptions, type ModelConfig } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
@@ -32,6 +32,7 @@ export function ModelsTab() {
               paddingHorizontal: 16,
               paddingVertical: 8,
               fontSize: 13,
+              lineHeight: 19,
               fontWeight: "500",
               color: t.text,
             }}
@@ -49,12 +50,13 @@ export function ModelsTab() {
                   gap: 12,
                   paddingHorizontal: 16,
                   paddingVertical: 10,
-                  borderTopWidth: i > 0 ? StyleSheet.hairlineWidth : 0,
-                  borderColor: t.cardBorder,
+                  // divide-zinc-100（ダークは zinc-800）
+                  borderTopWidth: i > 0 ? 1 : 0,
+                  borderColor: t.hover,
                 }}
               >
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text numberOfLines={1} style={{ fontFamily: mono, fontSize: 13, color: t.text }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text numberOfLines={1} style={{ fontFamily: mono, fontSize: 13, lineHeight: 20, color: t.text }}>
                     {m.modelId}
                   </Text>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
@@ -164,12 +166,15 @@ function ModelForm({ initial, onClose }: { initial?: ModelConfig; onClose(): voi
         </>
       }
     >
-      <Field label="プロバイダー">
-        <Select title="プロバイダー" value={providerId || undefined} options={providers.map((p) => ({ value: p.id, label: p.id }))} onChange={setProviderId} disabled={!!initial} />
-      </Field>
-      <Field label="表示名（任意）">
-        <Input value={name} onChangeText={setName} />
-      </Field>
+      {/* Web と同じく、スマホの幅でも 2 列（grid-cols-2 gap-3） */}
+      <View style={{ flexDirection: "row", gap: 12 }}>
+        <Field label="プロバイダー" style={{ flex: 1 }}>
+          <Select title="プロバイダー" value={providerId || undefined} options={providers.map((p) => ({ value: p.id, label: p.id }))} onChange={setProviderId} disabled={!!initial} />
+        </Field>
+        <Field label="表示名（任意）" style={{ flex: 1 }}>
+          <Input value={name} onChangeText={setName} />
+        </Field>
+      </View>
       <Field label="モデル ID" hint={initial ? undefined : `登録 ID は ${providerId || "provider"}/${modelId || "model"} になります`}>
         <Input value={modelId} onChangeText={setModelId} placeholder="claude-sonnet-5-5" autoCapitalize="none" autoCorrect={false} style={{ fontFamily: mono }} />
       </Field>
@@ -181,14 +186,14 @@ function ModelForm({ initial, onClose }: { initial?: ModelConfig; onClose(): voi
           <Input keyboardType="number-pad" value={maxTok} onChangeText={setMaxTok} />
         </Field>
       </View>
-      <View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 20, rowGap: 8 }}>
         <Checkbox label="推論（thinking）対応" checked={reasoning} onChange={setReasoning} />
         <Checkbox label="画像入力" checked={image} onChange={setImage} />
       </View>
       <View style={{ gap: 6 }}>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: t.label }}>料金（USD / 100 万トークン・任意）</Text>
-        {/* Web は 4 列。スマホの幅では 2 列 */}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.label }}>料金（USD / 100 万トークン・任意）</Text>
+        {/* Web と同じく 4 列（grid-cols-4 gap-2） */}
+        <View style={{ flexDirection: "row", gap: 8 }}>
           {(["input", "output", "cacheRead", "cacheWrite"] as const).map((k) => (
             <Input
               key={k}
@@ -196,7 +201,7 @@ function ModelForm({ initial, onClose }: { initial?: ModelConfig; onClose(): voi
               value={cost[k]}
               onChangeText={(v) => setCost({ ...cost, [k]: v })}
               placeholder={k}
-              style={{ flexBasis: "47%", flexGrow: 1 }}
+              style={{ flex: 1, minWidth: 0 }}
             />
           ))}
         </View>

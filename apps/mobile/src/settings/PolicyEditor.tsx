@@ -18,7 +18,7 @@ function LinkButton({ onPress, children, color, icon: Icon }: { onPress(): void;
   return (
     <Pressable onPress={onPress} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4 }}>
       {Icon ? <Icon size={14} color={c} /> : null}
-      <Text style={{ fontSize: 12, color: c }}>{children}</Text>
+      <Text style={{ fontSize: 12, lineHeight: 16, color: c }}>{children}</Text>
     </Pressable>
   );
 }
@@ -28,7 +28,7 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const args = Object.keys((tool.inputSchema.properties as Record<string, unknown> | undefined) ?? {});
-  if (locked) return <Text style={{ fontSize: 12, color: t.danger }}>{locked}</Text>;
+  if (locked) return <Text style={{ fontSize: 12, lineHeight: 16, color: t.danger }}>{locked}</Text>;
 
   const rules = value?.rules ?? [];
   const setRule = (i: number, r: ToolPolicy["rules"][number] | undefined) => value && onChange({ ...value, rules: rules.flatMap((x, j) => (j !== i ? [x] : r ? [r] : [])) });
@@ -43,7 +43,7 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
       <View style={{ gap: 4 }}>
         <Select<ToolAction | "">
           title={`${tool.label ?? tool.name} の扱い`}
-          style={{ minHeight: 34 }}
+          style={{ height: 32 }}
           value={value?.action ?? ""}
           options={[{ value: "", label: inherit }, ...actionOptions]}
           onChange={async (action) => {
@@ -66,7 +66,7 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
       {open && value && (
         <View style={{ gap: 8 }}>
           {rules.map((r, i) => (
-            <View key={i} style={{ gap: 8, borderRadius: 8, backgroundColor: t.surface, padding: 10 }}>
+            <View key={i} style={{ gap: 8, borderRadius: 8, backgroundColor: t.secondaryHover, padding: 10 }}>
               {r.when.map((c, k) => {
                 const set = (patch: Partial<typeof c> | null) => setRule(i, { ...r, when: r.when.flatMap((x, j) => (j !== k ? [x] : patch ? [{ ...x, ...patch }] : [])) });
                 return (
@@ -74,7 +74,7 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                       {k > 0 && <Hint small>かつ</Hint>}
                       <Input
-                        style={{ flex: 1, minHeight: 34, fontFamily: mono, fontSize: 13 }}
+                        style={{ flex: 1, height: 32, fontFamily: mono, fontSize: 13 }}
                         autoCapitalize="none"
                         autoCorrect={false}
                         value={c.arg}
@@ -100,7 +100,7 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
                     )}
                     <Select<typeof c.op>
                       title="比べ方"
-                      style={{ minHeight: 34 }}
+                      style={{ height: 32 }}
                       value={c.op}
                       options={[
                         { value: "is", label: "が次のどれか" },
@@ -109,7 +109,7 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
                       onChange={(op) => set({ op })}
                     />
                     <Textarea
-                      style={{ fontFamily: mono, fontSize: 13, paddingVertical: 4 }}
+                      style={{ fontFamily: mono, fontSize: 13, paddingVertical: 4, minHeight: Math.min(5, Math.max(1, c.values.length)) * 24 + 10 }}
                       rows={Math.min(5, Math.max(1, c.values.length))}
                       autoCapitalize="none"
                       autoCorrect={false}
@@ -122,8 +122,8 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
                 );
               })}
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <Text style={{ fontSize: 13, color: t.text }}>なら</Text>
-                <Select<ToolAction> title="当てはまるときの扱い" style={{ flex: 1, minHeight: 34 }} value={r.action} options={actionOptions} onChange={(action) => setRule(i, { ...r, action })} />
+                <Text style={{ fontSize: 13, lineHeight: 19, color: t.text }}>なら</Text>
+                <Select<ToolAction> size="sm" title="当てはまるときの扱い" style={{ flex: 1, alignSelf: "auto" }} value={r.action} options={actionOptions} onChange={(action) => setRule(i, { ...r, action })} />
                 <LinkButton onPress={() => setRule(i, { ...r, when: [...r.when, { arg: "", op: "is", values: [] }] })}>かつ…</LinkButton>
                 <LinkButton color={t.danger} onPress={() => setRule(i, undefined)}>
                   削除
@@ -135,7 +135,7 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
             条件を追加
           </LinkButton>
           {tool.name === "run_command" && (
-            <Text style={{ fontSize: 12, lineHeight: 17, color: t.tones.amber.fg }}>
+            <Text style={{ fontSize: 12, lineHeight: 16, color: t.tones.amber.fg }}>
               コマンドは、ここの条件で許可しないでください（「ls *」は「ls; rm -rf .」にも当てはまります）。下の「コマンドの設定」なら、1 つずつに分けて確かめます。
             </Text>
           )}

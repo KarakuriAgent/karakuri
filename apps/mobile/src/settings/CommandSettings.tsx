@@ -10,15 +10,16 @@ import { useTheme } from "../ui/theme";
 
 const ACTIONS = Object.keys(ACTION_LABEL) as ToolAction[];
 const actionOptions = ACTIONS.map((a) => ({ value: a, label: ACTION_LABEL[a] }));
-const small = { minHeight: 34, fontSize: 13 } as const;
+// Web の !h-8 !text-[13px]
+const small = { height: 32, fontSize: 13 } as const;
 
 function ActionSelect({ value, onChange, label }: { value: ToolAction; onChange(v: ToolAction): void; label: string }) {
-  return <Select<ToolAction> title={label} style={{ minHeight: 34, minWidth: 110 }} value={value} options={actionOptions} onChange={onChange} />;
+  return <Select<ToolAction> size="sm" title={label} style={{ minWidth: 110 }} value={value} options={actionOptions} onChange={onChange} />;
 }
 
 function Caution({ children }: { children: ReactNode }) {
   const t = useTheme();
-  return <Text style={{ fontSize: 12, lineHeight: 17, color: t.tones.amber.fg }}>{children}</Text>;
+  return <Text style={{ fontSize: 12, lineHeight: 16, color: t.tones.amber.fg }}>{children}</Text>;
 }
 
 function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -26,7 +27,7 @@ function Group({ title, hint, children }: { title: string; hint?: string; childr
   return (
     <View style={{ gap: 8 }}>
       <View>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: t.label }}>{title}</Text>
+        <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.label }}>{title}</Text>
         {hint && <Hint small>{hint}</Hint>}
       </View>
       {children}
@@ -39,7 +40,7 @@ function Add({ onPress, children }: { onPress(): void; children: string }) {
   return (
     <Pressable onPress={onPress} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, alignSelf: "flex-start" }}>
       <Plus size={14} color={t.link} />
-      <Text style={{ fontSize: 12, color: t.link }}>{children}</Text>
+      <Text style={{ fontSize: 12, lineHeight: 16, color: t.link }}>{children}</Text>
     </Pressable>
   );
 }
@@ -48,7 +49,7 @@ function Remove({ onPress, label }: { onPress(): void; label: string }) {
   const t = useTheme();
   return (
     <Pressable onPress={onPress} hitSlop={8} accessibilityLabel={label} style={{ padding: 6 }}>
-      <X size={16} color={t.muted} />
+      <X size={16} color={t.subtle} />
     </Pressable>
   );
 }
@@ -88,8 +89,8 @@ export function CommandSettingsEditor({
     <View style={{ borderTopWidth: 1, borderColor: t.cardBorder, paddingHorizontal: 12, paddingVertical: 10 }}>
       <Pressable onPress={() => setOpen(!open)} accessibilityState={{ expanded: open }} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <ChevronRight size={14} color={t.text} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
-        <Text style={{ fontSize: 14, fontWeight: "500", color: t.text }}>コマンドの設定</Text>
-        <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, color: t.muted }}>
+        <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: "500", color: t.text }}>コマンドの設定</Text>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, lineHeight: 16, color: t.subtle }}>
           {s.workDir ?? "専用のフォルダを自動で用意します"} · ネット{s.network ? "につなぐ" : "なし"}
         </Text>
       </Pressable>
@@ -99,12 +100,15 @@ export function CommandSettingsEditor({
             <Field label="作業フォルダ" hint="読み書きできます。空なら ~/karakuri-work の中に自動で作ります">
               <Input style={{ fontFamily: mono }} autoCapitalize="none" autoCorrect={false} value={s.workDir ?? ""} onChangeText={(v) => set({ workDir: v })} placeholder="自動" />
             </Field>
+            {/* grid gap-3（スマホの幅では 1 列） */}
+            <View style={{ gap: 12 }}>
             <Field label="ほかに読み書きできるフォルダ" hint="1 行に 1 つ">
               <Textarea style={{ fontFamily: mono }} autoCapitalize="none" autoCorrect={false} rows={2} value={(s.writePaths ?? []).join("\n")} onChangeText={(v) => set({ writePaths: v.split("\n") })} />
             </Field>
             <Field label="読むだけのフォルダ" hint="1 行に 1 つ">
               <Textarea style={{ fontFamily: mono }} autoCapitalize="none" autoCorrect={false} rows={2} value={(s.readPaths ?? []).join("\n")} onChangeText={(v) => set({ readPaths: v.split("\n") })} />
             </Field>
+            </View>
             {(s.writePaths ?? []).some((x) => x.trim()) && (
               <Caution>書けるフォルダのスクリプトや設定は、Bot が書き換えられます。それを自分で動かすと、制限なしで動きます。ふだん使うフォルダではなく、複製を渡すと安全です。</Caution>
             )}
@@ -157,8 +161,8 @@ export function CommandSettingsEditor({
             {DANGER_KINDS.map((k) => (
               <View key={k} style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 14, color: t.text }}>{DANGER_LABELS[k]}</Text>
-                  <Text style={{ fontFamily: mono, fontSize: 12, color: t.muted }}>{DANGER_EXAMPLES[k]}</Text>
+                  <Text style={{ fontSize: 14, lineHeight: 20, color: t.text }}>{DANGER_LABELS[k]}</Text>
+                  <Text style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.subtle }}>{DANGER_EXAMPLES[k]}</Text>
                 </View>
                 <ActionSelect label={`${DANGER_LABELS[k]} の扱い`} value={s.danger?.[k] ?? "ask"} onChange={(a) => set({ danger: { ...s.danger, [k]: a } })} />
               </View>
@@ -181,7 +185,7 @@ export function CommandSettingsEditor({
                 ) : (
                   <View>
                     <ScrollView style={{ maxHeight: 96 }} nestedScrollEnabled>
-                      <Text selectable style={{ fontFamily: mono, fontSize: 12, color: t.text }}>
+                      <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text }}>
                         {r.exact}
                       </Text>
                     </ScrollView>
@@ -201,11 +205,11 @@ export function CommandSettingsEditor({
           </Group>
 
           <Group title="聞かずに実行するもの" hint="読むだけのコマンドです。外すと「コマンドの実行」の扱いに従います。">
-            <View>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 6 }}>
               {SAFE_COMMANDS.map((c) => (
                 <Checkbox
                   key={c}
-                  label={<Text style={{ fontFamily: mono, fontSize: 12, color: t.text }}>{c}</Text>}
+                  label={<Text style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.text }}>{c}</Text>}
                   checked={!disabled.includes(c)}
                   onChange={(on) => set({ disabledSafe: on ? disabled.filter((x) => x !== c) : [...disabled, c] })}
                 />
