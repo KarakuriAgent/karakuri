@@ -135,7 +135,7 @@ Mac がスリープしている間は動きません。起きたときに、1 �
 
 ## スマホのアプリを試す（開発中）
 
-`apps/mobile` は、Expo（React Native）で作っている Android 向けのアプリです。今は Bot とチャットの会話、承認と質問、画像の添付、モデルの切り替えができます。設定と通知はこれから足します（[設計](mobile-app.md)）。
+`apps/mobile` は、Expo（React Native）で作っている Android 向けのアプリです。Bot とチャットの会話、承認と質問、画像の添付、モデルの切り替え、設定、Bot のパネル、通知が使えます（[設計](mobile-app.md)）。
 
 いちばん手軽なのは、スマホの Expo Go で開く方法です。
 
@@ -152,6 +152,20 @@ Mac がスリープしている間は動きません。起きたときに、1 �
 - 署名には、音声アプリと同じ Secrets（`SIGNING_KEYSTORE_BASE64`・`SIGNING_STORE_PASSWORD`・`SIGNING_KEY_ALIAS`・`SIGNING_KEY_PASSWORD`）を使います。なければデバッグ用の鍵で署名します（入れて試せますが、あとで鍵を替えると上書きで入れられず、入れ直しになります）
 - `app-v0.1.0` のようなタグを push すると、GitHub の Releases にも APK を載せます（このときは Secrets が必要です）
 - 型の確かめは `pnpm typecheck`、Android 向けにまとめられるかは `pnpm --filter @karakuri/mobile bundle:android` で確かめられます
+
+### アプリの通知を使う
+
+アプリの通知は Firebase Cloud Messaging（FCM）で届けます。自分の Firebase のプロジェクトを 1 つ作り、アプリとサーバーの両方に設定します。通知の中身は端末の鍵で暗号化して送るので、Google には届いた時刻と宛先しか伝わりません。
+
+1. [Firebase のコンソール](https://console.firebase.google.com/)でプロジェクトを作ります（Google アナリティクスは要りません）
+2. 「Android アプリを追加」で、パッケージ名に `app.karakuri.mobile` を入れて登録し、`google-services.json` を落とします
+3. GitHub のリポジトリの Secrets に `GOOGLE_SERVICES_JSON` を作り、`google-services.json` の中身をそのまま貼ります。次に作る APK から通知が使えます（手元でビルドするときは `apps/mobile/google-services.json` に置きます）
+4. Firebase の「プロジェクトの設定 → サービス アカウント」で「新しい秘密鍵を生成」を押し、JSON を落とします。サーバーの Mac の、自分だけが読める場所に置きます（`chmod 600`）
+5. `.env` に `KARAKURI_FCM_SERVICE_ACCOUNT=<その JSON の場所>` を書き、karakuri を再起動します
+6. アプリの設定の「一般 → 通知」で「この端末で受け取る」をオンにし、「試しに送る」で届くか確かめます
+
+- 既定はオフです。最初にログインしたときに 1 度だけ尋ねます
+- 音声アシスタントのアプリや、同じスマホのブラウザでも通知を受けていると、同じ知らせが重なって届きます。どれか 1 つにしてください
 
 ## スキルを使う
 

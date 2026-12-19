@@ -63,9 +63,12 @@ export class NotificationService {
 
   // ── 端末 ───────────────────────────────────────────────
 
-  async info(): Promise<{ publicKey?: string; devices: PushDeviceView[] }> {
+  async info(): Promise<{ publicKey?: string; devices: PushDeviceView[]; kinds: string[] }> {
     const devices = (await this.d.stores.pushDevices.list()).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(view);
-    return { publicKey: await this.sender("web")?.publicKey?.(), devices };
+    const list = typeof this.d.senders === "function" ? this.d.senders() : this.d.senders;
+    // 登録できる通知先の種類。アプリは "fcm" があるかで、通知を使えるかを決める
+    const kinds = list.filter((s) => s.kind === "web" || s.parseTarget).map((s) => s.kind);
+    return { publicKey: await this.sender("web")?.publicKey?.(), devices, kinds };
   }
 
   async register(target: PushTarget, label: string, email?: string): Promise<PushDeviceView> {

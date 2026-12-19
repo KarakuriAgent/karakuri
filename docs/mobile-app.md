@@ -306,7 +306,8 @@ POST /auth/native/token { code, code_verifier } ──────────�
 {
   kind: "fcm";
   token: string;   // FCM の登録トークン
-  key: string;     // 端末が作った AES-256-GCM の鍵。SecretStore に暗号化して置く
+  installId: string; // アプリを入れるたびに作る ID。登録し直しても同じ端末として置き換える
+  key: string;     // 端末が作った AES-256-GCM の鍵（base64）。Web Push の端末の鍵と同じく、端末の登録に入れて置く
 }
 ```
 
@@ -369,6 +370,8 @@ POST /auth/native/token { code, code_verifier } ──────────�
   - 声の試し聞き。`expo-audio` を足せばできる
   - プラグインの設定タブと画面（11 章の 8 で足す）
 - **Bot のアイコンの画像は、切り抜くだけで縮めない。** 512KB を超えると保存できない。縮めるには `expo-image-manipulator` が要る
+- **通知は `expo-notifications` で受け取る。** FCM のデータだけのメッセージは、アプリが閉じていても `expo-task-manager` の裏の処理で受け取れる。そのため裏の処理は、画面より前（`apps/mobile/index.ts`）で登録する。開くのは `@noble/ciphers`（JS だけの AES-GCM）。同じ `tag` は通知の ID にして置き換える
+- **Firebase の設定（`google-services.json`）は、リポジトリに入れない。** CI では Secrets の `GOOGLE_SERVICES_JSON` から作り、なければ通知なしで作る。サーバーは `KARAKURI_FCM_SERVICE_ACCOUNT` があるときだけ FCM で送り、`GET /v1/push` の `kinds` に `fcm` を入れる。アプリはそれを見て、オンにできるかを決める
 - **日時は文字で入れる**（予定・中期記憶の期限）。日付を選ぶ部品は、まだない
 - **MCP のログインは、外のブラウザで開く。** 終わるとブラウザは Web の画面に戻るので、アプリでは結果のお知らせが出ない。アプリに戻ったときに設定を読み直して、ログインの状態を出し直す
 
@@ -396,7 +399,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 ### 段階 1：毎日使える最小限
 
 3. **`apps/mobile` を作る。** Expo Router、ログイン、メインの Bot の会話、引き出しのメニュー、Bot とチャットの会話、承認と質問のカード、画像の添付、モデルと思考の深さの切り替え（最初の形は済み。実機での確かめ待ち）
-4. **通知を足す。** `packages/push-fcm`、`kind: "fcm"`、アプリの受信と表示、設定の「この端末の通知」のオン・オフ
+4. **通知を足す。** `packages/push-fcm`、`kind: "fcm"`、アプリの受信と表示、設定の「この端末の通知」のオン・オフ（最初の形は済み。実機での確かめ待ち）
 5. **共有メニューを足す**
 
 ### 段階 2：設定と Bot のパネル

@@ -5,6 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppProvider, ClientProvider } from "@karakuri/client/react";
 import { MenuProvider } from "../src/menu/SideMenu";
+import { PushHooks } from "../src/push/PushHooks";
 import { createMobileClient } from "../src/platform";
 import { touched } from "../src/platform/presence";
 import { SessionProvider, useSession } from "../src/session";
@@ -36,7 +37,10 @@ function Gate() {
   return (
     <ClientProvider client={client}>
       <AppProvider>
-        <MenuProvider>{stack}</MenuProvider>
+        <MenuProvider>
+          {stack}
+          <PushHooks />
+        </MenuProvider>
       </AppProvider>
     </ClientProvider>
   );

@@ -237,7 +237,7 @@ describe.each([
   it("keeps one entry per endpoint, hides the address, and checks input", async () => {
     await call("POST", "/v1/push/devices", { target: target("one"), label: "電話 2" });
     const { json } = await call("GET", "/v1/push");
-    expect(json).toEqual({ publicKey: "pub", devices: [{ id: expect.any(String), label: "電話 2", createdAt: expect.any(String) }] });
+    expect(json).toEqual({ publicKey: "pub", kinds: ["web"], devices: [{ id: expect.any(String), label: "電話 2", createdAt: expect.any(String) }] });
     expect((await stores.pushDevices.list())[0]).toMatchObject({ email: "me@example.com", target: { origin: ORIGIN } });
     expect((await call("POST", "/v1/push/devices", { target: { ...target("x"), endpoint: "http://push.example/x" }, label: "x" })).status).toBe(400);
     const id = json.devices[0].id;

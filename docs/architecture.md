@@ -16,6 +16,7 @@ packages/
   skills-fs/     スキル（手順書）をフォルダから読み書きする
   memory-longterm/ 長期記憶（過去の会話の索引と、それを探す道具。索引は memory.db）
   push-web/      端末への通知（Web Push）
+  push-fcm/      スマホのアプリへの通知（FCM）
   plugin-sdk/    外部プラグイン向けの公開型定義・ヘルパー・UI ブリッジ
   plugins/       外部プラグインの探索・検証・ライフサイクル・スコープ分離管理
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
@@ -29,7 +30,7 @@ apps/
 
 ## 依存の向き
 
-依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs | memory-longterm | push-web | plugins) → core` の一方向だけです。
+依存の向きは `server → (engine-pi | store-* | tools-* | skills-fs | memory-longterm | push-web | push-fcm | plugins) → core` の一方向だけです。
 
 - `packages/core` は `pi-agent-core` や `pi-ai` を import しません
 - 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
@@ -47,7 +48,7 @@ apps/
 | `ToolDriver`（道具の種類） | `basicTools`・`scheduleTools`（`packages/tools-basic`）、`webTools`（`packages/tools-web`）、`imageTools`（`packages/tools-image`）、`commandTools`（`packages/tools-command`）、`mcpHttpTools`・`mcpCommandTools`（`packages/tools-mcp`） | Home Assistant など |
 | `CommandSandbox`（コマンドの囲い） | `MxcSandbox`（macOS の Seatbelt。専用の子プロセスで動かす） | VM、Linux など |
 | `SkillStore`（スキルの置き場所） | `FsSkillStore`（`packages/skills-fs`。`~/.karakuri/skills` のフォルダ） | |
-| `PushSender`（通知の届け方） | `webPush`（`packages/push-web`） | APNs、FCM（モバイルアプリ） |
+| `PushSender`（通知の届け方） | `webPush`（`packages/push-web`）、`fcmPush`（`packages/push-fcm`。`KARAKURI_FCM_SERVICE_ACCOUNT` があるとき） | APNs（iPhone のアプリ） |
 | `PromptContributor` | なし | 長期記憶など |
 | `HookProvider` | なし | ツール実行の記録など（承認と禁止は、フックではなく `ToolGate` が道具の包みの中で行う） |
 | 認証（`apps/server/src/auth`） | SaaS OIDC（BFF + セッションクッキー / Bearer JWT） | |

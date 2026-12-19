@@ -16,6 +16,7 @@
     "@karakuri/memory-longterm": "workspace:*",
     "@karakuri/plugin-sdk": "workspace:*",
     "@karakuri/plugins": "workspace:*",
+    "@karakuri/push-fcm": "workspace:*",
     "@karakuri/push-web": "workspace:*",
     "@karakuri/skills-fs": "workspace:*",
     "@karakuri/store-memory": "workspace:*",

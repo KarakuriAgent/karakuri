@@ -156,8 +156,11 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
 
   return {
     me: () => json<Me>("GET", "/v1/me"),
-    push: () => json<{ publicKey?: string; devices: PushDeviceView[] }>("GET", "/v1/push"),
-    registerPushDevice: (d: { target: { kind: "web"; endpoint: string; keys: { p256dh: string; auth: string } }; label: string }) => json<PushDeviceView>("POST", "/v1/push/devices", d),
+    push: () => json<{ publicKey?: string; devices: PushDeviceView[]; kinds?: string[] }>("GET", "/v1/push"),
+    registerPushDevice: (d: {
+      target: { kind: "web"; endpoint: string; keys: { p256dh: string; auth: string } } | { kind: "fcm"; installId: string; token: string; key: string };
+      label: string;
+    }) => json<PushDeviceView>("POST", "/v1/push/devices", d),
     deletePushDevice: (id: string) => json<void>("DELETE", `/v1/push/devices/${enc(id)}`),
     testPushDevice: (id: string) => json<{ ok: boolean; error?: string }>("POST", `/v1/push/devices/${enc(id)}/test`),
     notificationsSeen: (ids: string[]) => json<void>("POST", "/v1/notifications/seen", { ids }),

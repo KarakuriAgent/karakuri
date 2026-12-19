@@ -5,6 +5,7 @@ import * as Clipboard from "expo-clipboard";
 import { Check, Copy, KeyRound, LogOut, Send, Trash2 } from "lucide-react-native";
 import type { ApiTokenView, PushDeviceView } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
+import { disablePush, enablePush, savedDevice } from "../platform/push";
 import { useSession } from "../session";
 import { Button, Card, Checkbox, confirmAsk, Field, H2, Hint, Input, mono, Rows, Select, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
@@ -26,9 +27,17 @@ function NotificationsCard() {
   const { toast, report } = useApp();
   const t = useTheme();
   const [devices, setDevices] = useState<PushDeviceView[]>([]);
+  const [supported, setSupported] = useState<boolean>();
+  const [mine, setMine] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const reload = useCallback(async () => setDevices((await api.push()).devices), [api]);
+  const reload = useCallback(async () => {
+    const r = await api.push();
+    setDevices(r.devices);
+    setSupported((r.kinds ?? []).includes("fcm"));
+    setMine((await savedDevice())?.id);
+  }, [api]);
   useEffect(() => void reload().catch(report), [reload, report]);
+  const on = !!mine && devices.some((d) => d.id === mine);
 
   const run = (fn: () => Promise<void>) => async () => {
     setBusy(true);
@@ -41,6 +50,11 @@ function NotificationsCard() {
       setBusy(false);
     }
   };
+  const toggle = run(async () => {
+    if (on) return disablePush(api);
+    await enablePush(api);
+    toast("この端末で通知を受け取ります", "success");
+  });
 
   return (
     <Card>
@@ -48,16 +62,22 @@ function NotificationsCard() {
         <H2>通知</H2>
         <Hint>画面を閉じていても、返信・失敗・承認待ちを知らせます。Bot ごとのオン・オフは、Bot の編集画面で選べます。</Hint>
       </View>
-      {/* この端末の通知（FCM）は、このあと足す。既定はオフ */}
-      <Checkbox label="この端末で受け取る" checked={false} disabled onChange={() => {}} />
-      <Hint small>アプリの通知は準備中です。</Hint>
+      <Checkbox label="この端末で受け取る" checked={on} disabled={busy || (!on && supported === false)} onChange={() => void toggle()} />
+      {supported === false && !on ? (
+        <Text style={{ fontSize: 13, color: t.warn }}>サーバーがアプリへの通知に対応していません。サーバーに KARAKURI_FCM_SERVICE_ACCOUNT を設定してください。</Text>
+      ) : (
+        <Hint small>音声アシスタントのアプリや、この端末のブラウザでも通知を受けていると、同じ知らせが重なって届きます。どれか 1 つにしてください。</Hint>
+      )}
       {devices.length > 0 && (
         <Rows bordered={false}>
           {devices.map((d) => (
             <View key={d.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10 }}>
               <View style={{ flex: 1 }}>
                 <Txt numberOfLines={1}>{d.label}</Txt>
-                <Hint small>{day(d.createdAt)} に登録</Hint>
+                <Hint small>
+                  {d.id === mine && "この端末 · "}
+                  {day(d.createdAt)} に登録
+                </Hint>
                 {d.lastError ? (
                   <Text style={{ fontSize: 12, color: t.danger }}>
                     {day(d.lastError.at)} に送れませんでした：{d.lastError.message}
@@ -83,6 +103,7 @@ function NotificationsCard() {
                 accessibilityLabel={`${d.label} を削除`}
                 disabled={busy}
                 onPress={run(async () => {
+                  if (d.id === mine) return disablePush(api);
                   if (await confirmAsk(`「${d.label}」に通知を送るのをやめますか？`, { ok: "やめる", destructive: true })) await api.deletePushDevice(d.id);
                 })}
               />
@@ -240,8 +261,10 @@ export function GeneralTab() {
         <Button
           icon={LogOut}
           onPress={async () => {
-            if (await confirmAsk("この端末のトークンをサーバーから消します。もう一度使うときは、ログインし直してください。", { title: "ログアウトしますか", ok: "ログアウト", destructive: true }))
+            if (await confirmAsk("この端末のトークンをサーバーから消します。もう一度使うときは、ログインし直してください。", { title: "ログアウトしますか", ok: "ログアウト", destructive: true })) {
+              await disablePush(api).catch(() => {}); // 消せなくても、ログアウトは続ける
               await logout();
+            }
           }}
         >
           ログアウト

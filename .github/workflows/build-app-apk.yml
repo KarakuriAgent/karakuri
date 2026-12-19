@@ -63,6 +63,16 @@ jobs:
       - name: Run tests (shared client and app)
         run: pnpm exec vitest run packages/client apps/mobile
 
+      - name: Add the Firebase settings for notifications
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "${GOOGLE_SERVICES_JSON}" ]; then
+            echo "::warning::GOOGLE_SERVICES_JSON is not configured; the app is built without notifications."
+            exit 0
+          fi
+          printf '%s' "${GOOGLE_SERVICES_JSON}" > apps/mobile/google-services.json
+
       - name: Generate the Android project
         working-directory: apps/mobile
         run: pnpm exec expo prebuild --platform android --no-install

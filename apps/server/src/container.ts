@@ -45,6 +45,7 @@ import { PiAgentEngine, PiModelCatalog } from "@karakuri/engine-pi";
 import { longTermMemory, type LongTermMemory } from "@karakuri/memory-longterm";
 import type { PluginManager } from "@karakuri/plugins";
 import { webPush } from "@karakuri/push-web";
+import { fcmPush } from "@karakuri/push-fcm";
 import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools, scheduleTools } from "@karakuri/tools-basic";
@@ -195,7 +196,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? bots.ask(a.agentId, { text }) : chat.ask(a.sessionId, { text })),
   });
   const questions = new QuestionService({ runs, stores, hub, ids: randomIds, clock: systemClock });
-  const basePushSenders = o.pushSenders ?? [webPush({ secrets: stores.secrets })];
+  const basePushSenders = o.pushSenders ?? [webPush({ secrets: stores.secrets }), ...(cfg.fcmServiceAccount ? [fcmPush({ serviceAccount: cfg.fcmServiceAccount })] : [])];
   const notifications = new NotificationService({
     stores,
     hub,

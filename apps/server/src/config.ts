@@ -31,6 +31,8 @@ export interface ServerConfig {
   /** ビルド済み Web クライアントの場所（無ければ配信しない） */
   webDir: string;
   localProviders: LocalProviderCandidate[];
+  /** スマホのアプリへの通知（FCM）に使う、Firebase のサービスアカウントの JSON の場所。無ければアプリへは送らない */
+  fcmServiceAccount?: string;
 }
 
 const list = (v: string | undefined) =>
@@ -109,5 +111,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     },
     webDir: env.KARAKURI_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url)),
     localProviders,
+    ...(env.KARAKURI_FCM_SERVICE_ACCOUNT ? { fcmServiceAccount: env.KARAKURI_FCM_SERVICE_ACCOUNT } : {}),
   };
 }

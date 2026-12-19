@@ -7,7 +7,10 @@
     "userInterfaceStyle": "automatic",
     "orientation": "default",
     "android": {
-      "package": "app.karakuri.mobile"
+      "package": "app.karakuri.mobile",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ]
     },
     "ios": {
       "bundleIdentifier": "app.karakuri.mobile"
@@ -16,6 +19,12 @@
       "expo-router",
       "expo-secure-store",
       "expo-web-browser",
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "default"
+        }
+      ],
       "./plugins/withReleaseSigning"
     ],
     "experiments": {

@@ -1,14 +1,16 @@
 // アプリの ClientPlatform。端末の機能には、ここ（platform/）からだけ触る
 import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
-import { createClient, type Client, type ClientPlatform } from "@karakuri/client";
+import { createApi, createClient, type Api, type Client, type ClientPlatform } from "@karakuri/client";
 import type { Session } from "../session";
 import { mobileNetwork, mobilePresence } from "./presence";
+import { refreshPush } from "./push";
 import { storage } from "./storage";
 import { showToast } from "./toast";
 
 /** ログインしたサーバーとトークンで、クライアントを作る。unauthorized は、トークンが使えなくなったとき */
 export function createMobileClient(session: Session, unauthorized: () => void): Client {
+  let api: Api | undefined;
   const platform: ClientPlatform = {
     http: {
       baseUrl: session.server,
@@ -23,10 +25,10 @@ export function createMobileClient(session: Session, unauthorized: () => void): 
     storage,
     presence: mobilePresence,
     network: mobileNetwork,
-    // 通知は段階 1 の 4 で足す
-    push: { refresh: async () => undefined },
+    push: { refresh: async () => (api ? refreshPush(api) : undefined) },
     navigate: (path) => router.push(path as never),
     toast: showToast,
   };
-  return createClient(platform);
+  api = createApi(platform);
+  return createClient(platform, api);
 }
