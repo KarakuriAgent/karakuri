@@ -1,6 +1,7 @@
 // 音声通話。通話は画面をまたいで続くので、アプリ全体で 1 つ持つ（Web の ChatPage と同じ）
 import { Mic, MicOff, Phone, PhoneOff, Volume2, VolumeX } from "lucide-react-native";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { RecordingNotificationManager } from "react-native-audio-api";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ModelOverride } from "@karakuri/client";
 import { useApp, useVoiceCall, type VoiceCallController, type VoiceCallTarget } from "@karakuri/client/react";
@@ -17,6 +18,17 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const { report } = useApp();
   const audio = useMemo(() => mobileVoiceAudio(session?.server ?? "", (): Record<string, string> => (session ? { authorization: `Bearer ${session.token}` } : {})), [session]);
   const voice = useVoiceCall({ audio, onError: report, onToast: (m) => showToast(m, "info") });
+  // 通話中の通知のボタン（終了・消音）
+  const latest = useRef(voice);
+  latest.current = voice;
+  useEffect(() => {
+    const subs = [
+      RecordingNotificationManager.addEventListener("recordingNotificationStop", () => latest.current.stop()),
+      RecordingNotificationManager.addEventListener("recordingNotificationPause", () => !latest.current.micMuted && latest.current.toggleMicMute()),
+      RecordingNotificationManager.addEventListener("recordingNotificationResume", () => latest.current.micMuted && latest.current.toggleMicMute()),
+    ];
+    return () => subs.forEach((x) => x.remove());
+  }, []);
   return (
     <Ctx.Provider value={voice}>
       {children}

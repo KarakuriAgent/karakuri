@@ -1,7 +1,20 @@
 // 音声通話のマイクと再生（AudioPort。docs/mobile-app.md 5 章「音声通話」）。
 // react-native-audio-api は Web Audio と同じ形なので、再生の順番の決め方は Web と同じ（@karakuri/client の useVoiceCall）
-import { AudioContext, AudioManager, AudioRecorder } from "react-native-audio-api";
+import { AudioContext, AudioManager, AudioRecorder, RecordingNotificationManager } from "react-native-audio-api";
 import type { VoiceAudio, VoiceAudioContext, VoiceSocket } from "@karakuri/client/react";
+
+/** 通話中の通知。出している間はフォアグラウンドサービスになり、画面を消しても・ほかのアプリに移っても通話が続く */
+const callNotice = {
+  title: "karakuri と通話中",
+  contentText: "押すとアプリに戻ります",
+  smallIconResourceName: "ic_karakuri_tile",
+  showStopAction: true,
+  stopActionTitle: "通話を終了",
+  pauseActionTitle: "マイクを消音",
+  resumeActionTitle: "消音を解除",
+  usesChronometer: true,
+  deepLinkUri: "app.karakuri.mobile:///",
+};
 
 class MobileVoiceContext implements VoiceAudioContext {
   // 通話用の経路（エコーを消す）。音はスピーカーから出す
@@ -54,7 +67,10 @@ export function mobileVoiceAudio(server: string, headers: () => Record<string, s
     async begin() {
       AudioManager.setSystemOptions({ android: { mode: "inCommunication", communicationDevice: "speaker" } });
       await AudioManager.setAudioSessionActivity(true).catch(() => {});
+      // 通知を出している間はフォアグラウンドサービスになり、画面を消しても・ほかのアプリに移っても通話が続く
+      await RecordingNotificationManager.show(callNotice).catch(() => {});
       return () => {
+        void RecordingNotificationManager.hide().catch(() => {});
         AudioManager.setSystemOptions({ android: { communicationDevice: "systemDefault" } });
         void AudioManager.setAudioSessionActivity(false).catch(() => {});
       };
@@ -79,6 +95,8 @@ export function mobileVoiceAudio(server: string, headers: () => Record<string, s
           if (m === muted) return;
           muted = m;
           void (m ? rec.pause() : rec.resume()).catch(() => {});
+          // 通知のボタンも、消音の状態に合わせる
+          void RecordingNotificationManager.show({ ...callNotice, paused: m }).catch(() => {});
         },
       };
     },
