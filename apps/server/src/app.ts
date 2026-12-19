@@ -159,6 +159,7 @@ async function body<T>(c: Context, schema: ZodType<T>): Promise<T> {
 }
 
 const pluginUiTicketSchema = z.object({ path: z.string().min(1).max(500) });
+const pluginPageActionSchema = z.object({ action: z.string().min(1).max(200), values: z.record(z.string(), z.unknown()).optional(), value: z.unknown().optional() });
 
 export function createApp(d: AppDeps) {
   const pluginUi = d.pluginUi ?? new PluginUiAccess();
@@ -704,6 +705,9 @@ export function createApp(d: AppDeps) {
     if (!d.plugins?.uiAsset(id, path)) throw new KarakuriError("not_found", "このプラグインの画面は見つかりません");
     return c.json({ url: `/plugin-ui-host?ticket=${pluginUi.issue(c.get("user"), id, path)}` });
   });
+  // 部品で作る画面。GET で今の画面、POST で操作を送って新しい画面を受け取る
+  app.get("/v1/plugins/:id/ui/:page", async (c) => c.json(await requirePlugins().renderPage(c.req.param("id"), c.req.param("page"))));
+  app.post("/v1/plugins/:id/ui/:page", async (c) => c.json(await requirePlugins().pageAction(c.req.param("id"), c.req.param("page"), await body(c, pluginPageActionSchema))));
   app.post("/v1/plugins/:id/update", async (c) => c.json(await requirePlugins().updateFromGit(c.req.param("id"))));
   app.delete("/v1/plugins/:id", async (c) => {
     await requirePlugins().uninstall(c.req.param("id"));

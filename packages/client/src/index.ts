@@ -6,6 +6,7 @@ export * from "./command";
 export * from "./events";
 export * from "./form";
 export * from "./modelOverride";
+export * from "./parts";
 export * from "./plugin-bridge";
 export * from "./policy";
 export * from "./ports";

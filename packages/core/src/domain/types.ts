@@ -884,7 +884,9 @@ export type ServerEvent =
   | { agentId: string; event: { type: "call.marker"; sessionId: string; message: ChatMessage } }
   | { agentId: string; event: { type: "memory.updating" } }
   | { agentId: string; event: { type: "memory.updated"; revisionId?: string } }
-  | { agentId: string; event: { type: "memory.failed"; error: string } };
+  | { agentId: string; event: { type: "memory.failed"; error: string } }
+  /** プラグインの部品で作る画面が変わった。開いている画面は読み直す */
+  | { agentId?: undefined; event: { type: "plugin.page.changed"; pluginId: string; pageId: string } };
 
 export const emptyUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, costUsd: 0 });
 
@@ -928,3 +930,50 @@ export function normalizeModelOverride(override: ModelOverride | null | undefine
   };
   return Object.keys(next).length ? next : undefined;
 }
+
+// ── 部品で作る画面（プラグインのページ）──────────────────────
+// Slack の Block Kit に寄せた、型つきの部品の平らな並び。Web とアプリがそれぞれの部品で描く
+
+/** 部品の中の入力欄。プラグインの設定フォームと同じ形 */
+export type UiField = ToolField & { defaultValue?: string | number | boolean };
+
+export type UiTone = "zinc" | "green" | "blue" | "amber" | "red";
+
+export type UiBlock =
+  | { type: "text"; text: string; style?: "title" | "body" | "muted" }
+  | { type: "markdown"; text: string }
+  /** https: か data:image/ の URL だけ出す */
+  | { type: "image"; url: string; alt?: string }
+  /** 入れ子は 3 段まで */
+  | { type: "card"; title?: string; blocks: UiBlock[] }
+  | { type: "list"; items: { title: string; subtitle?: string; badge?: { text: string; tone?: UiTone }; action?: string }[] }
+  | { type: "table"; columns: string[]; rows: string[][] }
+  | { type: "stats"; items: { label: string; value: string }[] }
+  | { type: "buttons"; buttons: { label: string; action: string; style?: "primary" | "secondary" | "danger"; confirm?: string }[] }
+  /** 送ると { action: submit.action, values } が届く。secret の値は画面に返さない */
+  | { type: "form"; id: string; fields: UiField[]; values?: Record<string, unknown>; submit: { label: string; action: string } }
+  /** 切り替えると { action, value } が届く */
+  | { type: "toggle"; label: string; value: boolean; action: string }
+  | { type: "divider" };
+
+export type UiBlockType = UiBlock["type"];
+
+/** 部品で作る画面 1 枚 */
+export interface UiPage {
+  title?: string;
+  blocks: UiBlock[];
+  /** 見えている間、この秒数ごとに読み直す（5 以上） */
+  refreshSeconds?: number;
+}
+
+/** 部品で作る画面への操作 */
+export interface UiActionRequest {
+  action: string;
+  /** フォームを送ったときの値 */
+  values?: Record<string, unknown>;
+  /** 切り替えなど、1 つの値 */
+  value?: unknown;
+}
+
+/** 操作のあとの画面。トーストを添えられる */
+export type UiActionResult = UiPage & { toast?: { text: string; kind?: "info" | "error" | "success" } };

@@ -34,7 +34,7 @@ function Menu({ close }: { close(): void }) {
   const insets = useSafeAreaInsets();
   const path = usePathname();
   const { bots, groups, sessions, settings, plugins } = useApp();
-  const pluginPages = plugins.plugins.flatMap((p) => (p.ui?.pages ?? []).filter((pg) => pg.placement === "sidebar" && p.uiEntries?.pages?.[pg.id]).map((pg) => ({ pluginId: p.id, ...pg })));
+  const pluginPages = plugins.plugins.flatMap((p) => (p.ui?.pages ?? []).filter((pg) => pg.placement === "sidebar" && (pg.kind === "parts" || p.uiEntries?.pages?.[pg.id])).map((pg) => ({ pluginId: p.id, ...pg })));
   const go = (to: string) => {
     close();
     router.replace(to as never);

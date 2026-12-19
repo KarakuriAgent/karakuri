@@ -81,6 +81,12 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
         "icon": "home",
         "entry": "./ui/dashboard/index.html",
         "placement": "sidebar"
+      },
+      {
+        "id": "status",
+        "label": "状態",
+        "kind": "parts",
+        "placement": "sidebar"
       }
     ],
     "settingsTab": {
@@ -99,6 +105,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 | `entry` | プラグインフォルダ内の相対パスのみ（`..` やフォルダ外へのシンボリックリンクは不可）。ESM の `.js` / `.mjs`（開発時は `.ts` も可）。`.js` / `.ts` のときは、プラグインフォルダの `package.json` に `"type": "module"` が必要（CommonJS として読まれると、SDK と本体が別の実体になるため） |
 | `capabilities` | 使う権限の配列（下の表）。空でもよい |
 | `ui` | `capabilities` に `"ui"` があるときだけ有効。`entry` はフォルダ内の相対パスのみ |
+| `ui.pages[].kind` | `"html"`（既定。`entry` の HTML を出す）か `"parts"`（部品で作る画面。`entry` は書かない。9 章） |
 
 ### 権限（`capabilities`）一覧
 
@@ -351,6 +358,57 @@ ctx.registerWebSocketProxy(async (req) => {
 
 親から子へは、テーマが切り替わったときの `theme.changed` 通知も送る。WebSocket では、`ws.open`（`protocolName`）・`ws.message`（`data`。文字列か `ArrayBuffer`）・`ws.close`（`code`・`reason`・`wasClean`）・`ws.error` を `socketId` 付きで送る。`@karakuri/plugin-sdk/ui` の `bridge.ws.connect(path, protocols?)` は、これを WebSocket と同じ形（`readyState`・`onmessage`・`send`・`close` など）にまとめたもので、noVNC の `RFB` にもそのまま渡せる。プラグインは `@karakuri/plugin-sdk/ui` の小さなクライアント関数（依存ゼロ）を使うか、素の `window.parent.postMessage` でも話せる。
 
+### 部品で作る画面（`kind: "parts"`）
+
+HTML を書かずに、画面の部品を JSON で返す。Web とアプリは、それぞれ自分の部品で描く（iframe も WebView も使わない）。アプリでもネイティブの見た目で出したい画面に向く。VNC・地図・お絵描きのように自由に描くもの、1 秒に何度も変わる表示は、今までどおり HTML にする。
+
+形は Slack の Block Kit に寄せた、型つきの部品の平らな並び。ボタンなどは `action` の名前だけを持ち、押されるとプラグインが新しい画面を返す。Adaptive Cards（テンプレートと式を持つ）や A2UI（エージェントが画面を流し込む）は、ここで要るものより大きいので使わない。
+
+マニフェストの `ui.pages[]` に `kind: "parts"` のページを書き、`setup` で中身を返す口を登録する（`ui` 権限が要る）。
+
+```ts
+ctx.registerPage("status", {
+  async render() {
+    return {
+      title: "状態",
+      refreshSeconds: 30,
+      blocks: [
+        { type: "stats", items: [{ label: "温度", value: "22℃" }] },
+        { type: "buttons", buttons: [{ label: "消す", action: "off", style: "danger", confirm: "消しますか？" }] },
+      ],
+    };
+  },
+  async action(req) {
+    if (req.action === "off") await turnOff();
+    // 何も返さなければ render() を呼び直す。{ ...page, toast: { text, kind } } でトーストも出せる
+  },
+});
+
+// 裏で状態が変わったら、開いている画面に読み直させる（rt.pageChanged も同じ）
+ctx.pageChanged("status");
+```
+
+| 部品 | 形 |
+|---|---|
+| `text` | `{ text, style?: "title" \| "body" \| "muted" }` |
+| `markdown` | `{ text }`（会話と同じ描き方） |
+| `image` | `{ url, alt? }`。`https:` か `data:image/...` だけ出す |
+| `card` | `{ title?, blocks }`。入れ子は 3 段まで |
+| `list` | `{ items: [{ title, subtitle?, badge?: { text, tone? }, action? }] }`。`action` があると押せる |
+| `table` | `{ columns, rows }`（文字列の 2 次元配列） |
+| `stats` | `{ items: [{ label, value }] }` |
+| `buttons` | `{ buttons: [{ label, action, style?: "primary" \| "secondary" \| "danger", confirm? }] }` |
+| `form` | `{ id, fields, values?, submit: { label, action } }`。`fields` は設定フォームと同じ `PluginSettingField`。送ると `{ action, values }` が届く。`secret` の値は画面に返さない |
+| `toggle` | `{ label, value, action }`。切り替えると `{ action, value }` が届く |
+| `divider` | `{}` |
+
+- 画面は `{ title?, blocks, refreshSeconds? }`。`refreshSeconds`（5 以上）を付けると、見えている間だけその間隔で読み直す
+- 操作は `{ action, values?, value? }`。答えは新しい画面で、`toast` を添えられる
+- 本体は返った JSON をそろえてから画面に渡す。知らない部品や形の違う部品は捨てる。部品は入れ子も含めて 200 個、文字列は 10,000 文字、表の行と一覧の項目は 500 まで。`render` / `action` は 15 秒で打ち切る
+- プラグインが投げたエラーは、ふつうのエラーの答えになる（`KarakuriError` はその種類のまま、ほかは 502）
+- 型（`UiPage`・`UiBlock`・`UiActionRequest`・`UiActionResult`）は `@karakuri/plugin-sdk` から使える。描く側の共通の処理は `packages/client` の `usePartsPage` と `parts.ts`
+- 設定タブ（`ui.settingsTab`）は HTML のまま
+
 ## 10. 画面と API
 
 ### HTTP API
@@ -368,6 +426,10 @@ ctx.registerWebSocketProxy(async (req) => {
 | GET（Upgrade） | `/v1/plugins/:id/ws/*` | プラグインの WebSocket 中継（`http`） |
 | ALL | `/webhooks/plugins/:id/*` | プラグイン独自の公開 API（`http:public`） |
 | GET | `/plugin-ui/:id/*` | プラグイン UI の静的ファイル配信（ログイン必須、`ui`） |
+| GET | `/v1/plugins/:id/ui/:page` | 部品で作る画面の中身（`ui`） |
+| POST | `/v1/plugins/:id/ui/:page` | 部品で作る画面への操作。新しい画面を返す（`ui`） |
+
+部品で作る画面が変わると、`GET /v1/events` に `plugin.page.changed`（`{ event: { type, pluginId, pageId } }`。`agentId` はない）が流れる。
 
 ### 設定の「プラグイン」タブ（`/settings/plugins`）
 

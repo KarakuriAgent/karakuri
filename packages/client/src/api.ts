@@ -1,10 +1,11 @@
 // karakuri の HTTP API。Web とアプリで共有する。通信と認証は ports から受け取る
-import type { AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceClientEvent, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
+import type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceClientEvent, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 import type { AuthPort, HttpPort } from "./ports";
 import { parseSSE } from "./sse";
 
 export { MAIN_GROUP_ID } from "@karakuri/core/types";
+export type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone };
 export type { AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceClientEvent, VoiceServerEvent, VoiceSettings, VoiceStatus };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
@@ -79,10 +80,12 @@ export type PluginInfoView = {
     websocket: boolean;
   };
   ui?: {
-    pages: { id: string; label: string; icon?: string; placement: "sidebar" }[];
+    /** kind: "parts" は部品で作る画面（uiEntries には載らない） */
+    pages: { id: string; label: string; icon?: string; kind?: "parts"; placement: "sidebar" }[];
     settingsTab?: { label: string };
   };
   uiEntries?: {
+    /** HTML のページだけ */
     pages: Record<string, string>;
     settingsTab?: string;
   };
@@ -235,6 +238,8 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
       json<{ plugin: PluginInfoView; refreshErrors: string[] }>("PUT", `/v1/plugins/${enc(id)}/settings`, b),
     updatePluginGit: (id: string) => json<PluginInfoView>("POST", `/v1/plugins/${enc(id)}/update`),
     deletePlugin: (id: string) => json<void>("DELETE", `/v1/plugins/${enc(id)}`),
+    pluginPage: (id: string, page: string) => json<UiActionResult>("GET", `/v1/plugins/${enc(id)}/ui/${enc(page)}`),
+    pluginPageAction: (id: string, page: string, req: UiActionRequest) => json<UiActionResult>("POST", `/v1/plugins/${enc(id)}/ui/${enc(page)}`, req),
     pluginLogs: (id: string) => json<{ logs: PluginLogLine[] }>("GET", `/v1/plugins/${enc(id)}/logs`),
     appView: (id: string) => json<AppViewInfo>("GET", `/v1/apps/${enc(id)}`),
     /** 画面の中身。Web は iframe で直接読むので、アプリ（WebView）だけが使う */

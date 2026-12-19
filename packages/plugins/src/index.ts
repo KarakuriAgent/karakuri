@@ -30,3 +30,4 @@ export {
 export { pluginSecretRef, type RuntimeServices } from "./facades.js";
 export { ensureSdkShim, RUNTIME_DIR } from "./runtime-files.js";
 export { PluginLogBuffer } from "./log-buffer.js";
+export { PARTS_LIMITS, isSafeImageUrl, sanitizeUiPage } from "./parts.js";

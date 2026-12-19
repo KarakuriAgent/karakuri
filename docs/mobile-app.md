@@ -222,7 +222,7 @@ Expo Router を使い、**URL を Web と同じにする**。通知の `path` �
 - Web とアプリは、同じ JSON をそれぞれのネイティブの部品で描く。部品の型と、押したときの処理は `plugin-sdk` と `packages/client` で共有し、描く部分だけを別々に作る
 - プラグインが React Native のコードを持ち込む方式は取らない。アプリの中でネイティブのコードを後から読み込めず、プラグインを入れるたびにアプリの作り直しになるため
 - 向くもの：設定のフォーム、状態の一覧やダッシュボード、ボタンでの操作、定期的に変わる表示。向かないもの（HTML のまま）：VNC・地図・お絵描きのように自由に描くもの、ドラッグ操作の多い画面、1 秒に何度も変わる表示
-- 部品の形式は自分で一から決める前に、Slack の Block Kit、Adaptive Cards、A2UI など、同じ考え方の既存の形式を比べ、寄せるかそのまま使うかを決める（10 章）
+- 部品の形式は、Slack の Block Kit に寄せて karakuri で小さく決めた（10 章。部品の一覧は `docs/plugins.md` の 9 章）
 - 同じ部品を、道具の結果のカードや会話の中の小さな画面にも使えるようにしておく
 
 | | 足すもの |
@@ -376,6 +376,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 - **日時は、端末の日付と時刻を選ぶ部品で入れる**（予定・中期記憶の期限。`src/ui/DateTimeField.tsx`）
 - **音声通話は `react-native-audio-api` で作った。** Web Audio と同じ形（AudioContext・AudioBuffer）なので、再生の順番の決め方や字幕・承認の扱いは `packages/client` の `useVoiceCall` を Web と共有し、端末ごとに違うのはマイク・再生・WebSocket のつなぎ方（`VoiceAudio`）だけにした。マイクは `AudioRecorder` の `voiceCommunication`（エコー除去つき）で 24 kHz・モノラルを受け、音の経路は通話用（`inCommunication`）でスピーカーから出す。WebSocket には React Native の 3 つ目の引数で `Authorization` を付ける。通話はアプリ全体で 1 つ持つので、画面を移っても切れない。アプリを裏に回したときに通話を続ける仕組み（フォアグラウンドサービス）は、まだない
 - **MCP のログインは、外のブラウザで開く。** 終わるとブラウザは Web の画面に戻るので、アプリでは結果のお知らせが出ない。アプリに戻ったときに設定を読み直して、ログインの状態を出し直す
+- **部品で作る画面は、Slack の Block Kit に寄せた karakuri の小さな形にした。** 型つきの部品（文字、Markdown、画像、カード、一覧、表、数値、ボタン、フォーム、切り替え、区切り）の平らな並びで、ボタンは `action` の名前だけを持ち、押すとプラグインが新しい画面を返す。Adaptive Cards（テンプレートと式）と A2UI（エージェントが画面を流し込む）は、要るものより大きいので使わなかった。どの部品も `kit.tsx` の部品と `Markdown` で描け、足したライブラリはない（`docs/plugins.md` の 9 章）
 
 ### まだ確かめていないこと
 
@@ -386,7 +387,6 @@ POST /auth/native/token { code, code_verifier } ──────────�
 - Markdown の表示に使うライブラリ（表、コード、リンク、Web との見た目の差）
 - 共有メニューから受け取るのに使うライブラリ
 - WebView に読み込むプラグインの画面と MCP Apps のファイルの認証。期限の短い使い捨ての URL か、WebView にだけ渡す Cookie か
-- 部品で作る画面の形式。Block Kit・Adaptive Cards・A2UI などを比べ、React Native で描く部品が揃っているか、自分で決めた方がよいか
 - 音声通話で、エコー除去と途切れない再生が実機で十分か（`react-native-audio-api`）。だめなら自作モジュール（Kotlin）にする
 
 ## 11. 作る順番
@@ -412,7 +412,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 ### 段階 3：プラグインの画面と音声
 
 8. **プラグインの画面と MCP Apps。** WebView と、iframe と共通のブリッジ。プラグインの設定タブも（最初の形は済み。実機での確かめ待ち）
-9. **部品で作る画面。** 形式を決め、サーバー・`plugin-sdk`・Web・アプリに足す
+9. **部品で作る画面。** 形式を決め、サーバー・`plugin-sdk`・Web・アプリに足す（最初の形は済み。実機での確かめ待ち）
 10. **音声通話。** `AudioPort` と、`useVoiceCall` の共有（最初の形は済み。実機での確かめ待ち）
 
 ### 段階 4：端末の機能

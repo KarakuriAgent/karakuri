@@ -31,6 +31,7 @@ import {
   type PluginLogLine,
   type PluginManifest,
   type PluginOrigin,
+  type PluginPageHandler,
   type PluginPublicRouter,
   type PluginRouteOptions,
   type PluginRuntime,
@@ -39,11 +40,14 @@ import {
   type PluginSettingsView,
   type PluginStatus,
   type PluginWebSocketResolver,
+  type UiActionRequest,
+  type UiActionResult,
 } from "@karakuri/plugin-sdk";
 import { createPluginBotsFacade, createPluginEventsFacade, createPluginSecrets, createPluginStorage, PLUGIN_SECRET_INDEX_NS, pluginSecretNames, pluginSecretRef, type RuntimeServices } from "./facades.js";
 import { discardBackup, discardStage, placeStaged, readOrigin, restoreBackup, stageGit, stageZip, type StagedPlugin, type StageOptions } from "./installer.js";
 import { clearRuntimeDir, ensureSdkShim, snapshotPluginDir } from "./runtime-files.js";
 import { PluginLogBuffer } from "./log-buffer.js";
+import { sanitizeUiPage } from "./parts.js";
 import {
   assertNotGroupOrWorldWritable,
   isNamespaced,
@@ -57,6 +61,8 @@ import {
 } from "./manifest.js";
 
 const SETUP_TIMEOUT_MS = 15_000;
+/** 部品で作る画面の render / action の時間の上限 */
+const PAGE_TIMEOUT_MS = 15_000;
 const START_TIMEOUT_MS = 15_000;
 const STOP_TIMEOUT_MS = 3_000;
 const SETTINGS_CHANGE_TIMEOUT_MS = 15_000;
@@ -157,6 +163,8 @@ interface ManagedPlugin {
   authedRouter?: PluginAuthedRouter;
   publicRoute?: PublicRouteMount;
   wsProxy?: PluginWebSocketResolver;
+  /** 部品で作る画面（ページ ID ごと） */
+  pages: Map<string, PluginPageHandler>;
   runtime?: PluginRuntime;
   eventAborts: Set<AbortController>;
 }
@@ -292,6 +300,7 @@ export class PluginManager {
         prompts: [],
         hooks: [],
         pushSenders: [],
+        pages: new Map(),
         eventAborts: new Set(),
       });
     }
@@ -316,6 +325,7 @@ export class PluginManager {
       prompts: [],
       hooks: [],
       pushSenders: [],
+      pages: new Map(),
       eventAborts: new Set(),
     };
 
@@ -421,6 +431,8 @@ export class PluginManager {
     let stagedAuthed: PluginAuthedRouter | undefined;
     let stagedPublic: PublicRouteMount | undefined;
     let stagedWs: PluginWebSocketResolver | undefined;
+    const stagedPages = new Map<string, PluginPageHandler>();
+    const pageChanged = (pageId: string) => this.pageChanged(item.id, pageId);
 
     const requireCap = (cap: PluginCapability) => {
       if (!granted.has(cap)) throw invalid(`プラグイン '${item.id}' は '${cap}' 権限を宣言していません`);
@@ -529,6 +541,15 @@ export class PluginManager {
         if (stagedWs) throw invalid("WebSocket 中継は 1 つだけ登録できます");
         stagedWs = resolve;
       },
+      registerPage(pageId: string, handler: PluginPageHandler) {
+        requireCap("ui");
+        if (!handler || typeof handler.render !== "function") throw invalid("部品で作る画面には render() を渡してください");
+        const page = item.manifest?.ui?.pages?.find((p) => p.id === pageId);
+        if (!page || page.kind !== "parts") throw invalid(`マニフェストの ui.pages に、kind: "parts" のページ '${pageId}' がありません`);
+        if (stagedPages.has(pageId)) throw invalid(`ページ '${pageId}' は既に登録されています`);
+        stagedPages.set(pageId, handler);
+      },
+      pageChanged,
     };
 
     try {
@@ -562,6 +583,7 @@ export class PluginManager {
       item.authedRouter = stagedAuthed;
       item.publicRoute = stagedPublic;
       item.wsProxy = stagedWs;
+      item.pages = stagedPages;
       item.runtime = {
         pluginId: item.id,
         manifest: Object.freeze({ ...item.manifest }),
@@ -571,6 +593,7 @@ export class PluginManager {
         secrets,
         bots,
         events,
+        pageChanged,
       };
       logger.info("plugin loaded", {
         tools: stagedDrivers.map((d) => d.kind),
@@ -580,6 +603,7 @@ export class PluginManager {
         http: !!stagedAuthed,
         httpPublic: !!stagedPublic,
         websocket: !!stagedWs,
+        pages: [...stagedPages.keys()],
       });
     } catch (e) {
       item.status = "failed";
@@ -593,6 +617,7 @@ export class PluginManager {
       item.authedRouter = undefined;
       item.publicRoute = undefined;
       item.wsProxy = undefined;
+      item.pages = new Map();
       if (item.runtimeDir) rmSync(item.runtimeDir, { recursive: true, force: true });
       item.runtimeDir = undefined;
       logger.error("plugin setup failed", { error: item.error });
@@ -650,6 +675,7 @@ export class PluginManager {
     item.authedRouter = undefined;
     item.publicRoute = undefined;
     item.wsProxy = undefined;
+    item.pages = new Map();
     if (!item.inline) item.plugin = undefined;
     if (item.runtimeDir) rmSync(item.runtimeDir, { recursive: true, force: true });
     item.runtimeDir = undefined;
@@ -1025,6 +1051,44 @@ export class PluginManager {
     return item.wsProxy;
   }
 
+  /** 部品で作る画面の処理。有効なプラグインのものだけ返す */
+  private pageHandler(pluginId: string, pageId: string): { item: ManagedPlugin; handler: PluginPageHandler } {
+    const item = this.items.get(pluginId);
+    const handler = item && (item.status === "active" || item.status === "degraded") && item.capabilities.includes("ui") ? item.pages.get(pageId) : undefined;
+    if (!item || !handler) throw notFound("plugin page", `${pluginId}/${pageId}`);
+    return { item, handler };
+  }
+
+  /** プラグインの処理を呼び、返した画面をそろえる。プラグインのエラーは、ふつうのエラーにする */
+  private async callPage(item: ManagedPlugin, label: string, fn: () => unknown): Promise<UiActionResult> {
+    try {
+      const raw = await withTimeout(Promise.resolve().then(fn), PAGE_TIMEOUT_MS, `プラグイン '${item.id}' の画面`);
+      return sanitizeUiPage(raw);
+    } catch (e) {
+      item.logBuffer.logger().warn(`page ${label} failed`, { error: String(e) });
+      if (e instanceof KarakuriError) throw e;
+      throw upstream(`プラグインの画面でエラーが起きました: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /** 部品で作る画面を作る */
+  async renderPage(pluginId: string, pageId: string): Promise<UiActionResult> {
+    const { item, handler } = this.pageHandler(pluginId, pageId);
+    return this.callPage(item, "render", () => handler.render());
+  }
+
+  /** 部品で作る画面への操作。何も返さなければ render() を呼び直す */
+  async pageAction(pluginId: string, pageId: string, req: UiActionRequest): Promise<UiActionResult> {
+    const { item, handler } = this.pageHandler(pluginId, pageId);
+    if (!handler.action) throw invalid("この画面は操作を受け付けません");
+    return this.callPage(item, "action", async () => (await handler.action!(req)) ?? (await handler.render()));
+  }
+
+  /** 開いている画面に、読み直しを知らせる */
+  pageChanged(pluginId: string, pageId: string): void {
+    this.runtimeServices?.hub.publish({ event: { type: "plugin.page.changed", pluginId, pageId } });
+  }
+
   publicRoutes(): [string, PublicRouteMount][] {
     return [...this.items.values()]
       .filter((i): i is ManagedPlugin & { publicRoute: PublicRouteMount } => (i.status === "active" || i.status === "degraded") && !!i.publicRoute)
@@ -1060,13 +1124,13 @@ export class PluginManager {
     const hasUi = (i.status === "active" || i.status === "degraded") && i.capabilities.includes("ui") && !!i.manifest?.ui;
     const ui = hasUi
       ? {
-          pages: (i.manifest!.ui!.pages ?? []).map(({ id, label, icon, placement }) => ({ id, label, ...(icon ? { icon } : {}), placement })),
+          pages: (i.manifest!.ui!.pages ?? []).map(({ id, label, icon, kind, placement }) => ({ id, label, ...(icon ? { icon } : {}), ...(kind === "parts" ? { kind } : {}), placement })),
           ...(i.manifest!.ui!.settingsTab ? { settingsTab: { label: i.manifest!.ui!.settingsTab.label } } : {}),
         }
       : undefined;
     const uiEntries = hasUi
       ? {
-          pages: Object.fromEntries((i.manifest!.ui!.pages ?? []).map((p) => [p.id, normalizeUiRelPath(p.entry)])),
+          pages: Object.fromEntries((i.manifest!.ui!.pages ?? []).flatMap((p) => (p.entry ? [[p.id, normalizeUiRelPath(p.entry)]] : []))),
           ...(i.manifest!.ui!.settingsTab ? { settingsTab: normalizeUiRelPath(i.manifest!.ui!.settingsTab.entry) } : {}),
         }
       : undefined;

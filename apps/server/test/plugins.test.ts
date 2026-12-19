@@ -29,6 +29,9 @@ describe("plugins server integration", () => {
   let executedCalls: { tool: string; args: unknown }[] = [];
   let pushedMessages: { target: unknown; title: string; body: string }[] = [];
   let receivedEvents: ServerEvent[] = [];
+  let pageCount = 0;
+  let pageMode: "ok" | "junk" | "throw" = "ok";
+  let pageCtx: any;
   let modelReply: (ctx: any) => any;
   let lastModelCtx: any;
 
@@ -65,6 +68,8 @@ describe("plugins server integration", () => {
     executedCalls = [];
     pushedMessages = [];
     receivedEvents = [];
+    pageCount = 0;
+    pageMode = "ok";
     lastModelCtx = undefined;
     modelReply = () => fauxAssistantMessage("了解しました");
 
@@ -96,7 +101,10 @@ describe("plugins server integration", () => {
             entry: "./index.mjs",
             capabilities: ["tools", "prompts", "hooks", "push", "storage", "secrets", "http", "http:public", "bots:event", "bots:channel", "events:read", "ui"],
             ui: {
-              pages: [{ id: "board", label: "ボード", entry: "./ui/index.html", placement: "sidebar" }],
+              pages: [
+                { id: "board", label: "ボード", entry: "./ui/index.html", placement: "sidebar" },
+                { id: "status", label: "状態", kind: "parts", placement: "sidebar" },
+              ],
               settingsTab: { label: "Demo設定", entry: "./ui/index.html" },
             },
           },
@@ -162,6 +170,43 @@ describe("plugins server integration", () => {
                 r.get("/whoami", (c) => c.json({ sub: c.get("user").sub, via: c.get("authVia") }));
                 // 本体の管理 API（/v1/plugins/:id/settings）と同じ名前でも作れる
                 r.get("/settings", (c) => c.json({ own: true, cookie: c.req.header("cookie") ?? null, authorization: c.req.header("authorization") ?? null }));
+              });
+              pageCtx = ctx;
+              const statusPage = (): any => {
+                if (pageMode === "throw") throw new Error("page exploded");
+                if (pageMode === "junk") {
+                  return {
+                    title: "x".repeat(500),
+                    refreshSeconds: 1,
+                    blocks: [
+                      { type: "unknown", text: "?" },
+                      { type: "image", url: "javascript:alert(1)" },
+                      { type: "image", url: "https://example.com/a.png" },
+                      { type: "text", text: "y".repeat(20_000) },
+                      { type: "card", blocks: [{ type: "card", blocks: [{ type: "card", blocks: [{ type: "card", blocks: [{ type: "divider" }] }] }] }] },
+                      { type: "table", columns: ["a"], rows: Array.from({ length: 600 }, () => ["1"]) },
+                      { type: "form", id: "f", fields: [{ name: "key", label: "鍵", type: "secret" }, { name: "n", label: "名前", type: "text" }], values: { key: "leak", n: "ok" }, submit: { label: "送る", action: "save" } },
+                      ...Array.from({ length: 300 }, () => ({ type: "divider" })),
+                    ],
+                  };
+                }
+                return {
+                  title: "状態",
+                  blocks: [
+                    { type: "stats", items: [{ label: "回数", value: String(pageCount) }] },
+                    { type: "buttons", buttons: [{ label: "増やす", action: "inc", style: "primary" }] },
+                    { type: "toggle", label: "有効", value: pageCount % 2 === 1, action: "flip" },
+                  ],
+                };
+              };
+              ctx.registerPage("status", {
+                render: statusPage,
+                action: (req) => {
+                  if (req.action === "inc") pageCount++;
+                  if (req.action === "flip") pageCount += req.value ? 1 : 0;
+                  if (req.action === "toast") return { ...statusPage(), toast: { text: "済み", kind: "success" } };
+                  if (req.action === "bad") throw invalid("だめです");
+                },
               });
               ctx.registerPublicRoutes(
                 (r) => {
@@ -240,13 +285,68 @@ describe("plugins server integration", () => {
       id: "demo",
       status: "active",
       registered: { toolDrivers: ["demo"], prompts: ["demo:ctx"], hooks: ["demo:guard"], pushSenders: ["demo"], http: true, httpPublic: true, websocket: false },
-      ui: { pages: [{ id: "board", label: "ボード", placement: "sidebar" }], settingsTab: { label: "Demo設定" } },
+      ui: {
+        pages: [
+          { id: "board", label: "ボード", placement: "sidebar" },
+          { id: "status", label: "状態", kind: "parts", placement: "sidebar" },
+        ],
+        settingsTab: { label: "Demo設定" },
+      },
       uiEntries: { pages: { board: "ui/index.html" }, settingsTab: "ui/index.html" },
     });
 
     const logs = await call("GET", "/v1/plugins/demo/logs");
     expect(logs.status).toBe(200);
     expect(logs.json.logs.some((l: any) => l.message === "demo setup ok")).toBe(true);
+  });
+
+  it("serves parts pages, sends actions, cleans the returned blocks, and tells open screens to reload", async () => {
+    const first = await call("GET", "/v1/plugins/demo/ui/status");
+    expect(first.status).toBe(200);
+    expect(first.json).toEqual({
+      title: "状態",
+      blocks: [
+        { type: "stats", items: [{ label: "回数", value: "0" }] },
+        { type: "buttons", buttons: [{ label: "増やす", action: "inc", style: "primary" }] },
+        { type: "toggle", label: "有効", value: false, action: "flip" },
+      ],
+    });
+
+    const after = await call("POST", "/v1/plugins/demo/ui/status", { action: "inc" });
+    expect(after.status).toBe(200);
+    expect(after.json.blocks[0].items[0].value).toBe("1");
+    expect((await call("POST", "/v1/plugins/demo/ui/status", { action: "flip", value: true })).json.blocks[2].value).toBe(false);
+    expect((await call("POST", "/v1/plugins/demo/ui/status", { action: "toast" })).json.toast).toEqual({ text: "済み", kind: "success" });
+
+    // プラグインのエラーは、ふつうのエラーになる
+    expect((await call("POST", "/v1/plugins/demo/ui/status", { action: "bad" })).json.error).toMatchObject({ code: "invalid", message: "だめです" });
+    expect((await call("POST", "/v1/plugins/demo/ui/status", {})).status).toBe(400);
+    pageMode = "throw";
+    const failed = await call("GET", "/v1/plugins/demo/ui/status");
+    expect(failed.status).toBe(502);
+    expect(failed.json.error.message).toContain("page exploded");
+
+    // HTML のページや、ないページは 404
+    expect((await call("GET", "/v1/plugins/demo/ui/board")).status).toBe(404);
+    expect((await call("GET", "/v1/plugins/nope/ui/status")).status).toBe(404);
+    expect((await call("GET", "/v1/plugins/demo/ui/status", undefined, { auth: false })).status).toBe(401);
+
+    pageMode = "junk";
+    const junk = (await call("GET", "/v1/plugins/demo/ui/status")).json;
+    expect(junk.title).toHaveLength(200);
+    expect(junk.refreshSeconds).toBe(5);
+    expect(junk.blocks[0]).toEqual({ type: "image", url: "https://example.com/a.png" });
+    expect(junk.blocks[1].text).toHaveLength(10_000);
+    // 3 段目のカードの中のカードは捨てる
+    expect(junk.blocks[2]).toEqual({ type: "card", blocks: [{ type: "card", blocks: [{ type: "card", blocks: [] }] }] });
+    expect(junk.blocks[3].rows).toHaveLength(500);
+    expect(junk.blocks[4].values).toEqual({ n: "ok" });
+    expect(junk.blocks.length).toBeLessThanOrEqual(200);
+
+    // 変わったことを知らせる
+    pageCtx.pageChanged("status");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(receivedEvents).toContainEqual({ event: { type: "plugin.page.changed", pluginId: "demo", pageId: "status" } });
   });
 
   it("runs plugin tools with assess deny policy, prompt contributor, and fail-closed hooks", async () => {

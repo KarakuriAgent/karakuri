@@ -26,6 +26,13 @@ import type {
   ToolLogin,
   ToolProviderRuntime,
   ToolResult,
+  UiActionRequest,
+  UiActionResult,
+  UiBlock,
+  UiBlockType,
+  UiField,
+  UiPage,
+  UiTone,
   WebPushTarget,
 } from "@karakuri/core";
 import { busy, conflict, externalText, invalid, KarakuriError, notFound, upstream } from "@karakuri/core";
@@ -53,6 +60,13 @@ export type {
   ToolLogin,
   ToolProviderRuntime,
   ToolResult,
+  UiActionRequest,
+  UiActionResult,
+  UiBlock,
+  UiBlockType,
+  UiField,
+  UiPage,
+  UiTone,
   WebPushTarget,
 };
 
@@ -81,8 +95,19 @@ export interface PluginUiPage {
   id: string;
   label: string;
   icon?: string;
-  entry: string;
+  /** html（既定）は entry の HTML を出す。parts は registerPage の部品を Web とアプリの部品で描く */
+  kind?: "html" | "parts";
+  /** html のときだけ。parts には書かない */
+  entry?: string;
   placement: "sidebar";
+}
+
+/** 部品で作る画面の中身を返す口 */
+export interface PluginPageHandler {
+  /** 開いたとき・読み直すときに呼ぶ */
+  render(): UiPage | Promise<UiPage>;
+  /** ボタン・フォーム・切り替え・一覧の項目が押されたときに呼ぶ。何も返さなければ render() を呼び直す */
+  action?(req: UiActionRequest): UiActionResult | UiPage | void | Promise<UiActionResult | UiPage | void>;
 }
 
 export interface PluginUiSettingsTab {
@@ -278,6 +303,13 @@ export interface PluginContext {
    * 接続先を返すと本体が中継する。undefined なら 404、KarakuriError を投げればその状態で断る
    */
   registerWebSocketProxy(resolve: PluginWebSocketResolver): void;
+  /**
+   * 部品で作る画面（/v1/plugins/:pluginId/ui/:pageId）。capabilities に "ui" が必要。
+   * マニフェストの ui.pages に、同じ id で kind: "parts" のページが要る
+   */
+  registerPage(pageId: string, handler: PluginPageHandler): void;
+  /** 部品で作る画面が変わったことを、開いている画面に知らせる（読み直させる） */
+  pageChanged(pageId: string): void;
 }
 
 export interface PluginRuntime {
@@ -289,6 +321,8 @@ export interface PluginRuntime {
   readonly secrets: PluginSecrets;
   readonly bots: PluginBotsFacade;
   readonly events: PluginEventsFacade;
+  /** ctx.pageChanged と同じ */
+  pageChanged(pageId: string): void;
 }
 
 export interface KarakuriPlugin {
@@ -340,7 +374,7 @@ export interface PluginInfo {
     websocket: boolean;
   };
   ui?: {
-    pages: { id: string; label: string; icon?: string; placement: "sidebar" }[];
+    pages: { id: string; label: string; icon?: string; kind?: "parts"; placement: "sidebar" }[];
     settingsTab?: { label: string };
   };
   settings?: PluginSettingsView;

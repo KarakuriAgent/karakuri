@@ -372,6 +372,61 @@ describe("PluginManager discovery, validation, isolation", () => {
     expect(await stores.secrets.get("provider:openai")).toBe("core-secret");
   });
 
+  it("accepts parts pages without entry, and rejects pages that mix up entry and kind", async () => {
+    const page = (extra: Record<string, unknown>) => ({ id: "pg", label: "画面", placement: "sidebar", ...extra });
+    const write = (id: string, pages: unknown[]) =>
+      writePlugin(join(pluginsDir, id), { id, name: id, version: "1.0.0", apiVersion: 1, entry: "./index.mjs", capabilities: ["ui"], ui: { pages } }, "export default { setup() {} };", {
+        "ui/index.html": "<html></html>",
+      });
+    write("mixed", [page({ kind: "parts" }), { ...page({ entry: "./ui/index.html" }), id: "html" }]);
+    write("parts-entry", [page({ kind: "parts", entry: "./ui/index.html" })]);
+    write("html-no-entry", [page({})]);
+
+    const pm = new PluginManager({ pluginsDir, configPath, dataDir, logger: silent });
+    await pm.load();
+    const byId = Object.fromEntries((await pm.list()).plugins.map((p) => [p.id, p]));
+    expect(byId.mixed).toMatchObject({
+      status: "active",
+      ui: { pages: [{ id: "pg", kind: "parts" }, { id: "html" }] },
+      uiEntries: { pages: { html: "ui/index.html" } },
+    });
+    expect(byId.mixed?.ui?.pages[1]).not.toHaveProperty("kind");
+    expect(byId.mixed?.uiEntries?.pages).not.toHaveProperty("pg");
+    expect(byId["parts-entry"]?.status).toBe("failed");
+    expect(byId["html-no-entry"]?.status).toBe("failed");
+    await pm.stopAll();
+  });
+
+  it("registers parts pages only with the ui capability and a matching parts page", async () => {
+    const ui = { pages: [{ id: "pg", label: "画面", kind: "parts" as const, placement: "sidebar" as const }, { id: "html", label: "HTML", entry: "x.html", placement: "sidebar" as const }] };
+    const render = () => ({ blocks: [{ type: "text" as const, text: "hi" }] });
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      inline: [
+        { manifest: { id: "ok", name: "Ok", version: "1", apiVersion: 1, entry: "x.mjs", capabilities: ["ui"], ui }, plugin: { setup: (ctx) => ctx.registerPage("pg", { render }) } },
+        { manifest: { id: "nocap", name: "NoCap", version: "1", apiVersion: 1, entry: "x.mjs", capabilities: [], ui }, plugin: { setup: (ctx) => ctx.registerPage("pg", { render }) } },
+        { manifest: { id: "html", name: "Html", version: "1", apiVersion: 1, entry: "x.mjs", capabilities: ["ui"], ui }, plugin: { setup: (ctx) => ctx.registerPage("html", { render }) } },
+        { manifest: { id: "missing", name: "Missing", version: "1", apiVersion: 1, entry: "x.mjs", capabilities: ["ui"], ui }, plugin: { setup: (ctx) => ctx.registerPage("nope", { render }) } },
+      ],
+    });
+    await pm.load();
+    const byId = Object.fromEntries((await pm.list()).plugins.map((p) => [p.id, p]));
+    expect(byId.ok?.status).toBe("active");
+    expect(byId.nocap?.status).toBe("failed");
+    expect(byId.html?.status).toBe("failed");
+    expect(byId.missing?.status).toBe("failed");
+    expect(await pm.renderPage("ok", "pg")).toEqual({ blocks: [{ type: "text", text: "hi" }] });
+    // action がなければ操作は受け付けない
+    await expect(pm.pageAction("ok", "pg", { action: "x" })).rejects.toThrow("操作を受け付けません");
+
+    await pm.updateConfig("ok", { enabled: false });
+    await expect(pm.renderPage("ok", "pg")).rejects.toThrow();
+    await pm.stopAll();
+  });
+
   it("verifies HMAC-SHA256 signatures with timing-safe comparison", () => {
     const secret = "top-secret";
     const body = '{"event":"moved"}';

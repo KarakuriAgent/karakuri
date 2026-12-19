@@ -6,6 +6,7 @@ import { navigate, type Route } from "../lib/router";
 import { useClearNotifications } from "../lib/push";
 import { useApp } from "../lib/store";
 import { thinkingLabel } from "@karakuri/client";
+import { PartsView } from "../components/PartsView";
 import { PluginFrame } from "../components/PluginFrame";
 import { Button, Modal, cx } from "../components/ui";
 import { BotChatView } from "../bots/BotChatView";
@@ -85,7 +86,9 @@ export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }
               </div>
             </header>
             <div className="min-h-0 flex-1">
-              {activePlugin && activePage && activePageEntry ? (
+              {activePlugin && activePage?.kind === "parts" ? (
+                <PartsView key={`${activePlugin.id}:${activePage.id}`} pluginId={activePlugin.id} pageId={activePage.id} />
+              ) : activePlugin && activePage && activePageEntry ? (
                 <PluginFrame
                   key={`${activePlugin.id}:${activePage.id}`}
                   pluginId={activePlugin.id}

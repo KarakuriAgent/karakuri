@@ -173,7 +173,7 @@ export function Sidebar({
   const { sessions, groups, bots, plugins, settings, report, toast } = useApp();
   const pluginPages = plugins.plugins.flatMap((p) =>
     (p.ui?.pages ?? [])
-      .filter((pg) => pg.placement === "sidebar" && p.uiEntries?.pages?.[pg.id])
+      .filter((pg) => pg.placement === "sidebar" && (pg.kind === "parts" || p.uiEntries?.pages?.[pg.id]))
       .map((pg) => ({ pluginId: p.id, pluginName: p.name, ...pg })),
   );
   const [query, setQuery] = useState("");

@@ -24,13 +24,17 @@ export const RESERVED_PLUGIN_IDS = new Set([
 
 const capabilitySchema = z.enum(PLUGIN_CAPABILITIES);
 
-const uiPageSchema = z.object({
-  id: z.string().regex(PAGE_ID_RE, "ページ ID は英小文字・数字・- の 32 文字までにしてください"),
-  label: z.string().trim().min(1).max(40),
-  icon: z.string().trim().min(1).max(40).optional(),
-  entry: z.string().min(1).max(300),
-  placement: z.literal("sidebar"),
-});
+const uiPageSchema = z
+  .object({
+    id: z.string().regex(PAGE_ID_RE, "ページ ID は英小文字・数字・- の 32 文字までにしてください"),
+    label: z.string().trim().min(1).max(40),
+    icon: z.string().trim().min(1).max(40).optional(),
+    kind: z.enum(["html", "parts"]).optional(),
+    entry: z.string().min(1).max(300).optional(),
+    placement: z.literal("sidebar"),
+  })
+  .refine((p) => p.kind === "parts" || !!p.entry, { message: "HTML のページには entry を書いてください", path: ["entry"] })
+  .refine((p) => p.kind !== "parts" || !p.entry, { message: "部品で作るページ（kind: \"parts\"）に entry は書けません", path: ["entry"] });
 
 const uiSettingsTabSchema = z.object({
   label: z.string().trim().min(1).max(40),
@@ -174,7 +178,7 @@ export function readManifest(dir: string): { manifest: PluginManifest; entryPath
   }
   const caps = [...new Set(m.capabilities)] as PluginCapability[];
   if (m.ui && caps.includes("ui")) {
-    for (const p of m.ui.pages ?? []) resolveInsideDir(dir, p.entry, { mustExist: true });
+    for (const p of m.ui.pages ?? []) if (p.entry) resolveInsideDir(dir, p.entry, { mustExist: true });
     if (m.ui.settingsTab) resolveInsideDir(dir, m.ui.settingsTab.entry, { mustExist: true });
   }
   return { manifest: { ...m, capabilities: caps }, entryPath };
