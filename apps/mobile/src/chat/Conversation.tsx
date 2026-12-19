@@ -215,7 +215,7 @@ export function Conversation(p: ConversationProps) {
           </View>
         );
       case "draft":
-        return <DraftView draft={item.draft} />;
+        return <DraftView draft={item.draft} voice={!!p.call?.here || Boolean(p.messages.findLast((m) => m.role === "user")?.meta.voice)} />;
       case "working":
         return <ActivityIndicator style={{ alignSelf: "flex-start" }} />;
       case "pending":

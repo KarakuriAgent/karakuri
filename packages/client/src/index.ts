@@ -21,4 +21,5 @@ export * from "./thinking";
 export * from "./toolCalls";
 export * from "./toolLogin";
 export * from "./attached";
+export * from "./messages";
 export * from "./time";

@@ -3,21 +3,14 @@ import { ExternalLink } from "lucide-react";
 import { api, ApiError, type QuestionField, type ToolQuestion } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, Checkbox, cx, Input, Select } from "../components/ui";
-import { reveal } from "@karakuri/client";
+import { reveal, toLocalDateTime } from "@karakuri/client";
 
 type Value = string | string[];
-
-const two = (n: number) => String(n).padStart(2, "0");
-/** 日時の入力欄は、時差のない手元の時刻で扱う */
-const toLocal = (iso: string) => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
-};
 
 function initial(f: QuestionField): Value {
   if (f.type === "multi") return f.default ?? [];
   if (f.default === undefined) return "";
-  return f.type === "text" && f.format === "date-time" ? toLocal(f.default) : String(f.default);
+  return f.type === "text" && f.format === "date-time" ? toLocalDateTime(f.default) : String(f.default);
 }
 
 /** 空のものは送らない */

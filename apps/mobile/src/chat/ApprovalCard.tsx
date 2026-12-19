@@ -1,9 +1,10 @@
 // 承認待ちの道具。許可か拒否を、実行する内容を見てから選ぶ（通知の上では選ばせない）
 import { useContext, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { ApiError, showArgs, type ToolApproval } from "@karakuri/client";
+import { ApiError, commandOf, showArgs, type ToolApproval } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Button, Field, Muted } from "../ui/parts";
+import { mono } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 import { useVoice } from "../voice/VoiceCall";
 import { AskContext } from "./host";
@@ -53,6 +54,7 @@ export function ApprovalCard({ approval, botName }: { approval: ToolApproval; bo
   // 通話中は、声で答える承認と食い違わないよう「今後も」は出さない（Web と同じ）
   const inCall = useVoice().status !== "idle";
   const options = !inCall && approval.remember ? approval.remember : { allow: [], deny: [] };
+  const command = commandOf(approval.tool, approval.args);
 
   const decide = async (decision: "approve" | "deny", remember?: number) => {
     setBusy(decision);
@@ -76,11 +78,23 @@ export function ApprovalCard({ approval, botName }: { approval: ToolApproval; bo
         {botName ? `${botName}：` : ""}承認を待っています：{approval.tool}
       </Text>
       <Summary approval={approval} />
-      <ScrollView horizontal style={[s.args, { backgroundColor: t.code }]}>
-        <Text selectable style={{ color: t.text, fontFamily: "monospace", fontSize: 12.5 }}>
-          {showArgs(approval.args)}
-        </Text>
-      </ScrollView>
+      {command ? (
+        <View style={{ gap: 4 }}>
+          <Muted style={{ fontSize: 12 }}>コマンド（場所：{command.cwd ?? "作業フォルダ"}）</Muted>
+          <ScrollView style={[s.args, { backgroundColor: t.code }]} nestedScrollEnabled>
+            <Text selectable style={[s.mono, { color: t.text }]}>
+              {command.command}
+            </Text>
+          </ScrollView>
+          {Object.keys(command.rest).length > 0 ? <Text style={[s.mono, { color: t.muted }]}>{showArgs(command.rest)}</Text> : null}
+        </View>
+      ) : (
+        <ScrollView horizontal style={[s.args, { backgroundColor: t.code }]}>
+          <Text selectable style={[s.mono, { color: t.text }]}>
+            {showArgs(approval.args)}
+          </Text>
+        </ScrollView>
+      )}
       {always ? (
         <View style={{ gap: 8 }}>
           <Muted>この Bot では、次から聞かずに{RESULT[always.decision]}するもの</Muted>
@@ -108,6 +122,7 @@ export function ApprovalCard({ approval, botName }: { approval: ToolApproval; bo
             {options.allow.length > 0 && <Button small variant="ghost" title="今後も許可…" disabled={!!busy} onPress={() => setAlways({ decision: "approve", index: 0 })} />}
             {options.deny.length > 0 && <Button small variant="ghost" title="今後も拒否…" disabled={!!busy} onPress={() => setAlways({ decision: "deny", index: 0 })} />}
           </View>
+          {!inCall && approval.remember && !options.allow.length ? <Muted style={{ fontSize: 12 }}>条件で承認が必要になっているため、今後の許可は設定から変えてください</Muted> : null}
         </View>
       )}
     </View>
@@ -118,6 +133,7 @@ const s = StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 10 },
   summary: { borderRadius: 8, padding: 10, gap: 6 },
   args: { borderRadius: 8, padding: 10, maxHeight: 220 },
+  mono: { fontFamily: mono, fontSize: 12.5, lineHeight: 18 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   radio: { flexDirection: "row", gap: 8, alignItems: "flex-start" },
 });

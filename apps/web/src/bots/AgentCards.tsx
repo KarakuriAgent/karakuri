@@ -6,11 +6,12 @@ import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
 import { Markdown } from "../chat/Messages";
+import { agentMessageTitle, eventMessageTitle, isLongText, sentToAgent } from "@karakuri/client";
 
 /** Bot 同士のやりとり。人の発言と見分けられるように、カードにする */
 function Card({ bot, title, text, outgoing }: { bot?: AgentProfile; title: string; text: string; outgoing?: boolean }) {
   const [open, setOpen] = useState(false);
-  const long = text.length > 160 || text.split("\n").length > 4;
+  const long = isLongText(text);
   const Icon = outgoing ? ArrowUpRight : ArrowDownLeft;
   return (
     <div className="my-2 max-w-[85%] rounded-3xl border border-dashed border-zinc-300 px-4 py-3 text-sm dark:border-zinc-700">
@@ -39,19 +40,16 @@ function Card({ bot, title, text, outgoing }: { bot?: AgentProfile; title: strin
 export function AgentMessage({ author, text }: { author: Extract<NonNullable<ChatMessage["author"]>, { type: "agent" }>; text: string }) {
   const { bots } = useApp();
   const bot = bots.find((b) => b.id === author.agentId);
-  const kind = author.reply ? "返信" : author.expectsReply === false ? "連絡" : "依頼";
-  return <Card bot={bot} title={`${bot?.name ?? author.name} からの${kind}`} text={text} />;
+  return <Card bot={bot} title={agentMessageTitle(author, bot)} text={text} />;
 }
 
 /** 外のサーバーからの知らせと、予定 */
 export const EventMessage = ({ author, text }: { author: Extract<NonNullable<ChatMessage["author"]>, { type: "event" }>; text: string }) => (
-  <Card title={author.scheduleId ? `予定「${author.name}」` : `「${author.name}」からの知らせ`} text={text} />
+  <Card title={eventMessageTitle(author)} text={text} />
 );
 
 export function SentToAgent({ args }: { args: unknown }) {
   const { bots } = useApp();
-  const a = (args ?? {}) as { target?: string; message?: string; expects_reply?: boolean };
-  const want = String(a.target ?? "").trim().replace(/^@/, "").toLowerCase();
-  const bot = bots.find((b) => b.id.toLowerCase() === want) ?? bots.find((b) => b.name.toLowerCase() === want);
-  return <Card outgoing bot={bot} title={`${bot?.name ?? a.target ?? "Bot"} に${a.expects_reply === false ? "連絡" : "依頼"}`} text={String(a.message ?? "")} />;
+  const { bot, title, text } = sentToAgent(args, bots);
+  return <Card outgoing bot={bot} title={title} text={text} />;
 }

@@ -1,16 +1,18 @@
 // 道具の途中で届いた質問。答えは、聞いたサーバーにだけ渡る
 import { useState } from "react";
-import { Linking, Pressable, StyleSheet, Switch, Text, View } from "react-native";
-import { ApiError, reveal, type QuestionField, type ToolQuestion } from "@karakuri/client";
+import { Image, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { ApiError, reveal, toLocalDateTime, type QuestionField, type ToolQuestion } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Button, Field, Muted } from "../ui/parts";
+import { mono } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 
 type Value = string | string[];
 
 function initial(f: QuestionField): Value {
   if (f.type === "multi") return f.default ?? [];
-  return f.default === undefined ? "" : String(f.default);
+  if (f.default === undefined) return "";
+  return f.type === "text" && f.format === "date-time" ? toLocalDateTime(f.default) : String(f.default);
 }
 
 /** 空のものは送らない */
@@ -91,6 +93,15 @@ function FieldInput({ field: f, value, onChange }: { field: QuestionField; value
   );
 }
 
+/** 行き先が分かるように、ホスト名を大きく出す */
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return (/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(url)?.[1] ?? url).split("@").pop()!.toLowerCase();
+  }
+};
+
 export function QuestionCard({ question: q }: { question: ToolQuestion }) {
   const t = useTheme();
   const { api } = useClient();
@@ -116,27 +127,51 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
 
   return (
     <View style={[s.card, { borderColor: t.warn }]}>
-      <Text style={{ color: t.text, fontWeight: "600" }}>{q.from} が答えを待っています</Text>
-      {r.type !== "model" && <Text style={{ color: t.text }}>{reveal(r.message)}</Text>}
-      <Muted>
+      <View style={[s.box, { backgroundColor: t.warnBg }]}>
+        <Text style={{ color: t.tones.amber.fg, fontWeight: "600" }}>{r.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使おうとしています` : `「${q.from}」からの質問です`}</Text>
+        {r.type !== "model" && <Text selectable style={{ color: t.text, lineHeight: 20 }}>{reveal(r.message)}</Text>}
+        <Muted style={{ fontSize: 12 }}>
         {r.type === "model"
           ? "下の文章がモデルに送られ、答えがこのサーバーに渡ります。会話の内容は渡りません"
           : r.type === "url"
             ? "外のページで操作します。行き先を確かめてから開き、終わったらここに戻ってください"
-            : "答えはこのサーバーに渡し、karakuri には保存しません。パスワードや鍵は入力しないでください"}
-      </Muted>
+            : "答えはこのサーバーに渡し、karakuri には保存しません（サーバーが結果に含めた分は、会話に残ります）。パスワードや鍵は入力しないでください"}
+        </Muted>
+      </View>
       {fields.map((f, i) => (
         <FieldInput key={f.name} field={f} value={values[i]!} onChange={(v) => setValues((cur) => cur.map((x, j) => (j === i ? v : x)))} />
       ))}
-      {r.type === "url" && <Muted>{reveal(r.url)}</Muted>}
+      {r.type === "url" && (
+        <View style={{ gap: 4 }}>
+          <Muted style={{ fontSize: 12 }}>開くページ</Muted>
+          <Text selectable style={{ color: t.text, fontSize: 16, fontWeight: "600" }}>
+            {hostOf(r.url)}
+          </Text>
+          <Text selectable style={[s.mono, { color: t.muted }]}>
+            {reveal(r.url)}
+          </Text>
+        </View>
+      )}
       {r.type === "model" && (
-        <View style={[s.box, { backgroundColor: t.code }]}>
-          {r.system ? <Text style={{ color: t.muted }}>指示：{reveal(r.system)}</Text> : null}
-          <Text style={{ color: t.text }}>{reveal(r.text)}</Text>
+        <View style={{ gap: 8 }}>
+          {[r.system && (["指示", r.system] as const), ["文章", r.text] as const].map(
+            (x) =>
+              x && (
+                <View key={x[0]} style={{ gap: 4 }}>
+                  <Muted style={{ fontSize: 12 }}>{x[0]}</Muted>
+                  <ScrollView style={[s.pre, { backgroundColor: t.code }]} nestedScrollEnabled>
+                    <Text selectable style={[s.mono, { color: t.text }]}>
+                      {reveal(x[1])}
+                    </Text>
+                  </ScrollView>
+                </View>
+              ),
+          )}
+          {r.images?.map((img, i) => <Image key={i} source={{ uri: `data:${img.mimeType};base64,${img.data}` }} style={s.image} resizeMode="contain" />)}
         </View>
       )}
       <View style={s.row}>
-        <Button small title="断る" loading={busy === "decline"} disabled={!!busy} onPress={() => void answer("decline")} />
+        <Button small title={r.type === "model" ? "使わせない" : "答えない"} loading={busy === "decline"} disabled={!!busy} onPress={() => void answer("decline")} />
         {r.type === "url" && (
           <Button
             small
@@ -165,4 +200,7 @@ const s = StyleSheet.create({
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   choice: { flexDirection: "row", gap: 8, paddingVertical: 4 },
   box: { borderRadius: 8, padding: 10, gap: 6 },
+  pre: { borderRadius: 8, padding: 10, maxHeight: 320 },
+  mono: { fontFamily: mono, fontSize: 12, lineHeight: 17 },
+  image: { width: "100%", aspectRatio: 1, maxHeight: 320, borderRadius: 8 },
 });
