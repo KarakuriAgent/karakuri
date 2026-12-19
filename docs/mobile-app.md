@@ -361,7 +361,8 @@ POST /auth/native/token { code, code_verifier } ──────────�
 
 - **pnpm のワークスペースのまま動く。** Expo SDK 58 で、`packages/client` と `@karakuri/core/types` をソースのまま読み、Android 向けにまとめられた。ただし React の版が Web（19.3.1）とアプリ（19.3.0。React Native が決める）で違うため、`apps/mobile/metro.config.js` で `react`・`react-dom`・`react-native` をアプリの分だけに固定している。固定しないと、`packages/client` が Web 用の React を引き、フックが壊れる
 - **Markdown は、`marked` で分解して自分で描く。** 余分なネイティブの部品が要らず、表・コード・リンク・取り消し線を Web と同じに出せる。`javascript:` などのリンクは開かない
-- **まだ実機で試していない**：`expo/fetch` で SSE を少しずつ受け取れるか（会話の画面がそのまま確かめになる）
+- **ブラウザでのログインから戻る URL を、Expo Router も画面の行き先として扱う。** Android では `app.karakuri.mobile:/oauth?code=...` がアプリに届くと、`expo-web-browser` とは別に Expo Router も `/oauth` を開こうとし、「Unmatched Route」が出る。`app/+native-intent.tsx` でこの URL だけ画面を動かさないようにした
+- **実機で、ログインと会話の送受信は動いた**（`expo/fetch`）。返事が少しずつ表示されるかは、まだよく見ていない
 
 ### まだ確かめていないこと
 
