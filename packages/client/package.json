@@ -1,0 +1,22 @@
+{
+  "name": "@karakuri/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./api": "./src/api.ts",
+    "./react": "./src/react/index.ts"
+  },
+  "dependencies": {
+    "@karakuri/core": "workspace:*",
+    "@karakuri/tools-command": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "react": "^19.3.1"
+  }
+}

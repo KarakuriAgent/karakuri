@@ -1,5 +1,5 @@
 import { Download, FileIcon } from "lucide-react";
-import type { ToolCallView } from "./toolCalls";
+import type { ToolCallView } from "@karakuri/client";
 
 const IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const url = (id: string) => `/v1/tool-files/${encodeURIComponent(id)}`;

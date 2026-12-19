@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import type { ToolBinding, ToolPolicy, ToolProviderView } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
-import { describeAction } from "../lib/policy";
+import { describeAction } from "@karakuri/client";
 import { CommandSettingsEditor } from "./CommandSettings";
 import { PolicyEditor } from "./PolicyEditor";
 import { Checkbox, cx } from "../components/ui";

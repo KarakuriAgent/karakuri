@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanCommandSettings, isOpenEnded } from "../src/lib/command";
+import { cleanCommandSettings, isOpenEnded } from "../src/command";
 
 describe("command settings", () => {
   it("drops empty lines and never sends secret values", () => {

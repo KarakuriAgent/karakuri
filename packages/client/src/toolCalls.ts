@@ -1,6 +1,6 @@
 // 道具の呼び出しと結果を 1 枚のカードにまとめる（純粋関数のみ）
-import type { ChatMessage, ToolApproval, ToolQuestion } from "../lib/api";
-import type { ToolActivity } from "./useRunView";
+import type { ChatMessage, ToolApproval, ToolQuestion } from "./api";
+import type { ToolActivity } from "./run";
 
 type Part = ChatMessage["parts"][number];
 export type ToolResultPart = Extract<Part, { type: "toolResult" }>;

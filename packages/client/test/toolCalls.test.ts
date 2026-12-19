@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cleanPolicies, describeRule } from "../src/lib/policy";
-import { commandOf, argsSummary, showArgs, toolCallViews } from "../src/chat/toolCalls";
+import { cleanPolicies, describeRule } from "../src/policy";
+import { commandOf, argsSummary, showArgs, toolCallViews } from "../src/toolCalls";
 
 const msg = (id: string, role: string, parts: unknown[], meta = {}) => ({ id, role, parts, meta, sessionId: "s", createdAt: "" }) as any;
 const call = (callId: string, name = "t") => ({ type: "toolCall", callId, name, args: {} });

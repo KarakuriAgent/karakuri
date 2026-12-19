@@ -4,7 +4,7 @@ import { Avatar } from "../components/Avatar";
 import { cx } from "../components/ui";
 import { accentOf } from "../lib/avatar";
 import { api, type AgentProfile, type ChatMessage, type UserInput } from "../lib/api";
-import { useSeen } from "../lib/attention";
+import { useSeen } from "@karakuri/client/react";
 import { useApp } from "../lib/store";
 import { Composer } from "./Composer";
 import { QuestionCard } from "./QuestionCard";
@@ -13,8 +13,8 @@ import type { VoiceAgentPhase } from "./useVoiceCall";
 import { AskContext } from "./ToolCard";
 import { AppHostContext, withAttached, type AppHost } from "./appContext";
 import { canInnerScroll, createScrollFollow, handleScroll, jumpToBottom, onUserScrollIntent, syncLayout, syncResize } from "./scrollFollow";
-import { toolCallViews } from "./toolCalls";
-import type { Draft, ToolActivity } from "./useRunView";
+import { toolCallViews } from "@karakuri/client";
+import type { Draft, ToolActivity } from "@karakuri/client";
 
 export interface ConversationVoiceProps {
   available: boolean;

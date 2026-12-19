@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, FileText, FolderUp, PencilLine, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { api, type SkillDetail } from "../lib/api";
-import { fileSize, folderFiles, newSkill, skillName, validSkillName } from "../lib/skill";
+import { fileSize, folderFiles, newSkill, skillName, validSkillName } from "@karakuri/client";
 import { useApp } from "../lib/store";
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, Textarea } from "../components/ui";
 

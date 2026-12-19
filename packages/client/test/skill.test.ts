@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { folderFiles, newSkill, skillName, validSkillName } from "../src/lib/skill";
-import { skillOf } from "../src/chat/toolCalls";
+import { folderFiles, newSkill, skillName, validSkillName } from "../src/skill";
+import { skillOf } from "../src/toolCalls";
 
 describe("skill form", () => {
   it("makes paths relative to the chosen folder and drops what is never needed", () => {

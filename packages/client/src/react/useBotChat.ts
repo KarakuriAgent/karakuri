@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type BotSendInput, type InboxItem, type UserInput } from "../lib/api";
-import { reportSeen } from "../lib/attention";
-import { useApp } from "../lib/store";
-import { useRunView } from "../chat/useRunView";
+import { ApiError, type BotSendInput, type InboxItem, type UserInput } from "../api";
+import { useApp } from "./AppProvider";
+import { useClient } from "./context";
+import { useRunView } from "./useRunView";
 
 /** Bot の会話。送信はすぐ終わり、進み具合は全体のイベントと、実行ごとのイベントで受け取る */
 export function useBotChat(botId: string) {
   const { onEvent } = useApp();
+  const { api, attention } = useClient();
   const view = useRunView();
   const { messages, setMessages, setDraft, setTools, setRunId, setError, consume } = view;
   const [pending, setPending] = useState<InboxItem[]>([]);
@@ -62,7 +63,7 @@ export function useBotChat(botId: string) {
       });
       for (const i of chat.pending) seen.current.add(i.id);
       setPending(chat.pending);
-      reportSeen([chat.lastRun?.runId]);
+      attention.reportSeen([chat.lastRun?.runId]);
       setDraft(null);
       setTools([]);
       setRunId(null);

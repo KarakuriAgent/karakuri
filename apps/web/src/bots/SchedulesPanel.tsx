@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { ChevronRight, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, ApiError, type BotView, type ScheduleRunView, type ScheduleView } from "../lib/api";
-import { dayNames, fromForm, runLabel, scheduleIdOf, toForm, whenLabel, type WhenKind } from "../lib/schedule";
+import { dayNames, fromForm, runLabel, scheduleIdOf, toForm, whenLabel, type WhenKind } from "@karakuri/client";
 import { useApp } from "../lib/store";
 import { AppHostContext } from "../chat/appContext";
 import { Badge, Button, Checkbox, cx, Field, Input, Modal, Select, Textarea } from "../components/ui";

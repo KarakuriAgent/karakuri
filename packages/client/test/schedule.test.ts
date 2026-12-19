@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromForm, scheduleIdOf, toForm, whenLabel } from "../src/lib/schedule";
+import { fromForm, scheduleIdOf, toForm, whenLabel } from "../src/schedule";
 
 describe("schedule form", () => {
   it("shows common times as choices, and gives back the same time", () => {

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type ModelConfig } from "../lib/api";
 import { useApp } from "../lib/store";
-import { thinkingLabel, thinkingOptions } from "../lib/thinking";
+import { thinkingLabel, thinkingOptions } from "@karakuri/client";
 import { Badge, Button, Card, Checkbox, EmptyState, Field, Input, Modal, numOrUndef, Select, Textarea } from "../components/ui";
 
 export function ModelsTab() {

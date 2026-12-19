@@ -4,13 +4,13 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2, Mic, Phone, PhoneOff } from "lucide-react";
 import { stripIrodoriTags } from "@karakuri/core/irodori-tags";
 import type { ChatMessage, ModelConfig } from "../lib/api";
-import { thinkingLabel } from "../lib/thinking";
+import { thinkingLabel } from "@karakuri/client";
 import { AgentMessage, EventMessage, SentToAgent } from "../bots/AgentCards";
 import { SavedSchedule } from "../bots/SchedulesPanel";
 import { AppView, ToolCard } from "./ToolCard";
 import { ToolFiles } from "./ToolFiles";
-import type { ToolCallView } from "./toolCalls";
-import type { Draft } from "./useRunView";
+import type { ToolCallView } from "@karakuri/client";
+import type { Draft } from "@karakuri/client";
 import { cx } from "../components/ui";
 
 type Part = ChatMessage["parts"][number];

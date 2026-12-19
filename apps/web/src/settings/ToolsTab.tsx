@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, LogIn, LogOut, Pencil, Plus, Puzzle, RefreshCw, Trash2 } from "lucide-react";
 import { api, type ToolAction, type ToolKind, type ToolPolicy, type ToolProviderView } from "../lib/api";
-import { ACTION_LABEL, cleanPolicies, describeAction } from "../lib/policy";
+import { ACTION_LABEL, cleanPolicies, describeAction } from "@karakuri/client";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { JudgeCard } from "./JudgeCard";

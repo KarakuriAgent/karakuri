@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Menu, Pencil, SquarePen } from "lucide-react";
 import { api, type ModelOverride, type UserInput } from "../lib/api";
-import { resolveEffectiveModel } from "../lib/modelOverride";
+import { resolveEffectiveModel } from "@karakuri/client";
 import { navigate, type Route } from "../lib/router";
 import { useClearNotifications } from "../lib/push";
 import { useApp } from "../lib/store";
-import { thinkingLabel } from "../lib/thinking";
+import { thinkingLabel } from "@karakuri/client";
 import { PluginFrame } from "../components/PluginFrame";
 import { Button, Modal, cx } from "../components/ui";
 import { BotChatView } from "../bots/BotChatView";
@@ -14,7 +14,7 @@ import { Conversation } from "./Conversation";
 import { ModelOverridePicker } from "./ModelOverridePicker";
 import { Sidebar } from "./Sidebar";
 import { InCallContext } from "./ToolCard";
-import { pendingSends, useChat } from "./useChat";
+import { pendingSends, useChat } from "@karakuri/client/react";
 import { useVoiceCall, type VoiceCallController } from "./useVoiceCall";
 
 export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }> }) {

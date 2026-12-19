@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Plus, SlidersHorizontal, X } from "lucide-react";
 import type { ToolAction, ToolPolicy, ToolProviderView } from "../lib/api";
-import { ACTION_LABEL, describeRule } from "../lib/policy";
+import { ACTION_LABEL, describeRule } from "@karakuri/client";
 import { cx, Input, Select, Textarea } from "../components/ui";
 
 type Tool = ToolProviderView["tools"][number];

@@ -18,6 +18,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@karakuri/client": "workspace:*",
     "@karakuri/core": "workspace:*",
     "@karakuri/tools-command": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",

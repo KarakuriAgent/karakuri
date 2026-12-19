@@ -1,25 +1,11 @@
 import { useCallback, useState } from "react";
-import type { ChatMessage, RunEvent } from "../lib/api";
-import { reportSeen } from "../lib/attention";
-
-export interface Draft {
-  id: string;
-  text: string;
-  thinking: string;
-}
-
-export interface ToolActivity {
-  callId: string;
-  name: string;
-  done: boolean;
-  isError?: boolean;
-  /** 途中経過か結果 */
-  content?: ChatMessage["parts"];
-  approval?: Extract<RunEvent, { type: "tool.completed" }>["approval"];
-}
+import type { ChatMessage, RunEvent } from "../api";
+import type { Draft, ToolActivity } from "../run";
+import { useClient } from "./context";
 
 /** 会話と、実行中の様子。チャットと Bot で共通 */
 export function useRunView() {
+  const { attention } = useClient();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [tools, setTools] = useState<ToolActivity[]>([]);
@@ -34,7 +20,7 @@ export function useRunView() {
     try {
       for await (const e of events) {
         onEvent?.(e);
-        if (e.type === "run.completed" || e.type === "run.failed") reportSeen([e.runId]);
+        if (e.type === "run.completed" || e.type === "run.failed") attention.reportSeen([e.runId]);
         switch (e.type) {
           case "run.started":
             started = true;
@@ -90,7 +76,7 @@ export function useRunView() {
       failure = e as Error;
     }
     return { started, ended, failure };
-  }, []);
+  }, [attention]);
 
   return { messages, setMessages, draft, setDraft, tools, setTools, runId, setRunId, error, setError, consume };
 }

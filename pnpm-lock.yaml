@@ -270,6 +270,9 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1
     devDependencies:
+      '@karakuri/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@karakuri/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -294,6 +297,22 @@ importers:
       vite:
         specifier: ^8.4.4
         version: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
+
+  packages/client:
+    dependencies:
+      '@karakuri/core':
+        specifier: workspace:*
+        version: link:../core
+      '@karakuri/tools-command':
+        specifier: workspace:*
+        version: link:../tools-command
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   packages/core:
     dependencies:

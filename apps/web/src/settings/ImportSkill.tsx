@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type RemoteSkillView, type SkillPreview } from "../lib/api";
-import { fileSize, validSkillName } from "../lib/skill";
+import { fileSize, validSkillName } from "@karakuri/client";
 import { useApp } from "../lib/store";
 import { Button, Checkbox, Field, Input, Modal } from "../components/ui";
 

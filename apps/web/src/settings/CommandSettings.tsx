@@ -2,8 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
 import { DANGER_EXAMPLES, DANGER_KINDS, DANGER_LABELS, MIN_SECRET_CHARS, SAFE_COMMANDS } from "@karakuri/tools-command/catalog";
 import { api, type ToolAction } from "../lib/api";
-import { isOpenEnded, type CommandSettings } from "../lib/command";
-import { ACTION_LABEL } from "../lib/policy";
+import { isOpenEnded, type CommandSettings } from "@karakuri/client";
+import { ACTION_LABEL } from "@karakuri/client";
 import { useApp } from "../lib/store";
 import { Checkbox, cx, Field, Input, Select, Textarea } from "../components/ui";
 

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { AlertTriangle, ChevronDown, RotateCcw } from "lucide-react";
 import type { AgentProfile, ModelOverride } from "../lib/api";
-import { buildModelOverride, resolveEffectiveModel } from "../lib/modelOverride";
+import { buildModelOverride, resolveEffectiveModel } from "@karakuri/client";
 import { useApp } from "../lib/store";
-import { closestLevel, thinkingLabel, thinkingOptions, type ThinkingLevel } from "../lib/thinking";
+import { closestLevel, thinkingLabel, thinkingOptions, type ThinkingLevel } from "@karakuri/client";
 import { Button, cx, Field, Modal, Select } from "../components/ui";
 
 const POPOVER_W = 320;

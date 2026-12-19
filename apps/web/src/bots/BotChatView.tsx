@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Brain, CalendarClock, Clock, Eye, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
 import { api, type ModelOverride } from "../lib/api";
-import { resolveEffectiveModel } from "../lib/modelOverride";
+import { resolveEffectiveModel } from "@karakuri/client";
 import { useApp } from "../lib/store";
-import { thinkingLabel } from "../lib/thinking";
+import { thinkingLabel } from "@karakuri/client";
 import { Conversation } from "../chat/Conversation";
 import { ModelOverridePicker } from "../chat/ModelOverridePicker";
 import type { VoiceCallController } from "../chat/useVoiceCall";
@@ -12,8 +12,8 @@ import { JobsPanel, useJobs } from "./JobsPanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { canSchedule, SchedulesPanel } from "./SchedulesPanel";
 import { SubscriptionsPanel, WATCH_TOOL } from "./SubscriptionsPanel";
-import { useBotChat } from "./useBotChat";
-import { useSeen, useVisible } from "../lib/attention";
+import { useBotChat } from "@karakuri/client/react";
+import { useSeen, useVisible } from "@karakuri/client/react";
 import { useClearNotifications } from "../lib/push";
 import { useWaitingBots, WaitingBots } from "./WaitingBots";
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AgentProfile, ModelConfig } from "../src/lib/api";
-import { buildModelOverride, resolveEffectiveModel } from "../src/lib/modelOverride";
+import type { AgentProfile, ModelConfig } from "../src/api";
+import { buildModelOverride, resolveEffectiveModel } from "../src/modelOverride";
 
 const models: ModelConfig[] = [
   { id: "p/base", providerId: "p", modelId: "base", name: "Base", contextWindow: 100_000, maxTokens: 16_000, reasoning: true, input: ["text", "image"] },

@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { api, ApiError, type QuestionField, type ToolQuestion } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, Checkbox, cx, Input, Select } from "../components/ui";
-import { reveal } from "./toolCalls";
+import { reveal } from "@karakuri/client";
 
 type Value = string | string[];
 

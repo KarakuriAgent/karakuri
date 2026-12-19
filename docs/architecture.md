@@ -20,9 +20,10 @@ packages/
   plugins/       外部プラグインの探索・検証・ライフサイクル・スコープ分離管理
   store-sqlite/  永続化（node:sqlite、API キーは AES-256-GCM で暗号化）
   store-memory/  テスト用のインメモリ実装
+  client/        Web とアプリで共有するクライアント（API・イベント・状態・React のフック）。ブラウザや端末の機能はポートで受け取る
 apps/
   server/        Hono の HTTP API、SaaS OIDC 認証、DI の組み立て（container.ts）、Web の配信
-  web/           Web クライアント（Vite + React + Tailwind）。チャット画面と全設定の画面
+  web/           Web クライアント（Vite + React + Tailwind）。チャット画面と全設定の画面。中身の多くは packages/client
 ```
 
 ## 依存の向き
@@ -31,6 +32,7 @@ apps/
 
 - `packages/core` は `pi-agent-core` や `pi-ai` を import しません
 - 具体的な実装の組み立ては `apps/server/src/container.ts` に集約しています
+- 画面の側は `apps/web → packages/client → @karakuri/core/types` の向きです。`packages/client` はブラウザの機能に直接触らず、`ClientPlatform`（`packages/client/src/ports.ts`）で受け取ります（[docs/mobile-app.md](mobile-app.md) の 4 章）
 
 ## 差し替えポイントと拡張
 
@@ -66,5 +68,6 @@ apps/
 - [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計
 - [docs/webhooks.md](webhooks.md) — 外からの合図（webhook）で Bot を動かす設計
 - [docs/notifications.md](notifications.md) — スマホへの通知の設計
+- [docs/mobile-app.md](mobile-app.md) — モバイルアプリ（Expo）と、Web と共有するクライアントの設計
 - [docs/plugins.md](plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・保存・HTTP API・Web 画面）
 - [docs/voice.md](voice.md) — 音声対話モード（リアルタイム音声通話・speech.cpp 連携）の設計

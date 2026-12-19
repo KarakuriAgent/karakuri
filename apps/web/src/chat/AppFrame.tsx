@@ -5,7 +5,7 @@ import { api, type AppViewInfo } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, Checkbox, Modal } from "../components/ui";
 import { AppHostContext } from "./appContext";
-import { reveal, showArgs } from "./toolCalls";
+import { reveal, showArgs } from "@karakuri/client";
 
 const MAX_HEIGHT = 900;
 const MAX_TEXT = 20_000;

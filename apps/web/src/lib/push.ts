@@ -1,7 +1,7 @@
 // この端末で通知を受け取る（Web Push）
 import { useEffect } from "react";
 import { api, ApiError, type PushDeviceView } from "./api";
-import { useVisible } from "./attention";
+import { useVisible } from "@karakuri/client/react";
 import { navigate } from "./router";
 
 const KEY = "karakuri:push";

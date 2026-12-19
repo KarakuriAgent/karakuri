@@ -3,7 +3,7 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { api, type AgentProfile } from "../lib/api";
 import { useApp } from "../lib/store";
-import { closestLevel, thinkingLabel } from "../lib/thinking";
+import { closestLevel, thinkingLabel } from "@karakuri/client";
 import { Badge, Button, Card, EmptyState } from "../components/ui";
 import { AgentForm } from "./AgentForm";
 

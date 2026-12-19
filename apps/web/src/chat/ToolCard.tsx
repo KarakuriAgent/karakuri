@@ -4,7 +4,7 @@ import { api, ApiError, type ChatMessage, type ToolApproval } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, cx, Input } from "../components/ui";
 import { QuestionCard } from "./QuestionCard";
-import { argsSummary, commandOf, showArgs, skillOf, type ToolCallView } from "./toolCalls";
+import { argsSummary, commandOf, showArgs, skillOf, type ToolCallView } from "@karakuri/client";
 
 const textOf = (parts: ChatMessage["parts"] = []) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 const pre = "max-h-80 overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere] dark:bg-zinc-900";
