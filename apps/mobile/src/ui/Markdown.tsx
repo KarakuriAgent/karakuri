@@ -1,6 +1,6 @@
 // Markdown の表示。Web（react-markdown + GFM）と同じ記法（表、コード、リンク、取り消し線）を出す
 import { memo, useState, type ReactNode } from "react";
-import { Linking, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { Linking, Platform, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Lexer, type Token, type Tokens } from "marked";
 import { useLook, type Look } from "../chat/look";
 import { mono } from "./kit";
@@ -32,8 +32,11 @@ function inline(tokens: Token[] | undefined, t: Look, key = ""): ReactNode[] {
         );
       case "codespan":
         return (
+          // 入れ子の Text には余白を付けられないので、前後に詰めた空白を置いて px-1.5 の代わりにする（行の高さは変えない）
           <Text key={k} style={[s.codespan, { backgroundColor: t.codeInline }]}>
+            <Text style={s.codePad}>{CODE_PAD}</Text>
             {(tok as Tokens.Codespan).text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")}
+            <Text style={s.codePad}>{CODE_PAD}</Text>
           </Text>
         );
       case "link": {
@@ -65,6 +68,9 @@ function inline(tokens: Token[] | undefined, t: Look, key = ""): ReactNode[] {
     }
   });
 }
+
+/** 改行しない空白 2 つ（等幅でない字で約 6px。Web の px-1.5） */
+const CODE_PAD = "\u00a0\u00a0";
 
 const unescape = (s: string) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
@@ -189,7 +195,9 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 // Web の .prose-chat（index.css）を移したもの
 const s = StyleSheet.create({
   p: { fontSize: 15, lineHeight: 28 },
+  // rounded bg-black/6 px-1.5 text-[0.85em]
   codespan: { fontFamily: mono, fontSize: 12.75 },
+  codePad: { fontFamily: Platform.select({ android: "sans-serif", ios: "System" }) },
   code: { borderRadius: 8 },
   mono: { fontFamily: mono, fontSize: 13, lineHeight: 24, color: "#f4f4f5" },
   quote: { borderLeftWidth: 4, paddingLeft: 16 },

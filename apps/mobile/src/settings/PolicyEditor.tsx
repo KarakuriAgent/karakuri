@@ -99,8 +99,8 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
                       </View>
                     )}
                     <Select<typeof c.op>
+                      size="sm"
                       title="比べ方"
-                      style={{ height: 32 }}
                       value={c.op}
                       options={[
                         { value: "is", label: "が次のどれか" },
@@ -123,7 +123,7 @@ export function PolicyEditor({ tool, value, inherit, locked, onChange }: { tool:
               })}
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text style={{ fontSize: 13, lineHeight: 19, color: t.text }}>なら</Text>
-                <Select<ToolAction> size="sm" title="当てはまるときの扱い" style={{ flex: 1, alignSelf: "auto" }} value={r.action} options={actionOptions} onChange={(action) => setRule(i, { ...r, action })} />
+                <Select<ToolAction> size="sm" title="当てはまるときの扱い" value={r.action} options={actionOptions} onChange={(action) => setRule(i, { ...r, action })} />
                 <LinkButton onPress={() => setRule(i, { ...r, when: [...r.when, { arg: "", op: "is", values: [] }] })}>かつ…</LinkButton>
                 <LinkButton color={t.danger} onPress={() => setRule(i, undefined)}>
                   削除

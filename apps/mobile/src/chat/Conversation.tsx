@@ -1,10 +1,11 @@
 // 会話の画面。Bot とチャットで共通。中身の状態は @karakuri/client/react のフックが持つ
 // 見た目は Web の chat/Conversation.tsx（浮かせた丸いボタン、中央のアイコン、薄れて消える上端、浮いた入力欄）
 import { AlertTriangle, ArrowDown, Clock, Hand, Menu, MoreHorizontal, Phone, SquareTerminal, X } from "lucide-react-native";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
-import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal as RNModal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { BlurTargetView } from "expo-blur";
+import { ActivityIndicator, Animated, Easing, FlatList, Keyboard, KeyboardAvoidingView, Modal as RNModal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { accentOf, timeLabel, toolCallViews, withAttached, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
 import { useApp, useClient, useSeen } from "@karakuri/client/react";
@@ -16,7 +17,7 @@ import { Composer } from "./Composer";
 import { DraftView, LiveVoiceTranscript, MessageView } from "./MessageView";
 import { QuestionCard } from "./QuestionCard";
 import { ToolCardView } from "./ToolCardView";
-import { Fade, Pulse, shadow, Spinner, useLook } from "./look";
+import { BlurTarget, Fade, Frost, Pulse, shadow, Spinner, useLook, useReduceMotion } from "./look";
 import { CallControls, CallRing, type CallProps } from "../voice/VoiceCall";
 
 type Item =
@@ -79,11 +80,12 @@ export interface ConversationProps {
 
 export type ConversationAction = { label: string; icon: IconType; onPress(): void; danger?: boolean };
 
-/** size-10 rounded-full bg-zinc-200/80 */
+/** size-10 rounded-full bg-zinc-200/80 backdrop-blur */
 function Round({ onPress, label, children }: { onPress(): void; label: string; children: ReactNode }) {
   const l = useLook();
   return (
-    <Pressable onPress={onPress} accessibilityLabel={label} style={({ pressed }) => [s.round, { backgroundColor: l.round }, pressed && { opacity: 0.7 }]}>
+    <Pressable onPress={onPress} accessibilityLabel={label} style={({ pressed }) => [s.round, pressed && { opacity: 0.7 }]}>
+      <Frost color={l.round} radius={20} />
       {children}
     </Pressable>
   );
@@ -239,6 +241,20 @@ export function Conversation(p: ConversationProps) {
   const headerHeight = insets.top + (inCall ? 240 : 128);
   const fadeTo = inCall ? 0.9 : 0.7;
   const solidUntil = insets.top / headerHeight;
+  // 通話の始めと終わりに、帯とアイコンを 300ms かけて伸び縮みさせる（Web の transition-all duration-300）
+  const reduce = useReduceMotion();
+  const grow = useRef(new Animated.Value(inCall ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduce) return grow.setValue(inCall ? 1 : 0);
+    const a = Animated.timing(grow, { toValue: inCall ? 1 : 0, duration: 300, easing: Easing.bezier(0.4, 0, 0.2, 1), useNativeDriver: false });
+    a.start();
+    return () => a.stop();
+  }, [inCall, reduce, grow]);
+  const animatedHeight = grow.interpolate({ inputRange: [0, 1], outputRange: [insets.top + 128, insets.top + 240] });
+  const avatarSize = grow.interpolate({ inputRange: [0, 1], outputRange: [56, 80] });
+  // アイコンは終わりの大きさで描いて縮める（文字の大きさも一緒に変わる）
+  const avatarScale = grow.interpolate({ inputRange: [0, 1], outputRange: inCall ? [0.7, 1] : [1, 80 / 56] });
+  const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
   /** 道具の外で届いた質問。枠は amber（Web の WaitingBots と同じ） */
   const questionBox = (q: ToolQuestion, note: string) => (
@@ -305,9 +321,9 @@ export function Conversation(p: ConversationProps) {
     }
   };
 
-  const header = (
-    <View pointerEvents="box-none" style={[s.header, { height: headerHeight }]}>
-      {/* bg-linear-to-b from-white via-white/70 to-transparent */}
+  // bg-linear-to-b from-white via-white/70 to-transparent。ぼかす元に入れるので、丸いボタンの後ろでも同じ色になる
+  const fade = (
+    <Animated.View pointerEvents="none" style={[s.header, { height: animatedHeight }]}>
       <Fade
         color={l.bg}
         stops={[
@@ -317,6 +333,11 @@ export function Conversation(p: ConversationProps) {
           [1, 0],
         ]}
       />
+    </Animated.View>
+  );
+
+  const header = (
+    <View pointerEvents="box-none" style={[s.header, { height: headerHeight }]}>
       <View style={[s.left, { top }]}>
         <Round onPress={menu.open} label="メニューを開く">
           <Menu size={20} color={l.text} />
@@ -330,12 +351,15 @@ export function Conversation(p: ConversationProps) {
       <View pointerEvents="box-none" style={[s.center, { top }]}>
         <Pressable onPress={p.onAgent} disabled={!p.onAgent} style={s.agent} accessibilityLabel={p.agent ? `${p.agent.name} の設定` : undefined}>
           {p.agent ? (
-            <View style={s.avatarWrap}>
+            <Animated.View style={[s.avatarWrap, { width: avatarSize, height: avatarSize }]}>
               {call && <CallRing call={call} accent={accent} />}
-              <Avatar agent={p.agent} size={inCall ? 80 : 56} working={p.running || (inCall && (call!.voice.phase === "thinking" || call!.voice.phase === "tool"))} />
-            </View>
+              <Animated.View style={{ transform: [{ scale: avatarScale }] }}>
+                <Avatar agent={p.agent} size={inCall ? 80 : 56} working={p.running || (inCall && (call!.voice.phase === "thinking" || call!.voice.phase === "tool"))} />
+              </Animated.View>
+            </Animated.View>
           ) : null}
-          <View style={[s.name, { backgroundColor: l.pill }, !p.agent && { marginTop: 8 }]}>
+          <View style={[s.name, !p.agent && { marginTop: 8 }]}>
+            <Frost color={l.pill} radius={999} />
             <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 20, fontWeight: "500", color: l.text }}>
               {p.agent?.name ?? p.title}
             </Text>
@@ -349,7 +373,8 @@ export function Conversation(p: ConversationProps) {
           </Pulse>
         ) : null}
         {p.status && !inCall ? (
-          <Pressable onPress={p.status.onPress} style={({ pressed }) => [s.status, { backgroundColor: l.pill }, pressed && { opacity: 0.7 }]}>
+          <Pressable onPress={p.status.onPress} style={({ pressed }) => [s.status, pressed && { opacity: 0.7 }]}>
+            <Frost color={l.pill} radius={999} />
             <SquareTerminal size={14} color={l.callText} />
             <Text style={{ fontSize: 12, lineHeight: 16, color: l.callText }}>{p.status.label}</Text>
           </Pressable>
@@ -412,18 +437,20 @@ export function Conversation(p: ConversationProps) {
     <AskContext.Provider value={(a) => setAskingId(a.id)}>
     <KeyboardAvoidingView style={[s.root, { backgroundColor: l.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={{ flex: 1 }}>
+        {/* 見出しの下に潜る中身。丸いボタンや名前の札が、ここをぼかして後ろに敷く */}
+        <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
         {p.loading ? (
           <ActivityIndicator style={{ flex: 1 }} />
         ) : isEmpty ? (
           // 会話がまだないときは、入力欄も真ん中に出す
-          <View style={[s.empty, { paddingTop: headerHeight }]}>
+          <Animated.View style={[s.empty, { paddingTop: animatedHeight }]}>
             {p.empty ?? <Text style={[s.welcome, { color: l.text }]}>何をお手伝いしましょう？</Text>}
             <View style={{ alignSelf: "stretch", marginTop: 16 }}>
               {errorBanner}
               {modelControl}
               {composer}
             </View>
-          </View>
+          </Animated.View>
         ) : (
           <FlatList
             ref={list}
@@ -431,8 +458,7 @@ export function Conversation(p: ConversationProps) {
             data={data}
             keyExtractor={key}
             renderItem={render}
-            // 逆さの一覧なので、paddingBottom が上の余白（見出しの下に潜る分）
-            contentContainerStyle={[s.list, { paddingTop: 32, paddingBottom: headerHeight }]}
+            contentContainerStyle={[s.list, { paddingTop: 32 }]}
             keyboardShouldPersistTaps="handled"
             onEndReached={() => p.older?.hasMore && !p.older.loading && p.older.load()}
             onEndReachedThreshold={0.3}
@@ -447,16 +473,22 @@ export function Conversation(p: ConversationProps) {
               setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: 0.5 }), 100);
             }}
             ListFooterComponent={
-              p.older?.hasMore ? (
-                <Pressable onPress={p.older.load} disabled={p.older.loading} style={({ pressed }) => [s.older, pressed && { backgroundColor: l.hover }]}>
-                  {p.older.loading ? <Spinner size={14} color={l.muted} /> : null}
-                  <Text style={{ fontSize: 12, color: l.muted }}>前のメッセージを読み込む</Text>
-                </Pressable>
-              ) : undefined
+              <>
+                {/* 上の余白（見出しの下に潜る分）。通話の始めと終わりに伸び縮みする */}
+                <Animated.View style={{ height: animatedHeight }} />
+                {p.older?.hasMore ? (
+                  <Pressable onPress={p.older.load} disabled={p.older.loading} style={({ pressed }) => [s.older, pressed && { backgroundColor: l.hover }]}>
+                    {p.older.loading ? <Spinner size={14} color={l.muted} /> : null}
+                    <Text style={{ fontSize: 12, color: l.muted }}>前のメッセージを読み込む</Text>
+                  </Pressable>
+                ) : null}
+              </>
             }
           />
         )}
-        {header}
+        {fade}
+        </BlurTargetView>
+        <BlurTarget.Provider value={blurTarget}>{header}</BlurTarget.Provider>
         {away && !isEmpty ? (
           <Pressable
             onPress={() => list.current?.scrollToOffset({ offset: 0 })}
@@ -497,7 +529,7 @@ const s = StyleSheet.create({
   // absolute top-3 left-1/2 max-w-[70%] -translate-x-1/2 flex-col items-center
   center: { position: "absolute", left: "15%", right: "15%", alignItems: "center" },
   agent: { alignItems: "center", maxWidth: "100%" },
-  avatarWrap: { alignItems: "center", justifyContent: "center" },
+  avatarWrap: { alignItems: "center", justifyContent: "center", overflow: "visible" },
   // relative -mt-1.5 rounded-full px-3 py-0.5 text-[13px] font-medium
   name: { marginTop: -6, maxWidth: "100%", borderRadius: 999, paddingHorizontal: 12, paddingVertical: 2 },
   // rounded-full px-3 py-1 text-xs gap-1.5

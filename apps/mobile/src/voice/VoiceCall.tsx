@@ -9,7 +9,7 @@ import { mobileVoiceAudio } from "../platform/voice";
 import { showToast } from "../platform/toast";
 import { useSession } from "../session";
 import { Button, Hint, Modal, mono, Txt } from "../ui/kit";
-import { Pulse, shadow, useLook } from "../chat/look";
+import { Frost, Pulse, shadow, useLook } from "../chat/look";
 
 const Ctx = createContext<VoiceCallController | null>(null);
 
@@ -104,7 +104,9 @@ export function CallControls({ call }: { call: CallProps }) {
           {v.status === "active" ? <Text style={{ fontFamily: mono, color: l.muted }}> · {timer(v.elapsedSeconds)}</Text> : null}
         </Text>
       </View>
-      <View style={[s.pill, { borderColor: l.callBorder, backgroundColor: l.callBg, boxShadow: shadow.lg }]}>
+      {/* bg-white/95 shadow-lg backdrop-blur */}
+      <View style={[s.pill, { borderColor: l.callBorder, boxShadow: shadow.lg }]}>
+        <Frost color={l.callBg} radius={999} />
         <Pressable onPress={v.toggleSpeakerMute} style={toggle(v.speakerMuted)} accessibilityLabel={v.speakerMuted ? "スピーカー消音を解除" : "スピーカーを消音"}>
           {v.speakerMuted ? <VolumeX size={16} color={l.onSolid} /> : <Volume2 size={16} color={l.callIcon} />}
         </Pressable>

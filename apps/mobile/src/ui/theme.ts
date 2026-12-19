@@ -48,6 +48,12 @@ const light = {
   soft: "#52525b",
   // プラグインの部品のフォーム（bg-zinc-50 dark:bg-zinc-900/70）
   formBg: "#fafafa",
+  // Android の Chrome で <select> を押したときの、真ん中に出る一覧（Material の単一選択のダイアログ）
+  dialog: "#ffffff",
+  dialogText: "#1f1f1f",
+  dialogScrim: "rgba(0,0,0,0.32)",
+  radio: "#0b57d0",
+  radioOff: "#444746",
   tones: {
     zinc: { bg: "#f4f4f5", fg: "#3f3f46" },
     green: { bg: "#ecfdf5", fg: "#047857" },
@@ -100,6 +106,11 @@ const dark: Theme = {
   navText: "#d4d4d8",
   soft: "#a1a1aa",
   formBg: "#18181bb3",
+  dialog: "#2d2f31",
+  dialogText: "#e3e3e3",
+  dialogScrim: "rgba(0,0,0,0.5)",
+  radio: "#a8c7fa",
+  radioOff: "#c4c7c5",
   tones: {
     zinc: { bg: "#27272a", fg: "#d4d4d8" },
     green: { bg: "#022c22", fg: "#6ee7b7" },

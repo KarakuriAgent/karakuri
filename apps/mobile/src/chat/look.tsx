@@ -1,6 +1,7 @@
 // 会話の画面の色と動き。Web の Tailwind（zinc の色、animate-pulse / spin / bounce）をそのまま移したもの
-import { useEffect, useRef, type ReactNode } from "react";
-import { Animated, Easing, StyleSheet, useColorScheme, View, type StyleProp, type ViewStyle } from "react-native";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { AccessibilityInfo, Animated, Easing, StyleSheet, useColorScheme, View, type StyleProp, type ViewStyle } from "react-native";
+import { BlurView } from "expo-blur";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Loader2 } from "lucide-react-native";
 
@@ -104,6 +105,50 @@ export const shadow = {
   lg: "0px 10px 15px -3px rgba(0,0,0,0.1), 0px 4px 6px -4px rgba(0,0,0,0.1)",
   xl: "0px 20px 25px -5px rgba(0,0,0,0.1), 0px 8px 10px -6px rgba(0,0,0,0.1)",
 } as const;
+
+/** 後ろをぼかす元（BlurTargetView）。会話の画面が、見出しの下に潜る中身を包んで渡す */
+export const BlurTarget = createContext<RefObject<ComponentRef<typeof View> | null> | null>(null);
+
+/**
+ * backdrop-blur（blur 8px）と、その上の半透明の色。親の角に合わせて radius を渡す。
+ * Android は Android 12 以上でぼかし、それより古いものは色だけ
+ */
+export function Frost({ color, radius }: { color: string; radius: number }) {
+  const target = useContext(BlurTarget);
+  const dark = useColorScheme() === "dark";
+  return (
+    <>
+      {target ? (
+        // intensity ÷ blurReductionFactor がぼかしの半径。tint の色は intensity に比例するので、小さくしてほぼ消す
+        <BlurView
+          pointerEvents="none"
+          blurTarget={target}
+          blurMethod="dimezisBlurViewSdk31Plus"
+          intensity={8}
+          blurReductionFactor={1}
+          tint={dark ? "dark" : "light"}
+          style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+        />
+      ) : null}
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: color }]} />
+    </>
+  );
+}
+
+/** 動きを減らす設定か */
+export function useReduceMotion() {
+  const [reduce, setReduce] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    void AccessibilityInfo.isReduceMotionEnabled().then((r) => !gone && setReduce(r));
+    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduce);
+    return () => {
+      gone = true;
+      sub.remove();
+    };
+  }, []);
+  return reduce;
+}
 
 function useLoop(make: (v: Animated.Value) => Animated.CompositeAnimation, on = true) {
   const v = useRef(new Animated.Value(0)).current;

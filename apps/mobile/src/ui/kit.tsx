@@ -1,6 +1,6 @@
 // Web の components/ui.tsx と同じ名前・同じ見た目の部品。設定などの画面を Web から移すときは、これに置き換える
 // （div → View、className → style、<option> → options の配列、confirm() → confirmAsk()）
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -15,6 +15,7 @@ import {
   useWindowDimensions,
   View,
   type StyleProp,
+  type ScrollViewInstance,
   type TextInputProps,
   type TextStyle,
   type ViewStyle,
@@ -170,7 +171,7 @@ export function ListInput({ value, onChange, ...rest }: Omit<TextInputProps, "va
 
 export type Option<V extends string = string> = { value: V; label: string; disabled?: boolean };
 
-/** Web の <select>。押すと、選ぶ一覧を下から出す */
+/** Web の <select>。押すと、Android の Chrome と同じく真ん中に選ぶ一覧を出す */
 export function Select<V extends string>({
   value,
   options,
@@ -188,44 +189,79 @@ export function Select<V extends string>({
   disabled?: boolean;
   title?: string;
   style?: StyleProp<ViewStyle>;
-  /** sm は Web の !h-8 text-[13px] w-auto（中身の幅） */
+  /** sm は Web の !h-8 text-[13px] w-auto（一番長い選択肢の幅） */
   size?: "sm" | "md";
 }) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
+  // w-auto の <select> は、一番長い選択肢に合わせた幅になる
+  const [widest, setWidest] = useState<number>();
+  const sm = size === "sm";
   const current = options.find((o) => o.value === value);
   return (
     <>
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={title}
         disabled={disabled}
         onPress={() => setOpen(true)}
-        style={[s.field, s.input, s.select, fieldStyle(t, disabled, open), size === "sm" && s.selectSm, style]}
+        style={[s.field, s.input, s.select, fieldStyle(t, disabled, open), sm && s.selectSm, style]}
       >
-        <Text numberOfLines={1} style={{ flex: size === "sm" ? undefined : 1, flexShrink: 1, fontSize: size === "sm" ? 13 : 14, color: current ? (disabled ? t.fieldDisabledText : t.text) : t.placeholder }}>
+        <Text numberOfLines={1} style={{ flex: sm ? undefined : 1, flexShrink: 1, minWidth: sm ? widest : undefined, fontSize: sm ? 13 : 14, color: current ? (disabled ? t.fieldDisabledText : t.text) : t.placeholder }}>
           {current?.label ?? placeholder}
         </Text>
         <ChevronDown size={16} color={t.muted} />
+        {sm ? (
+          <View pointerEvents="none" style={s.measure}>
+            <View style={{ alignSelf: "flex-start" }} onLayout={(e) => setWidest(Math.ceil(e.nativeEvent.layout.width))}>
+              {[...options.map((o) => o.label), ...(current ? [] : [placeholder])].map((label, i) => (
+                <Text key={i} numberOfLines={1} style={{ fontSize: 13 }}>
+                  {label}
+                </Text>
+              ))}
+            </View>
+          </View>
+        ) : null}
       </Pressable>
-      <Modal open={open} onClose={() => setOpen(false)} title={title ?? placeholder}>
-        <View style={{ marginHorizontal: -8, marginVertical: -4 }}>
-          {options.map((o) => (
-            <Pressable
-              key={o.value}
-              disabled={o.disabled}
-              onPress={() => {
-                setOpen(false);
-                onChange(o.value);
-              }}
-              style={({ pressed }) => [s.option, { backgroundColor: pressed || o.value === value ? t.hover : "transparent", opacity: o.disabled ? 0.5 : 1 }]}
-            >
-              <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: t.text, fontWeight: o.value === value ? "500" : "400" }}>{o.label}</Text>
-              {o.value === value ? <Check size={16} color={t.text} /> : null}
-            </Pressable>
-          ))}
-        </View>
-      </Modal>
+      <SelectDialog open={open} onClose={() => setOpen(false)} title={title} options={options} value={value} onPick={(v) => (setOpen(false), onChange(v))} />
     </>
+  );
+}
+
+/** Android の Chrome の <select> の一覧。角の丸いダイアログに、丸い印の並び。外を押すとやめる */
+function SelectDialog<V extends string>({ open, onClose, title, options, value, onPick }: { open: boolean; onClose(): void; title?: string; options: Option<V>[]; value: V | undefined; onPick(v: V): void }) {
+  const t = useTheme();
+  const { width, height } = useWindowDimensions();
+  const list = useRef<ScrollViewInstance>(null);
+  return (
+    <RNModal visible={open} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <View style={s.dialogWrap}>
+        <Pressable style={[s.backdrop, { backgroundColor: t.dialogScrim }]} onPress={onClose} accessibilityLabel="閉じる" />
+        <View style={[s.dialog, { backgroundColor: t.dialog, width: Math.min(width - 48, 560), maxHeight: height * 0.8 }]}>
+          {title ? <Text style={[s.dialogTitle, { color: t.dialogText }]}>{title}</Text> : null}
+          <ScrollView ref={list} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingVertical: 8 }}>
+            {options.map((o) => {
+              const on = o.value === value;
+              return (
+                <Pressable
+                  key={o.value}
+                  disabled={o.disabled}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: on, disabled: o.disabled }}
+                  onPress={() => onPick(o.value)}
+                  // 選んでいるものが見えるところまで動かす
+                  onLayout={on ? (e) => list.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 96), animated: false }) : undefined}
+                  style={({ pressed }) => [s.radioRow, pressed && { backgroundColor: t.hover }, o.disabled && { opacity: 0.38 }]}
+                >
+                  <View style={[s.radio, { borderColor: on ? t.radio : t.radioOff }]}>{on ? <View style={[s.radioDot, { backgroundColor: t.radio }]} /> : null}</View>
+                  <Text style={{ flex: 1, fontSize: 16, lineHeight: 24, color: t.dialogText }}>{o.label}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </RNModal>
   );
 }
 
@@ -376,7 +412,15 @@ const s = StyleSheet.create({
   textarea: { paddingVertical: 8, lineHeight: 24 },
   select: { flexDirection: "row", alignItems: "center", gap: 8, paddingRight: 10 },
   selectSm: { height: 32, alignSelf: "flex-start", paddingLeft: 10 },
-  option: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10, paddingHorizontal: 8, borderRadius: 8 },
+  // 測るだけの、見えない選択肢の並び
+  measure: { position: "absolute", left: 0, top: 0, width: 2000, height: 0, overflow: "hidden", opacity: 0 },
+  // Material のダイアログ（角 28、両脇 24 の余白、1 行 48 以上）
+  dialogWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
+  dialog: { borderRadius: 28, overflow: "hidden", boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 16, spreadDistance: 0, color: "rgba(0,0,0,0.2)" }] },
+  dialogTitle: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 8, fontSize: 20, lineHeight: 28 },
+  radioRow: { flexDirection: "row", alignItems: "center", gap: 20, minHeight: 48, paddingVertical: 12, paddingHorizontal: 24 },
+  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  radioDot: { width: 10, height: 10, borderRadius: 5 },
   check: { flexDirection: "row", alignItems: "center", gap: 8, alignSelf: "flex-start", maxWidth: "100%" },
   box: { width: 16, height: 16, borderRadius: 3, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   badge: { alignSelf: "flex-start", borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },

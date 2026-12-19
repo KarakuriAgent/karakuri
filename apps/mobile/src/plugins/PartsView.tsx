@@ -1,6 +1,6 @@
 // 部品で作るプラグインの画面を、アプリの部品で描く（Web の components/PartsView.tsx と同じ並び）
 import { useState } from "react";
-import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronRight } from "lucide-react-native";
 import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl, type UiActionRequest, type UiBlock, type UiField, type UiPage } from "@karakuri/client";
@@ -123,28 +123,7 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
         </View>
       );
     case "table":
-      return (
-        <ScrollView horizontal style={[s.box, { borderColor: t.cardBorder }]}>
-          <View>
-            <View style={[s.tr, { backgroundColor: t.nav }]}>
-              {b.columns.map((c, i) => (
-                <Text key={i} style={[s.td, { fontSize: 12, lineHeight: 16, fontWeight: "500", color: t.subtle }]}>
-                  {c}
-                </Text>
-              ))}
-            </View>
-            {b.rows.map((r, i) => (
-              <View key={i} style={[s.tr, { borderTopWidth: 1, borderColor: t.cardBorder }]}>
-                {r.map((c, j) => (
-                  <Text key={j} style={[s.td, { fontSize: 14, lineHeight: 20, color: t.text }]}>
-                    {c}
-                  </Text>
-                ))}
-              </View>
-            ))}
-          </View>
-        </ScrollView>
-      );
+      return <PartsTable columns={b.columns} rows={b.rows} />;
     case "stats": {
       // grid-cols-2 gap-2。奇数のときも、最後の 1 つは半分の幅
       const pairs: (typeof b.items)[] = [];
@@ -271,6 +250,82 @@ function FormField({ field: f, value, onChange, disabled }: { field: UiField; va
   );
 }
 
+// 切れ目。漢字・かなは 1 字ずつ、ほかは空白までのひと続き（HTML の折り返しと同じ）
+const WORDS = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]|[^\s\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+/g;
+const longestWord = (text: string) => (text.match(WORDS) ?? [""]).reduce((a, b) => (b.length > a.length ? b : a), "");
+/** px-3 の左右 */
+const CELL_PAD = 24;
+
+/**
+ * Web の <table className="w-full">（table-layout: auto）。列ごとに、折り返さない幅と一番長い語の幅を測り、
+ * 収まれば中身の幅に合わせて余りを配り、収まらなければ折り返して縮め、それでも入らないときだけ横に動かす
+ */
+function PartsTable({ columns, rows }: { columns: string[]; rows: string[][] }) {
+  const t = useTheme();
+  const count = Math.max(columns.length, ...rows.map((r) => r.length));
+  const cols = Array.from({ length: count }, (_, j) => [{ text: columns[j] ?? "", head: true }, ...rows.map((r) => ({ text: r[j] ?? "", head: false }))]);
+  const [box, setBox] = useState(0);
+  const [sizes, setSizes] = useState<Record<string, number>>({});
+  const measured = (key: string) => (e: LayoutChangeEvent) => {
+    const w = Math.ceil(e.nativeEvent.layout.width);
+    setSizes((cur) => (cur[key] === w ? cur : { ...cur, [key]: w }));
+  };
+  const font = (head: boolean): TextStyle => (head ? { fontSize: 12, lineHeight: 16, fontWeight: "500" } : { fontSize: 14, lineHeight: 20 });
+  const max = cols.map((c, j) => Math.max(...c.map((_, i) => sizes[`${j}.${i}.max`] ?? 0)) + CELL_PAD);
+  const min = cols.map((c, j) => Math.max(...c.map((_, i) => sizes[`${j}.${i}.min`] ?? 0)) + CELL_PAD);
+  const ready = box > 0 && cols.every((c, j) => c.every((_, i) => sizes[`${j}.${i}.max`] != null && sizes[`${j}.${i}.min`] != null));
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const sumMax = sum(max);
+  const sumMin = sum(min);
+  const widths = !ready
+    ? undefined
+    : sumMax <= box
+      ? max.map((w) => (w * box) / sumMax) // 余りは中身の幅の割合で配る
+      : sumMin < box
+        ? max.map((w, j) => min[j]! + ((w - min[j]!) * (box - sumMin)) / (sumMax - sumMin))
+        : min;
+  const cell = (j: number) => (widths ? { width: widths[j] } : { flex: 1 });
+  return (
+    <View style={[s.box, { borderColor: t.cardBorder }]} onLayout={(e) => setBox(e.nativeEvent.layout.width - 2)}>
+      {/* 測るだけ。折り返さない幅と、一番長い語の幅 */}
+      <View pointerEvents="none" style={s.measure}>
+        {cols.map((c, j) =>
+          c.map((x, i) => (
+            <View key={`${j}.${i}`} style={{ alignItems: "flex-start" }}>
+              <Text onLayout={measured(`${j}.${i}.max`)} style={font(x.head)}>
+                {x.text}
+              </Text>
+              <Text onLayout={measured(`${j}.${i}.min`)} style={font(x.head)}>
+                {longestWord(x.text)}
+              </Text>
+            </View>
+          )),
+        )}
+      </View>
+      <ScrollView horizontal scrollEnabled={!!widths && sumMin > box} contentContainerStyle={{ minWidth: "100%" }}>
+        <View style={{ width: widths ? Math.max(box, sum(widths)) : box || undefined }}>
+          <View style={[s.tr, { backgroundColor: t.nav }]}>
+            {cols.map((c, j) => (
+              <Text key={j} style={[s.td, cell(j), font(true), { color: t.subtle }]}>
+                {c[0]!.text}
+              </Text>
+            ))}
+          </View>
+          {rows.map((_, i) => (
+            <View key={i} style={[s.tr, { borderTopWidth: 1, borderColor: t.cardBorder }]}>
+              {cols.map((c, j) => (
+                <Text key={j} style={[s.td, cell(j), font(false), { color: t.text }]}>
+                  {c[i + 1]!.text}
+                </Text>
+              ))}
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
   body: { paddingHorizontal: 16, paddingTop: 20, gap: 16 },
@@ -280,7 +335,9 @@ const s = StyleSheet.create({
   box: { borderWidth: 1, borderRadius: 12, overflow: "hidden" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
   tr: { flexDirection: "row" },
-  td: { width: 140, paddingHorizontal: 12, paddingVertical: 8 },
+  // px-3 py-2 align-top
+  td: { paddingHorizontal: 12, paddingVertical: 8 },
+  measure: { position: "absolute", left: 0, top: 0, width: 10000, height: 0, overflow: "hidden", opacity: 0 },
   stat: { flex: 1, minWidth: 0, gap: 0, paddingHorizontal: 14, paddingVertical: 12 },
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   form: { gap: 12, borderRadius: 8, padding: 14 },
