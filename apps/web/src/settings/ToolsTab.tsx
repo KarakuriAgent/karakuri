@@ -7,7 +7,7 @@ import { useApp } from "../lib/store";
 import { JudgeCard } from "./JudgeCard";
 import { PolicyEditor } from "./PolicyEditor";
 import { ServerExtras } from "./ServerExtras";
-import { Badge, Button, Card, Checkbox, cx, EmptyState, Field, Input, Modal, Select } from "../components/ui";
+import { Badge, Button, Card, Checkbox, cx, EmptyState, Field, Input, ListInput, Modal, Select, Textarea, withoutBlankLines } from "../components/ui";
 
 const LOGIN_FAILED: Record<string, string> = {
   denied: "許可されなかったので、ログインしていません",
@@ -260,6 +260,7 @@ function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?
   const missing = fields.some((f) => {
     if (!f.required || f.type === "boolean") return false;
     if (f.type === "secret") return !secrets[f.name] && !initial?.secrets.includes(f.name);
+    if (f.type === "list") return !Array.isArray(config[f.name]) || !(config[f.name] as string[]).some((x) => x.trim());
     return config[f.name] === undefined || config[f.name] === "";
   });
 
@@ -272,7 +273,8 @@ function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?
     try {
       const label = name.trim() || kind!.label;
       const target = initial?.id ?? newId;
-      const saved = initial ? await api.updateToolProvider(target, { name: label, config }) : await api.createToolProvider({ id: target, kind: kindId, name: label, config });
+      const body = withoutBlankLines(kind!.fields, config);
+      const saved = initial ? await api.updateToolProvider(target, { name: label, config: body }) : await api.createToolProvider({ id: target, kind: kindId, name: label, config: body });
       created = !initial;
       for (const [k, v] of Object.entries(secrets)) if (v) await api.setToolSecret(target, k, v);
       if (needsLogin(saved)) return await goToLogin(target);
@@ -340,7 +342,15 @@ function ProviderForm({ kinds, initial, onClose }: { kinds: ToolKind[]; initial?
           </Field>
         ) : f.type === "secret" ? (
           <Field key={f.name} label={f.label} hint={initial?.secrets.includes(f.name) ? "保存済み。変えるときだけ入力してください" : (f.hint ?? "保存時に暗号化されます")}>
-            <Input type="password" autoComplete="off" value={secrets[f.name] ?? ""} onChange={(e) => setSecrets({ ...secrets, [f.name]: e.target.value })} />
+            {f.multiline ? (
+              <Textarea rows={3} spellCheck={false} autoComplete="off" className="font-mono" value={secrets[f.name] ?? ""} onChange={(e) => setSecrets({ ...secrets, [f.name]: e.target.value })} />
+            ) : (
+              <Input type="password" autoComplete="off" value={secrets[f.name] ?? ""} onChange={(e) => setSecrets({ ...secrets, [f.name]: e.target.value })} />
+            )}
+          </Field>
+        ) : f.type === "list" ? (
+          <Field key={f.name} label={f.label} hint={f.hint}>
+            <ListInput value={config[f.name]} onChange={(v) => setConfig({ ...config, [f.name]: v })} />
           </Field>
         ) : (
           <Field key={f.name} label={f.label} hint={f.hint}>

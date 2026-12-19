@@ -66,6 +66,7 @@ interface ToolDriver {
   fields: ToolField[];               // 設定画面の入力欄
   /** 正しくなければ KarakuriError("invalid") を投げる */
   parseConfig(raw: unknown): Record<string, unknown>;
+  checkSecret?(name: string, value: string): void;  // 秘密の値の形を保存の前に確かめる。理由に値を含めない
   /** 道具の一覧を得る。接続の確認も兼ねる */
   discover(p: ToolProviderRuntime, signal: AbortSignal): Promise<ToolDefinition[]>;
   execute(p: ToolProviderRuntime, tool: string, args: unknown, ctx: ToolContext & { agentId: string }): Promise<ToolResult>;
@@ -75,7 +76,7 @@ interface ToolDriver {
 }
 
 interface ToolProviderRuntime { id: string; config: Record<string, unknown>; secret(name: string): Promise<string | undefined> }
-interface ToolField { name: string; label: string; type: "text" | "url" | "number" | "boolean" | "secret" | "select"; required?: boolean; hint?: string; options?: { value: string; label: string }[]; when?: { field: string; value: string } }  // select と when は #5 で追加
+interface ToolField { name: string; label: string; type: "text" | "url" | "number" | "boolean" | "secret" | "select" | "list"; multiline?: boolean; required?: boolean; hint?: string; options?: { value: string; label: string }[]; when?: { field: string; value: string } }  // select と when は #5 で追加。list（文字列の配列、画面では 1 行に 1 つ）と multiline（secret を複数行で入力）は MCP（コマンド）の登録のために追加
 ```
 
 `ToolSpec` に `origin?: { providerId: string; tool: string }` を足す。#2 で、道具ごとの許可を判定するために使う。

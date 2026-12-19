@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { AgentToolContext, ToolContext, ToolDriver, ToolProviderRuntime } from "@karakuri/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mcpCommandTools } from "../src/index.js";
+import { parseEnv } from "../src/command.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixture.mjs", import.meta.url));
 const ctx = { runId: "r", sessionId: "s", callId: "c", agentId: "a", settings: {}, agentSecret: async () => undefined } as ToolContext & AgentToolContext;
@@ -95,24 +96,56 @@ describe("mcp-command", () => {
   });
 
   it("offers only what is in the file, and never its contents", () => {
-    expect(d.fields[0]!.options).toEqual([]);
-    expect(d.fields[0]!.hint).toContain(file);
+    const pick = () => d.fields.find((f) => f.name === "server")!;
+    expect(pick().options).toEqual([]);
+    expect(pick().hint).toContain(file);
     write({ memo: server({ API_KEY: "given" }), other: server() });
-    expect(d.fields[0]!.options!.map((x) => x.value)).toEqual(["memo", "other"]);
+    expect(pick().options!.map((x) => x.value)).toEqual(["memo", "other"]);
     expect(JSON.stringify(d.fields)).not.toContain("given");
     expect(JSON.stringify(d.fields)).not.toContain("fixture");
-    expect(d.parseConfig({ server: "memo", command: "rm" })).toEqual({ server: "memo" });
+    expect(d.parseConfig({ server: "memo", command: "rm" })).toEqual({ source: "file", server: "memo" });
+    expect(d.parseConfig({ source: "file", server: "memo" })).toEqual({ source: "file", server: "memo" });
     expect(() => d.parseConfig({ server: "nothing" })).toThrow("にありません");
     expect(() => d.parseConfig({ server: "constructor" })).toThrow("にありません");
 
     chmodSync(file, 0o644);
-    expect(d.fields[0]!.options).toEqual([]);
-    expect(d.fields[0]!.hint).toContain("chmod 600");
+    expect(pick().options).toEqual([]);
+    expect(pick().hint).toContain("chmod 600");
     expect(() => d.parseConfig({ server: "memo" })).toThrow("chmod 600");
     writeFileSync(file, "{", { mode: 0o600 });
     chmodSync(file, 0o600);
     expect(() => d.parseConfig({ server: "memo" })).toThrow("JSON");
     write({ memo: { args: ["sk-secret"] } });
     expect(() => d.parseConfig({ server: "memo" })).toThrow("command がありません");
+  });
+
+  describe("entered on the screen or through the API", () => {
+    const direct = (config: Record<string, unknown>, env?: string): ToolProviderRuntime => ({ id: "x", name: "メモ", config: d.parseConfig(config), secret: async (n) => (n === "env" ? env : undefined), setInternalSecret: async () => true });
+
+    it("starts the command it was given, with env from the secret", async () => {
+      const r = direct({ source: "direct", command: ` ${process.execPath} `, args: [FIXTURE], cwd: dir, roots: [dir, ""] }, "# memo\nMODE=legacy\n\nAPI_KEY = \"given=1\"\n");
+      expect(r.config).toEqual({ source: "direct", command: process.execPath, args: [FIXTURE], cwd: dir, roots: [dir] });
+      expect((await d.discover(r, signal)).map((t) => t.name)).toEqual(["env", "die", "roots"]);
+      const env = JSON.parse(/<external-\w+>\n([\s\S]*)\n<\/external-/.exec(((await d.execute(r, "env", {}, ctx)).content[0] as { text: string }).text)![1]!);
+      expect(env).toMatchObject({ MODE: "legacy", API_KEY: "given=1", cwd: dir });
+    });
+
+    it("explains a failed start without showing the secret", async () => {
+      const e = await d.discover(direct({ source: "direct", command: process.execPath, args: [FIXTURE] }, "FAIL=sk-very-secret"), signal).catch((x) => x as Error);
+      expect((e as Error).message).toContain("起動できない key=***");
+      expect((e as Error).message).not.toContain("sk-very-secret");
+    });
+
+    it("rejects what cannot start, without echoing values", () => {
+      expect(d.parseConfig({ command: "npx" })).toEqual({ source: "direct", command: "npx" });
+      expect(() => d.parseConfig({ source: "direct" })).toThrow("command がありません");
+      expect(() => d.parseConfig({ source: "direct", command: "npx", args: "-y" })).toThrow("args は文字列の配列");
+      expect(() => d.parseConfig({ source: "direct", command: "npx", cwd: "tmp" })).toThrow("cwd は / で始まる");
+      expect(() => d.parseConfig({ source: "direct", command: "npx", roots: ["tmp"] })).toThrow("roots は / で始まる");
+      expect(() => d.parseConfig({ source: "shell", command: "npx" })).toThrow("登録のしかた");
+      expect(() => d.checkSecret!("env", "OK=1\nsk-very-secret")).toThrow("2 行目");
+      expect(() => d.checkSecret!("env", "1A=x")).toThrow("1 行目");
+      expect(parseEnv("A='b c'\r\nB=\n C = d ")).toEqual({ A: "b c", B: "", C: "d" });
+    });
   });
 });

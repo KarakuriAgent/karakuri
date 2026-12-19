@@ -194,6 +194,8 @@ export interface ToolDriver {
   fields: ToolField[];
   /** 正しくなければ KarakuriError("invalid") を投げる */
   parseConfig(raw: Record<string, unknown>): Record<string, unknown>;
+  /** 秘密の値の形を、保存する前に確かめる。正しくなければ KarakuriError("invalid") を投げる。理由に値を含めない */
+  checkSecret?(name: string, value: string): void;
   /** 道具の一覧を得る。接続の確認も兼ねる */
   discover(p: ToolProviderRuntime, signal: AbortSignal): Promise<ToolDefinition[]>;
   execute(p: ToolProviderRuntime, tool: string, args: unknown, ctx: ToolContext & AgentToolContext): Promise<ToolResult>;

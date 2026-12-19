@@ -3,7 +3,7 @@ import { AlertTriangle, ChevronRight, ExternalLink, GitBranch, Power, RefreshCw,
 import { api, type PluginInfoView, type PluginLogLine, type PluginSettingsView } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
-import { Badge, Button, Checkbox, cx, Field, Input, Select } from "../components/ui";
+import { Badge, Button, Checkbox, cx, Field, Input, ListInput, Select, Textarea, withoutBlankLines } from "../components/ui";
 
 const STATUS_BADGE: Record<PluginInfoView["status"], { label: string; cls: string }> = {
   active: { label: "稼働中", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300" },
@@ -145,6 +145,7 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
   const missing = visible.some((f) => {
     if (!f.required || f.type === "boolean") return false;
     if (f.type === "secret") return !secrets[f.name] && (!settings.secrets.includes(f.name) || clearSecrets.has(f.name));
+    if (f.type === "list") return !Array.isArray(values[f.name]) || !(values[f.name] as string[]).some((x) => x.trim());
     return values[f.name] === undefined || values[f.name] === "";
   });
 
@@ -159,7 +160,7 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
         if (v) secretPayload[k] = v;
       }
       const res = await api.updatePluginSettings(pluginId, {
-        values,
+        values: withoutBlankLines(settings.fields, values),
         ...(Object.keys(secretPayload).length ? { secrets: secretPayload } : {}),
       });
       setSecrets({});
@@ -198,18 +199,20 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
           return (
             <Field key={f.name} label={f.label} hint={f.hint}>
               <div className="flex items-center gap-2">
-                <Input
-                  type="password"
-                  autoComplete="new-password"
-                  value={secrets[f.name] ?? ""}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setSecrets((s) => ({ ...s, [f.name]: val }));
-                    if (val) setClearSecrets((c) => { const n = new Set(c); n.delete(f.name); return n; });
-                  }}
-                  placeholder={saved ? "（保存済み。変えるときだけ入力）" : f.required ? "必須" : ""}
-                  disabled={busy}
-                />
+{(() => {
+                  const common = {
+                    autoComplete: "new-password",
+                    value: secrets[f.name] ?? "",
+                    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+                      const val = e.target.value;
+                      setSecrets((s) => ({ ...s, [f.name]: val }));
+                      if (val) setClearSecrets((c) => { const n = new Set(c); n.delete(f.name); return n; });
+                    },
+                    placeholder: saved ? "（保存済み。変えるときだけ入力）" : f.required ? "必須" : "",
+                    disabled: busy,
+                  };
+                  return f.multiline ? <Textarea rows={3} spellCheck={false} className="font-mono" {...common} /> : <Input type="password" {...common} />;
+                })()}
                 {saved && (
                   <>
                     <Badge tone="green">保存済み</Badge>
@@ -245,6 +248,13 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
                   </option>
                 ))}
               </Select>
+            </Field>
+          );
+        }
+        if (f.type === "list") {
+          return (
+            <Field key={f.name} label={f.label} hint={f.hint}>
+              <ListInput value={values[f.name]} onChange={(v) => setValues((cur) => ({ ...cur, [f.name]: v }))} placeholder={f.required ? "必須" : ""} disabled={busy} />
             </Field>
           );
         }
@@ -285,7 +295,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
     if (!f.required || f.type === "boolean") return false;
     if (f.type === "secret") return !p.settings!.secrets.includes(f.name);
     const v = p.settings!.values[f.name];
-    return v === undefined || v === "";
+    return v === undefined || v === "" || (Array.isArray(v) && !v.length);
   });
   const [openSettings, setOpenSettings] = useState(hasMissingSetting);
   const [openLogs, setOpenLogs] = useState(false);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxToolCall, registerFauxProvider, type FauxProviderRegistration } from "@mariozechner/pi-ai";
-import { estimateTokens, ToolRunner, toolCallName, truncateText, type Stores, type ToolContext, type ToolDriver, type ToolResult, type ToolSpec } from "@karakuri/core";
+import { estimateTokens, invalid, ToolRunner, toolCallName, truncateText, type Stores, type ToolContext, type ToolDriver, type ToolResult, type ToolSpec } from "@karakuri/core";
 import { createMemoryStores } from "@karakuri/store-memory";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools } from "@karakuri/tools-basic";
@@ -177,6 +177,9 @@ describe.each([
       multiple: true,
       fields: [{ name: "token", label: "トークン", type: "secret" }],
       parseConfig: (raw) => raw,
+      checkSecret: (_name, value) => {
+        if (value === "bad") throw invalid("形が正しくありません");
+      },
       discover: async () => {
         if (down) throw new Error("接続できません");
         return names.map((name) => ({ name, description: `${name} の説明`, inputSchema: { type: "object", properties: {} }, defaultAction: "allow" }));
@@ -232,6 +235,8 @@ describe.each([
     expect((await call("POST", "/v1/tool-providers", { id: "z", kind: "none", name: "x" })).status).toBe(400);
 
     expect((await call("PUT", "/v1/tool-providers/svc/secrets/nope", { value: "x" })).status).toBe(400);
+    expect((await call("PUT", "/v1/tool-providers/svc/secrets/token", { value: "bad" })).status).toBe(400);
+    expect(await c.stores.secrets.has("tool:svc:token")).toBe(false);
     expect((await call("PUT", "/v1/tool-providers/svc/secrets/token", { value: "himitsu" })).status).toBe(204);
     const got = await call("GET", "/v1/tool-providers/svc");
     expect(got.json).toMatchObject({ secrets: ["token"], tools: [{ name: "echo", callName: "svc__echo", tokens: expect.any(Number) }, {}] });

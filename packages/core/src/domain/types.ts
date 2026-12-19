@@ -192,7 +192,10 @@ export type ToolProviderView = Omit<ToolProviderConfig, "tools"> & {
 export interface ToolField {
   name: string;
   label: string;
-  type: "text" | "url" | "number" | "boolean" | "secret" | "select";
+  /** list は文字列の配列。画面では 1 行に 1 つ */
+  type: "text" | "url" | "number" | "boolean" | "secret" | "select" | "list";
+  /** secret を複数行で入力する */
+  multiline?: boolean;
   /** 画面に出ているときだけ必須 */
   required?: boolean;
   hint?: string;

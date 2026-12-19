@@ -196,7 +196,9 @@ export class ToolService {
 
   async setSecret(id: string, name: string, value: string): Promise<void> {
     await this.change(id, async (p) => {
-      if (!this.driver(p.kind).fields.some((f) => f.type === "secret" && f.name === name)) throw invalid(`'${name}' という秘密の項目はありません`);
+      const driver = this.driver(p.kind);
+      if (!driver.fields.some((f) => f.type === "secret" && f.name === name)) throw invalid(`'${name}' という秘密の項目はありません`);
+      driver.checkSecret?.(name, value);
       await this.d.stores.secrets.set(toolSecretRef(id, name), value);
       return { ...p, secrets: [...new Set([...p.secrets, name])] };
     });

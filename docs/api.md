@@ -89,7 +89,12 @@ Bot とエージェントの `approvalJudge` は、自動判定のそのエー�
 - `"auth":"oauth"`：`clientId?`・`scope?`。`clientId` は、自動で登録できないサーバーのときだけ。秘密があれば `secrets/clientSecret`。ログインの状態は、提供元の `login.state`（`none`・`ok`・`required`）で返します
 - `"auth":"client"`（`client_credentials`）：`clientId` と `secrets/clientSecret` が必須。`scope?`。ログインの操作は要りません
 
-種類 `mcp-command`（作成中）の `config` は `{"server":"名前"}` です。名前は `~/.karakuri/mcp.json` の `mcpServers` に書いたもので、`/v1/tool-kinds` の `options` で返します。コマンドの内容は API からは登録も取得もできません。
+種類 `mcp-command` の `config` は、次のどちらかです。
+
+- `{"source":"direct","command":"npx","args"?:["-y","…"],"cwd"?:"/…","roots"?:["/…"]}`：コマンドを API で登録します。環境変数は `secrets/env` に `名前=値` を 1 行に 1 つ並べた文字列で送ります（空行と `#` で始まる行は飛ばします）。形が正しくなければ 400 で、理由に値は含めません。環境変数は暗号化して保存し、取得では返しません。`cwd` と `roots` は `/` で始まるパスです
+- `{"source":"file","server":"名前"}`：`~/.karakuri/mcp.json` の `mcpServers` に書いたものから選びます。名前は `/v1/tool-kinds` の `options` で返し、ファイルの中身は返しません。`source` を省いて `server` だけを送ったときも、こちらになります
+
+秘密の項目を持つ種類は、`PUT /v1/tool-providers/:id/secrets/:name` で形を確かめ、正しくなければ 400 を返します。
 
 ### スキル（手順書）
 
