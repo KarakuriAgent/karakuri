@@ -1,5 +1,5 @@
 // 音声通話。通話は画面をまたいで続くので、アプリ全体で 1 つ持つ（Web の ChatPage と同じ）
-import { Mic, MicOff, Phone, PhoneOff, Volume2, VolumeX } from "lucide-react-native";
+import { Mic, MicOff, PhoneOff, Volume2, VolumeX } from "lucide-react-native";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RecordingNotificationManager } from "react-native-audio-api";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -8,8 +8,8 @@ import { useApp, useVoiceCall, type VoiceCallController, type VoiceCallTarget } 
 import { mobileVoiceAudio } from "../platform/voice";
 import { showToast } from "../platform/toast";
 import { useSession } from "../session";
-import { Button, Hint, Modal, Txt } from "../ui/kit";
-import { useTheme } from "../ui/theme";
+import { Button, Hint, Modal, mono, Txt } from "../ui/kit";
+import { Pulse, shadow, useLook } from "../chat/look";
 
 const Ctx = createContext<VoiceCallController | null>(null);
 
@@ -86,53 +86,51 @@ function statusText(v: VoiceCallController): string {
 
 const timer = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-/** 見出しの右に出す、通話を始めるボタン */
-export function CallButton({ call }: { call: CallProps }) {
-  const t = useTheme();
-  if (!call.available || call.here) return null;
-  return (
-    <Pressable onPress={call.start} style={s.round} accessibilityLabel="音声通話を開始">
-      <Phone size={19} color={t.text} />
-    </Pressable>
-  );
-}
-
-/** 通話中に見出しの下に出す、状態と操作 */
-export function CallBar({ call }: { call: CallProps }) {
-  const t = useTheme();
+/** 通話中に、アイコンの下に出す状態と操作（Web の Conversation の見出しと同じ） */
+export function CallControls({ call }: { call: CallProps }) {
+  const l = useLook();
   const v = call.voice;
   if (!call.here) return null;
   const connecting = v.status === "connecting";
-  const dot = connecting ? t.warn : v.micMuted ? t.muted : t.success;
-  const ring = v.userSpeaking ? t.success : v.phase === "speaking" ? t.unread : t.border;
-  const toggle = (on: boolean) => [s.ctrl, on ? { backgroundColor: t.primary } : { backgroundColor: t.surface }];
+  const toggle = (on: boolean) => [s.ctrl, on && { backgroundColor: l.solid }];
   return (
-    <View style={[s.bar, { borderColor: t.border }]}>
-      <View style={s.row}>
-        <View style={[s.level, { borderColor: ring, transform: [{ scale: 1 + v.level * 0.5 }] }]}>
-          <View style={[s.dot, { backgroundColor: dot }]} />
-        </View>
-        <Text style={{ flex: 1, fontSize: 13, fontWeight: "500", color: t.label }} numberOfLines={1}>
+    <>
+      <View style={s.status}>
+        <Pulse on={connecting || !v.micMuted}>
+          <View style={[s.dot, { backgroundColor: connecting ? "#f59e0b" : v.micMuted ? "#a1a1aa" : "#10b981" }]} />
+        </Pulse>
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, lineHeight: 16, fontWeight: "500", color: l.callText }}>
           {statusText(v)}
-          {v.status === "active" ? <Text style={{ color: t.muted }}> · {timer(v.elapsedSeconds)}</Text> : null}
+          {v.status === "active" ? <Text style={{ fontFamily: mono, color: l.muted }}> · {timer(v.elapsedSeconds)}</Text> : null}
         </Text>
+      </View>
+      <View style={[s.pill, { borderColor: l.callBorder, backgroundColor: l.callBg, boxShadow: shadow.lg }]}>
         <Pressable onPress={v.toggleSpeakerMute} style={toggle(v.speakerMuted)} accessibilityLabel={v.speakerMuted ? "スピーカー消音を解除" : "スピーカーを消音"}>
-          {v.speakerMuted ? <VolumeX size={17} color={t.onPrimary} /> : <Volume2 size={17} color={t.text} />}
+          {v.speakerMuted ? <VolumeX size={16} color={l.onSolid} /> : <Volume2 size={16} color={l.callIcon} />}
         </Pressable>
         <Pressable onPress={v.toggleMicMute} style={toggle(v.micMuted)} accessibilityLabel={v.micMuted ? "マイク消音を解除" : "マイクを消音"}>
-          {v.micMuted ? <MicOff size={17} color={t.onPrimary} /> : <Mic size={17} color={t.text} />}
+          {v.micMuted ? <MicOff size={16} color={l.onSolid} /> : <Mic size={16} color={l.callIcon} />}
         </Pressable>
-        <Pressable onPress={v.stop} style={[s.ctrl, { backgroundColor: "#ef4444" }]} accessibilityLabel="通話を終了">
-          <PhoneOff size={17} color="#ffffff" />
+        <Pressable onPress={v.stop} style={({ pressed }) => [s.ctrl, { backgroundColor: pressed ? "#dc2626" : "#ef4444" }]} accessibilityLabel="通話を終了">
+          <PhoneOff size={16} color="#ffffff" />
         </Pressable>
       </View>
-      {call.transcript ? (
-        <Text style={{ fontSize: 13, color: t.muted, fontStyle: "italic" }} numberOfLines={3}>
-          {call.transcript}
-        </Text>
-      ) : null}
-    </View>
+    </>
   );
+}
+
+/** 通話中にアイコンを囲む輪。声の大きさで広がる */
+export function CallRing({ call, accent }: { call: CallProps; accent: string }) {
+  const v = call.voice;
+  if (!call.here) return null;
+  // bg-(--accent)/25 ring-(--accent)/60。#rrggbb でなければ、そのまま薄くする
+  const hex = /^#[0-9a-f]{6}$/i.test(accent);
+  const [fill, ring, width] = v.userSpeaking
+    ? ["rgba(16,185,129,0.25)", "rgba(16,185,129,0.6)", 2]
+    : v.phase === "speaking"
+      ? [hex ? `${accent}40` : accent, hex ? `${accent}99` : accent, 2]
+      : ["rgba(161,161,170,0.15)", "rgba(161,161,170,0.35)", 1];
+  return <View pointerEvents="none" style={[s.ring, { backgroundColor: fill, borderColor: ring, borderWidth: width, transform: [{ scale: 1 + v.level * 0.24 }] }]} />;
 }
 
 /** 通話の中で聞いている承認。声でも答えられる */
@@ -168,10 +166,11 @@ function VoiceApproval({ voice }: { voice: VoiceCallController }) {
 }
 
 const s = StyleSheet.create({
-  round: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  bar: { paddingHorizontal: 14, paddingVertical: 8, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth },
-  row: { flexDirection: "row", alignItems: "center", gap: 10 },
-  level: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  status: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  // mt-2 rounded-full border px-2.5 py-1.5 gap-2
+  pill: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   ctrl: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  // -inset-1.5 rounded-full
+  ring: { position: "absolute", top: -6, left: -6, right: -6, bottom: -6, borderRadius: 999 },
 });

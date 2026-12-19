@@ -1,11 +1,12 @@
 // 入力欄の上の、モデルと思考の深さの切り替え（docs/model-override.md）。Web の ModelOverridePicker を移したもの
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, useColorScheme, View } from "react-native";
 import { AlertTriangle, Check, ChevronDown, RotateCcw } from "lucide-react-native";
 import { buildModelOverride, closestLevel, resolveEffectiveModel, thinkingLabel, thinkingOptions, type AgentProfile, type ModelOverride, type ThinkingLevel } from "@karakuri/client";
 import { useApp } from "@karakuri/client/react";
 import { Button, Field, Hint, Modal } from "../ui/kit";
 import { useTheme } from "../ui/theme";
+import { useLook } from "./look";
 
 export function ModelPicker({
   agent,
@@ -22,6 +23,8 @@ export function ModelPicker({
   onChange(next: ModelOverride | undefined): void;
 }) {
   const t = useTheme();
+  const l = useLook();
+  const dark = useColorScheme() === "dark";
   const { models, providers } = useApp();
   const [open, setOpen] = useState(false);
   const effective = useMemo(() => resolveEffectiveModel(agent, models, override), [agent, models, override]);
@@ -58,11 +61,14 @@ export function ModelPicker({
   const pickThinking = (thinkingLevel: ThinkingLevel) => onChange(buildModelOverride(agent, models, { modelId: activeModelId, thinkingLevel }));
 
   const scopeNote = scope === "session" ? "このチャットに保存されます。新しいチャットでは既定のモデルが使われます。" : "この画面を開いている間だけ有効です。別の画面に移ると既定に戻ります。";
+  // Web の bg-amber-50 text-amber-800 / bg-blue-50 text-blue-700 / text-zinc-500
   const chip = effective.missingModelId
-    ? { bg: t.tones.amber.bg, fg: t.tones.amber.fg }
+    ? { bg: l.amberBanner, fg: l.amberText }
     : effective.isOverridden
-      ? { bg: t.tones.blue.bg, fg: t.tones.blue.fg }
-      : { bg: "transparent", fg: t.muted };
+      ? dark
+        ? { bg: "rgba(23,37,84,0.6)", fg: "#93c5fd" }
+        : { bg: "#eff6ff", fg: "#1d4ed8" }
+      : { bg: "transparent", fg: dark ? "#a1a1aa" : "#71717a" };
 
   return (
     <>
@@ -72,13 +78,13 @@ export function ModelPicker({
         accessibilityLabel={effective.isOverridden ? (scope === "session" ? "このチャットのモデル設定を変更中" : "この画面のみモデル設定を一時変更中") : "モデル設定を変更"}
         style={[s.chip, { backgroundColor: chip.bg, opacity: disabled || models.length === 0 ? 0.5 : 1 }]}
       >
-        {effective.isOverridden ? <View style={[s.dot, { backgroundColor: t.link }]} /> : null}
+        {effective.isOverridden ? <View style={[s.dot, { backgroundColor: "#3b82f6" }]} /> : null}
         {effective.missingModelId ? <AlertTriangle size={12} color={chip.fg} /> : null}
         <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, fontWeight: "500", color: chip.fg }}>
           {activeModelLabel}
         </Text>
         {reasoning ? <Text style={{ fontSize: 12, color: chip.fg, opacity: 0.8 }}>· 思考 {thinkingLabel(effective.model, effective.thinkingLevel)}</Text> : null}
-        <ChevronDown size={14} color={chip.fg} />
+        <ChevronDown size={14} color={chip.fg} style={{ opacity: 0.7 }} />
       </Pressable>
       <Modal
         open={open}
@@ -145,7 +151,8 @@ export function ModelPicker({
 }
 
 const s = StyleSheet.create({
-  chip: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", minHeight: 30, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  // inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-xs
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", minHeight: 32, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   dot: { width: 6, height: 6, borderRadius: 3 },
   warn: { flexDirection: "row", gap: 8, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
   list: { borderWidth: 1, borderRadius: 8, paddingVertical: 4 },

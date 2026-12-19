@@ -1,11 +1,11 @@
 // 道具の途中で届いた質問。答えは、聞いたサーバーにだけ渡る
 import { useState } from "react";
-import { Image, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Image, Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ExternalLink } from "lucide-react-native";
 import { ApiError, reveal, toLocalDateTime, type QuestionField, type ToolQuestion } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
-import { Button, Field, Muted } from "../ui/parts";
-import { mono } from "../ui/kit";
-import { useTheme } from "../ui/theme";
+import { Button, Checkbox, Input, mono, Select } from "../ui/kit";
+import { useLook } from "./look";
 
 type Value = string | string[];
 
@@ -24,71 +24,47 @@ function toAnswer(f: QuestionField, v: Value): unknown {
   return f.type === "text" && f.format === "date-time" ? new Date(v).toISOString() : v;
 }
 
-function Choice({ label, on, onPress }: { label: string; on: boolean; onPress(): void }) {
-  const t = useTheme();
-  return (
-    <Pressable onPress={onPress} style={s.choice}>
-      <Text style={{ color: t.text }}>{on ? "◉" : "○"}</Text>
-      <Text style={{ color: t.text, flex: 1 }}>{label}</Text>
-    </Pressable>
-  );
-}
+const KEYBOARDS = { email: "email-address", uri: "url" } as const;
 
 function FieldInput({ field: f, value, onChange }: { field: QuestionField; value: Value; onChange(v: Value): void }) {
-  const t = useTheme();
+  const l = useLook();
   const title = (
-    <Text style={{ color: t.text, fontWeight: "600" }}>
+    <Text style={{ fontSize: 13, lineHeight: 20, fontWeight: "500", color: l.text }}>
       {f.label}
-      {f.required ? " *" : ""}
+      {f.required ? <Text style={{ fontSize: 12, fontWeight: "400", color: l.muted }}>{"  "}必須</Text> : null}
     </Text>
   );
-  const hint = f.description ? <Muted>{f.description}</Muted> : null;
+  const hint = f.description ? <Text style={[s.xs, { color: l.muted }]}>{f.description}</Text> : null;
   if (f.type === "multi") {
     const cur = value as string[];
     return (
-      <View style={{ gap: 4 }}>
+      <View style={{ gap: 6 }}>
         {title}
         {hint}
         {f.options.map((o) => (
-          <Choice key={o.value} label={o.label} on={cur.includes(o.value)} onPress={() => onChange(cur.includes(o.value) ? cur.filter((x) => x !== o.value) : [...cur, o.value])} />
+          <Checkbox key={o.value} label={o.label} checked={cur.includes(o.value)} onChange={(on) => onChange(on ? [...cur, o.value] : cur.filter((x) => x !== o.value))} />
         ))}
       </View>
     );
   }
-  if (f.type === "select") {
-    return (
-      <View style={{ gap: 4 }}>
-        {title}
-        {hint}
-        {f.options.map((o) => (
-          <Choice key={o.value} label={o.label} on={value === o.value} onPress={() => onChange(o.value)} />
-        ))}
-      </View>
-    );
-  }
-  if (f.type === "boolean") {
-    return (
-      <View style={[s.choice, { alignItems: "center" }]}>
-        <View style={{ flex: 1, gap: 2 }}>
-          {title}
-          {hint}
-        </View>
-        <Switch value={value === "true"} onValueChange={(on) => onChange(on ? "true" : "false")} />
-      </View>
-    );
-  }
+  const options = f.type === "select" ? f.options : f.type === "boolean" ? [{ value: "true", label: "はい" }, { value: "false", label: "いいえ" }] : undefined;
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: 6 }}>
       {title}
       {hint}
-      <Field
-        value={value as string}
-        onChangeText={onChange}
-        keyboardType={f.type === "number" ? "numeric" : f.type === "text" && f.format === "email" ? "email-address" : f.type === "text" && f.format === "uri" ? "url" : "default"}
-        placeholder={f.type === "text" && f.format === "date-time" ? "2026-12-31T09:00" : f.type === "text" && f.format === "date" ? "2026-12-31" : undefined}
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
+      {options ? (
+        <Select value={(value as string) || undefined} options={options} onChange={onChange} title={f.label} />
+      ) : (
+        <Input
+          value={value as string}
+          onChangeText={onChange}
+          keyboardType={f.type === "number" ? "numeric" : f.type === "text" && (f.format === "email" || f.format === "uri") ? KEYBOARDS[f.format] : "default"}
+          placeholder={f.type === "text" && f.format === "date-time" ? "2026-12-31T09:00" : f.type === "text" && f.format === "date" ? "2026-12-31" : undefined}
+          maxLength={f.type === "text" ? f.maxLength : undefined}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+      )}
     </View>
   );
 }
@@ -102,8 +78,9 @@ const hostOf = (url: string) => {
   }
 };
 
+/** 道具の途中で届いた質問。枠は置き場所の側で付ける（Web と同じ） */
 export function QuestionCard({ question: q }: { question: ToolQuestion }) {
-  const t = useTheme();
+  const l = useLook();
   const { api } = useClient();
   const { report, toast, reloadQuestions } = useApp();
   const r = q.request;
@@ -126,28 +103,32 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
   };
 
   return (
-    <View style={[s.card, { borderColor: t.warn }]}>
-      <View style={[s.box, { backgroundColor: t.warnBg }]}>
-        <Text style={{ color: t.tones.amber.fg, fontWeight: "600" }}>{r.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使おうとしています` : `「${q.from}」からの質問です`}</Text>
-        {r.type !== "model" && <Text selectable style={{ color: t.text, lineHeight: 20 }}>{reveal(r.message)}</Text>}
-        <Muted style={{ fontSize: 12 }}>
-        {r.type === "model"
-          ? "下の文章がモデルに送られ、答えがこのサーバーに渡ります。会話の内容は渡りません"
-          : r.type === "url"
-            ? "外のページで操作します。行き先を確かめてから開き、終わったらここに戻ってください"
-            : "答えはこのサーバーに渡し、karakuri には保存しません（サーバーが結果に含めた分は、会話に残ります）。パスワードや鍵は入力しないでください"}
-        </Muted>
+    <View style={{ gap: 12 }}>
+      <View style={[s.box, { backgroundColor: l.amberBox }]}>
+        <Text style={[s.sm, { color: l.amberText, fontWeight: "500" }]}>{r.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使おうとしています` : `「${q.from}」からの質問です`}</Text>
+        {r.type !== "model" && (
+          <Text selectable style={[s.sm, { color: l.text }]}>
+            {reveal(r.message)}
+          </Text>
+        )}
+        <Text style={[s.xs, { color: l.muted }]}>
+          {r.type === "model"
+            ? "下の文章がモデルに送られ、答えがこのサーバーに渡ります。会話の内容は渡りません"
+            : r.type === "url"
+              ? "外のページで操作します。行き先を確かめてから開き、終わったらここに戻ってください"
+              : "答えはこのサーバーに渡し、karakuri には保存しません（サーバーが結果に含めた分は、会話に残ります）。パスワードや鍵は入力しないでください"}
+        </Text>
       </View>
       {fields.map((f, i) => (
         <FieldInput key={f.name} field={f} value={values[i]!} onChange={(v) => setValues((cur) => cur.map((x, j) => (j === i ? v : x)))} />
       ))}
       {r.type === "url" && (
         <View style={{ gap: 4 }}>
-          <Muted style={{ fontSize: 12 }}>開くページ</Muted>
-          <Text selectable style={{ color: t.text, fontSize: 16, fontWeight: "600" }}>
+          <Text style={[s.xs, { color: l.muted }]}>開くページ</Text>
+          <Text selectable style={{ color: l.text, fontSize: 16, lineHeight: 24, fontWeight: "600" }}>
             {hostOf(r.url)}
           </Text>
-          <Text selectable style={[s.mono, { color: t.muted }]}>
+          <Text selectable style={[s.mono, { color: l.muted }]}>
             {reveal(r.url)}
           </Text>
         </View>
@@ -157,10 +138,10 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
           {[r.system && (["指示", r.system] as const), ["文章", r.text] as const].map(
             (x) =>
               x && (
-                <View key={x[0]} style={{ gap: 4 }}>
-                  <Muted style={{ fontSize: 12 }}>{x[0]}</Muted>
-                  <ScrollView style={[s.pre, { backgroundColor: t.code }]} nestedScrollEnabled>
-                    <Text selectable style={[s.mono, { color: t.text }]}>
+                <View key={x[0]}>
+                  <Text style={[s.xs, { color: l.muted, marginBottom: 4 }]}>{x[0]}</Text>
+                  <ScrollView style={[s.pre, { backgroundColor: l.pre }]} contentContainerStyle={{ padding: 12 }} nestedScrollEnabled>
+                    <Text selectable style={[s.mono, { color: l.text }]}>
                       {reveal(x[1])}
                     </Text>
                   </ScrollView>
@@ -171,36 +152,36 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
         </View>
       )}
       <View style={s.row}>
-        <Button small title={r.type === "model" ? "使わせない" : "答えない"} loading={busy === "decline"} disabled={!!busy} onPress={() => void answer("decline")} />
+        <Button size="sm" loading={busy === "decline"} disabled={!!busy} onPress={() => void answer("decline")}>
+          {r.type === "model" ? "使わせない" : "答えない"}
+        </Button>
         {r.type === "url" && (
           <Button
-            small
-            title="ページを開く"
+            size="sm"
+            variant={opened ? "secondary" : "primary"}
+            icon={ExternalLink}
             onPress={() => {
               setOpened(true);
               void Linking.openURL(r.url);
             }}
-          />
+          >
+            ページを開く
+          </Button>
         )}
-        <Button
-          small
-          variant="primary"
-          title={r.type === "form" ? "送る" : r.type === "url" ? "終わったので続ける" : "使わせる"}
-          loading={busy === "accept"}
-          disabled={!!busy || (r.type === "url" && !opened)}
-          onPress={() => void answer("accept")}
-        />
+        <Button size="sm" variant={r.type === "url" && !opened ? "secondary" : "primary"} loading={busy === "accept"} disabled={!!busy || (r.type === "url" && !opened)} onPress={() => void answer("accept")}>
+          {r.type === "form" ? "送る" : r.type === "url" ? "終わったので続ける" : "使わせる"}
+        </Button>
       </View>
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 10 },
-  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  choice: { flexDirection: "row", gap: 8, paddingVertical: 4 },
-  box: { borderRadius: 8, padding: 10, gap: 6 },
-  pre: { borderRadius: 8, padding: 10, maxHeight: 320 },
-  mono: { fontFamily: mono, fontSize: 12, lineHeight: 17 },
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  box: { borderRadius: 8, padding: 12, gap: 6 },
+  xs: { fontSize: 12, lineHeight: 16 },
+  sm: { fontSize: 13, lineHeight: 20 },
+  pre: { borderRadius: 8, maxHeight: 320, flexGrow: 0 },
+  mono: { fontFamily: mono, fontSize: 12, lineHeight: 16 },
   image: { width: "100%", aspectRatio: 1, maxHeight: 320, borderRadius: 8 },
 });

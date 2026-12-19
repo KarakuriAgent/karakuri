@@ -1,13 +1,12 @@
-// 入力欄。画像の添付、送信、実行中の停止
-import { ArrowUp, BookText, ImagePlus, MessageCircleQuestion, Plus, Square, X } from "lucide-react-native";
+// 入力欄。画像の添付、送信、実行中の停止。Web の Composer（丸い角の浮いた欄）と同じ見た目
+import { AlertTriangle, ArrowUp, FileText, ImagePlus, MessageCircleQuestion, Plus, Square, X } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Modal as RNModal, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import type { ToolPromptResult, ToolProviderView, UserInput } from "@karakuri/client";
-import { Modal } from "../ui/kit";
 import { PromptPicker } from "./PromptPicker";
 import { showToast } from "../platform/toast";
-import { useTheme } from "../ui/theme";
+import { shadow, useLook } from "./look";
 
 type Img = { mimeType: string; data: string };
 
@@ -38,7 +37,7 @@ export function Composer({
   onAbort?(): void;
   /** 入力中の文（長期記憶を先に探しておく） */
   onDraft?(text: string): void;
-  /** 入力欄の上に出すもの（モデルの切り替えなど） */
+  /** 欄の中の上に出すもの。会話の画面はモデルの切り替えを欄の外に出すので、ふだんは使わない */
   extra?: React.ReactNode;
   /** 変わるたびに入力欄にカーソルを置く（クイック設定のタイルから開いたとき） */
   focusKey?: string;
@@ -57,7 +56,7 @@ export function Composer({
   /** 入力欄の案内（相手の名前など） */
   placeholder?: string;
 }) {
-  const t = useTheme();
+  const l = useLook();
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   useEffect(() => {
     if (!focusKey) return;
@@ -77,8 +76,14 @@ export function Composer({
     if (insertion) setText((cur) => [cur.trimEnd(), insertion.text].filter(Boolean).join("\n\n"));
   }, [insertion]);
 
-  const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    if (question) input.current?.focus();
+  }, [!!question]);
+
+  const [menu, setMenu] = useState<{ x: number; y: number }>();
   const [picking, setPicking] = useState(false);
+  const plus = useRef<React.ComponentRef<typeof View>>(null);
+  const win = useWindowDimensions();
   /** 入れるだけ。送るのはユーザー */
   const insertPrompt = (r: ToolPromptResult) => {
     setPicking(false);
@@ -92,6 +97,7 @@ export function Composer({
   const open = !running || sendWhileRunning || !!question;
   const imageBlocked = !question && !allowImages && images.length > 0;
   const canAttach = !question && allowImages && images.length < MAX_IMAGES;
+  const canSend = open && !disabled && (text.trim().length > 0 || images.length > 0) && !(question && images.length) && !imageBlocked;
 
   useEffect(() => {
     if (!onDraft || text.trim().length < 4) return;
@@ -108,121 +114,149 @@ export function Composer({
   };
 
   const send = () => {
-    const body = text.trim();
-    if (!body && !images.length) return;
-    if (!open || imageBlocked || (question && images.length)) return;
-    onSend({ text: body, ...(images.length ? { images } : {}) });
+    if (!canSend) return;
+    onSend({ text: text.trim(), ...(images.length ? { images } : {}) });
     setText("");
     setImages([]);
   };
 
+  const openMenu = () => plus.current?.measureInWindow((x, y) => setMenu({ x, y }));
+
   return (
-    <View style={[s.wrap, { borderColor: t.border, backgroundColor: t.bg }]}>
-      {question ? (
-        <View style={s.chipRow}>
-          <MessageCircleQuestion size={16} color={t.warn} />
-          <Text style={{ flex: 1, fontSize: 12, color: t.warn }}>
-            {question.text}
-            {images.length > 0 ? "。画像は付けられないので、外してください" : ""}
-          </Text>
-          <Pressable onPress={question.onCancel} accessibilityLabel="質問をやめる" hitSlop={8}>
-            <X size={16} color={t.warn} />
-          </Pressable>
-        </View>
-      ) : (
-        extra
-      )}
+    <View style={[s.wrap, { backgroundColor: l.composer, boxShadow: shadow.sm }]}>
+      {extra}
       {!question && attached.length > 0 && (
         <View style={s.chips}>
           {attached.map((a) => (
-            <View key={a.id} style={[s.chip, { backgroundColor: t.surface2 }]}>
-              <Text numberOfLines={1} style={{ fontSize: 12, color: t.text, flexShrink: 1 }}>
+            <View key={a.id} style={[s.chip, { backgroundColor: l.chip }]}>
+              <Text numberOfLines={1} style={{ fontSize: 12, color: l.text, flexShrink: 1 }}>
                 画面「{a.name}」の内容を添える
               </Text>
               <Pressable onPress={a.remove} accessibilityLabel={`「${a.name}」の内容を添えない`} hitSlop={8}>
-                <X size={14} color={t.text} />
+                <X size={14} color={l.text} />
               </Pressable>
             </View>
           ))}
         </View>
       )}
-      {imageBlocked ? <Text style={{ fontSize: 12, color: t.danger }}>このモデルは画像を読めません。画像を外してください</Text> : null}
       {picking && <PromptPicker providers={promptProviders} onPick={insertPrompt} onClose={() => setPicking(false)} />}
-      <Modal open={menu} onClose={() => setMenu(false)} title="添える">
-        <Pressable
-          disabled={!canAttach}
-          onPress={() => {
-            setMenu(false);
-            void pick();
-          }}
-          style={[s.menuItem, { opacity: canAttach ? 1 : 0.4 }]}
-        >
-          <ImagePlus size={18} color={t.label} />
-          <Text style={{ fontSize: 15, color: t.text }}>{allowImages ? "画像" : "画像（このモデルは読めません）"}</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => {
-            setMenu(false);
-            setPicking(true);
-          }}
-          style={s.menuItem}
-        >
-          <BookText size={18} color={t.label} />
-          <Text style={{ fontSize: 15, color: t.text }}>定型文</Text>
-        </Pressable>
-      </Modal>
+      {question ? (
+        <View style={s.note}>
+          <MessageCircleQuestion size={16} color={l.amberText} />
+          <Text style={[s.noteText, { color: l.amberText }]}>
+            {question.text}
+            {images.length > 0 ? "。画像は付けられないので、外してください" : ""}
+          </Text>
+          <Pressable onPress={question.onCancel} accessibilityLabel="質問をやめる" hitSlop={8}>
+            <X size={16} color={l.amberText} />
+          </Pressable>
+        </View>
+      ) : null}
+      {imageBlocked ? (
+        <View style={s.note}>
+          <AlertTriangle size={16} color={l.amberText} />
+          <Text style={[s.noteText, { color: l.amberText }]}>このモデルは画像を読めないため、画像を外すか対応モデルを選んでください</Text>
+        </View>
+      ) : null}
       {images.length > 0 && (
         <View style={s.images}>
           {images.map((im, i) => (
-            <Pressable key={i} onPress={() => setImages((cur) => cur.filter((_, j) => j !== i))} accessibilityLabel="画像を外す">
+            <View key={i}>
               <Image source={{ uri: `data:${im.mimeType};base64,${im.data}` }} style={s.thumb} />
-            </Pressable>
+              <Pressable onPress={() => setImages((cur) => cur.filter((_, j) => j !== i))} accessibilityLabel="画像を外す" hitSlop={8} style={[s.unpick, { backgroundColor: l.solid }]}>
+                <X size={12} color={l.onSolid} />
+              </Pressable>
+            </View>
           ))}
         </View>
       )}
       <View style={s.row}>
-        <Pressable
-          onPress={() => (promptProviders.length && !question ? setMenu(true) : void pick())}
-          disabled={!promptProviders.length && !canAttach}
-          style={[s.icon, { opacity: !promptProviders.length && !canAttach ? 0.4 : 1 }]}
-          accessibilityLabel={promptProviders.length ? "画像や定型文を添える" : "画像を添付"}
-        >
-          <Plus size={22} color={t.muted} />
-        </Pressable>
+        {(allowImages || promptProviders.length > 0) && !question ? (
+          <View ref={plus} collapsable={false}>
+            <Pressable
+              onPress={() => (promptProviders.length ? openMenu() : void pick())}
+              disabled={!promptProviders.length && !canAttach}
+              style={({ pressed }) => [s.plus, pressed && { backgroundColor: l.codeInline }, { opacity: !promptProviders.length && !canAttach ? 0.4 : 1 }]}
+              accessibilityLabel={promptProviders.length ? "追加" : "画像を添付"}
+            >
+              <Plus size={20} color={l.text} />
+            </Pressable>
+          </View>
+        ) : (
+          <View style={{ width: 8 }} />
+        )}
         <TextInput
           ref={input}
           value={text}
           onChangeText={setText}
-          placeholder={question ? "質問を書く" : (placeholder ?? "メッセージ")}
-          placeholderTextColor={t.muted}
+          placeholder={question ? "例：実行すると何が変わる？" : (placeholder ?? "メッセージを入力")}
+          placeholderTextColor={l.muted}
           multiline
           editable={!disabled}
-          style={[s.input, { color: t.text, backgroundColor: t.surface }]}
+          style={[s.input, { color: l.text }]}
         />
-        {running && onAbort && (!text.trim() || !open) ? (
-          <Pressable onPress={onAbort} style={[s.send, { backgroundColor: t.surface2 }]} accessibilityLabel="止める">
-            <Square size={14} color={t.text} fill={t.text} />
+        {running && onAbort ? (
+          <Pressable onPress={onAbort} style={[s.send, { backgroundColor: l.solid }]} accessibilityLabel="停止">
+            <Square size={16} color={l.onSolid} fill={l.onSolid} />
           </Pressable>
-        ) : (
-          <Pressable onPress={send} disabled={disabled || !open || imageBlocked || (!text.trim() && !images.length)} style={[s.send, { backgroundColor: t.primary, opacity: !open || imageBlocked || (!text.trim() && !images.length) ? 0.4 : 1 }]} accessibilityLabel="送信">
-            <ArrowUp size={18} color={t.onPrimary} />
+        ) : null}
+        {open ? (
+          <Pressable onPress={send} disabled={!canSend} style={[s.send, canSend && { backgroundColor: l.solid }]} accessibilityLabel="送信">
+            <ArrowUp size={16} color={canSend ? l.onSolid : l.sendOff} />
           </Pressable>
-        )}
+        ) : null}
       </View>
+      {/* 「+」の上に開く小さなメニュー */}
+      <RNModal visible={!!menu} transparent animationType="fade" onRequestClose={() => setMenu(undefined)} statusBarTranslucent navigationBarTranslucent>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenu(undefined)} />
+        {menu && (
+          <View style={[s.menu, { left: menu.x, bottom: win.height - menu.y + 8, backgroundColor: l.sheet, borderColor: l.sheetBorder, boxShadow: shadow.xl }]}>
+            {allowImages && (
+              <Pressable
+                disabled={!canAttach}
+                onPress={() => {
+                  setMenu(undefined);
+                  void pick();
+                }}
+                style={({ pressed }) => [s.item, pressed && { backgroundColor: l.hover }, !canAttach && { opacity: 0.4 }]}
+              >
+                <ImagePlus size={16} color={l.text} />
+                <Text style={{ fontSize: 14, color: l.text }}>画像を添付</Text>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => {
+                setMenu(undefined);
+                setPicking(true);
+              }}
+              style={({ pressed }) => [s.item, pressed && { backgroundColor: l.hover }]}
+            >
+              <FileText size={16} color={l.text} />
+              <Text style={{ fontSize: 14, color: l.text }}>定型文</Text>
+            </Pressable>
+          </View>
+        )}
+      </RNModal>
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  wrap: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 8, gap: 8 },
-  images: { flexDirection: "row", gap: 8 },
-  thumb: { width: 56, height: 56, borderRadius: 8 },
-  row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
-  icon: { width: 36, height: 40, alignItems: "center", justifyContent: "center" },
-  input: { flex: 1, maxHeight: 160, minHeight: 40, borderRadius: 20, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 15 },
-  chipRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, maxWidth: "100%" },
-  menuItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingHorizontal: 8 },
-  send: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  // rounded-[1.75rem] bg-zinc-100 shadow-sm
+  wrap: { borderRadius: 28 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 16, paddingTop: 12 },
+  chip: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, maxWidth: "100%" },
+  note: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 12 },
+  noteText: { flex: 1, fontSize: 12, lineHeight: 16 },
+  images: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, paddingTop: 12 },
+  thumb: { width: 64, height: 64, borderRadius: 8 },
+  unpick: { position: "absolute", top: -6, right: -6, borderRadius: 999, padding: 2 },
+  // flex items-end gap-1 p-2
+  row: { flexDirection: "row", alignItems: "flex-end", gap: 4, padding: 8 },
+  plus: { borderRadius: 999, padding: 10 },
+  // px-1.5 py-1.5 text-[16px] leading-7 max-h-60
+  input: { flex: 1, minWidth: 0, maxHeight: 240, paddingHorizontal: 6, paddingVertical: 6, fontSize: 16, lineHeight: 28, textAlignVertical: "center" },
+  send: { margin: 2, borderRadius: 999, padding: 10 },
+  menu: { position: "absolute", width: 192, overflow: "hidden", borderRadius: 16, borderWidth: 1, paddingVertical: 6 },
+  item: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
 });

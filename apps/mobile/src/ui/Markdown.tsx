@@ -1,13 +1,14 @@
 // Markdown の表示。Web（react-markdown + GFM）と同じ記法（表、コード、リンク、取り消し線）を出す
-import { memo, type ReactNode } from "react";
-import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import { memo, useState, type ReactNode } from "react";
+import { Linking, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Lexer, type Token, type Tokens } from "marked";
-import { useTheme, type Theme } from "./theme";
+import { useLook, type Look } from "../chat/look";
+import { mono } from "./kit";
 
 /** 開いてよいリンクだけ。javascript: などは開かない */
 const safeLink = (href: string) => /^(https?:|mailto:)/i.test(href);
 
-function inline(tokens: Token[] | undefined, t: Theme, key = ""): ReactNode[] {
+function inline(tokens: Token[] | undefined, t: Look, key = ""): ReactNode[] {
   return (tokens ?? []).map((tok, i) => {
     const k = `${key}${i}`;
     switch (tok.type) {
@@ -31,7 +32,7 @@ function inline(tokens: Token[] | undefined, t: Theme, key = ""): ReactNode[] {
         );
       case "codespan":
         return (
-          <Text key={k} style={[s.codespan, { backgroundColor: t.code }]}>
+          <Text key={k} style={[s.codespan, { backgroundColor: t.codeInline }]}>
             {(tok as Tokens.Codespan).text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")}
           </Text>
         );
@@ -67,94 +68,74 @@ function inline(tokens: Token[] | undefined, t: Theme, key = ""): ReactNode[] {
 
 const unescape = (s: string) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
-function blocks(tokens: Token[], t: Theme, key = ""): ReactNode[] {
+function blocks(tokens: Token[], t: Look, key = "", nested = false): ReactNode[] {
   const text = { color: t.text };
+  let first = true;
   return tokens.map((tok, i) => {
     const k = `${key}${i}`;
+    if (tok.type === "space" || tok.type === "def") return null;
+    // .prose-chat > * + * の mt-3。入れ子の中は詰める
+    const top = nested || first ? 0 : 12;
+    first = false;
     switch (tok.type) {
-      case "space":
-      case "def":
-        return null;
       case "paragraph":
         return (
-          <Text key={k} style={[s.p, text]} selectable>
+          <Text key={k} style={[s.p, text, { marginTop: top }]} selectable>
             {inline((tok as Tokens.Paragraph).tokens, t, k)}
           </Text>
         );
       case "heading": {
         const h = tok as Tokens.Heading;
+        // h1・h2 は mt-5、h3 は mt-4（最初の行でも空ける）
         return (
-          <Text key={k} style={[s.p, text, { fontWeight: "700", fontSize: h.depth <= 1 ? 22 : h.depth === 2 ? 19 : 17 }]} selectable>
+          <Text key={k} style={[s.p, text, { fontWeight: "600", fontSize: h.depth <= 1 ? 20 : h.depth === 2 ? 18 : 16, marginTop: nested ? 0 : h.depth <= 2 ? 20 : 16 }]} selectable>
             {inline(h.tokens, t, k)}
           </Text>
         );
       }
       case "code":
         return (
-          <ScrollView key={k} horizontal style={[s.code, { backgroundColor: t.code }]}>
-            <Text style={[s.mono, text]} selectable>
+          <ScrollView key={k} horizontal style={[s.code, { backgroundColor: t.codeBlock, marginTop: top }]} contentContainerStyle={{ padding: 16 }}>
+            <Text style={s.mono} selectable>
               {(tok as Tokens.Code).text}
             </Text>
           </ScrollView>
         );
       case "blockquote":
         return (
-          <View key={k} style={[s.quote, { borderColor: t.border }]}>
-            {blocks((tok as Tokens.Blockquote).tokens, t, k)}
+          <View key={k} style={[s.quote, { borderColor: t.rule, marginTop: top }]}>
+            {blocks((tok as Tokens.Blockquote).tokens, { ...t, text: t.quote }, k, true)}
           </View>
         );
       case "list": {
         const l = tok as Tokens.List;
         const start = typeof l.start === "number" ? l.start : 1;
         return (
-          <View key={k} style={s.list}>
+          <View key={k} style={{ marginTop: top }}>
             {l.items.map((item, j) => (
-              <View key={j} style={s.item}>
+              <View key={j} style={[s.item, j > 0 && { marginTop: 4 }]}>
                 <Text style={[text, s.bullet]}>{item.task ? (item.checked ? "☑" : "☐") : l.ordered ? `${start + j}.` : "•"}</Text>
-                <View style={{ flex: 1 }}>{blocks(item.tokens, t, `${k}-${j}-`)}</View>
+                <View style={{ flex: 1 }}>{blocks(item.tokens, t, `${k}-${j}-`, true)}</View>
               </View>
             ))}
           </View>
         );
       }
-      case "table": {
-        const tb = tok as Tokens.Table;
-        return (
-          <ScrollView key={k} horizontal style={s.tableWrap}>
-            <View style={[s.table, { borderColor: t.border }]}>
-              <View style={[s.row, { backgroundColor: t.surface }]}>
-                {tb.header.map((c, j) => (
-                  <Text key={j} style={[s.cell, text, { fontWeight: "600", borderColor: t.border }]}>
-                    {inline(c.tokens, t, `${k}h${j}`)}
-                  </Text>
-                ))}
-              </View>
-              {tb.rows.map((row, r) => (
-                <View key={r} style={s.row}>
-                  {row.map((c, j) => (
-                    <Text key={j} style={[s.cell, text, { borderColor: t.border }]}>
-                      {inline(c.tokens, t, `${k}r${r}c${j}`)}
-                    </Text>
-                  ))}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
-        );
-      }
+      case "table":
+        return <Table key={k} table={tok as Tokens.Table} t={t} k={k} top={top} />;
       case "hr":
-        return <View key={k} style={[s.hr, { backgroundColor: t.border }]} />;
+        return <View key={k} style={[s.hr, { backgroundColor: t.rule, marginTop: top }]} />;
       case "text": {
         const tx = tok as Tokens.Text;
         return (
-          <Text key={k} style={[s.p, text]} selectable>
+          <Text key={k} style={[s.p, text, { marginTop: top }]} selectable>
             {tx.tokens ? inline(tx.tokens, t, k) : unescape(tx.text)}
           </Text>
         );
       }
       default:
         return (
-          <Text key={k} style={[s.p, text]} selectable>
+          <Text key={k} style={[s.p, text, { marginTop: top }]} selectable>
             {"raw" in tok ? String(tok.raw) : ""}
           </Text>
         );
@@ -162,30 +143,60 @@ function blocks(tokens: Token[], t: Theme, key = ""): ReactNode[] {
   });
 }
 
+/** 表。列の幅をそろえるため、一度測ってから一番広いものに合わせる */
+function Table({ table: tb, t, k, top }: { table: Tokens.Table; t: Look; k: string; top: number }) {
+  const [widths, setWidths] = useState<number[]>([]);
+  const measure = (j: number) => (e: LayoutChangeEvent) => {
+    const w = Math.ceil(e.nativeEvent.layout.width);
+    setWidths((cur) => (w > (cur[j] ?? 0) ? Object.assign([...cur], { [j]: w }) : cur));
+  };
+  const cell = (j: number) => [s.cell, { borderColor: t.rule, color: t.text }, widths[j] ? { width: widths[j] } : null];
+  return (
+    <ScrollView horizontal style={[s.tableWrap, { marginTop: top }]}>
+      <View style={{ borderColor: t.rule, borderTopWidth: 1, borderLeftWidth: 1 }}>
+        <View style={[s.row, { backgroundColor: t.th }]}>
+          {tb.header.map((c, j) => (
+            <Text key={j} onLayout={measure(j)} style={[cell(j), { fontWeight: "600", textAlign: "center" }]}>
+              {inline(c.tokens, t, `${k}h${j}`)}
+            </Text>
+          ))}
+        </View>
+        {tb.rows.map((row, r) => (
+          <View key={r} style={s.row}>
+            {row.map((c, j) => (
+              <Text key={j} onLayout={measure(j)} style={cell(j)}>
+                {inline(c.tokens, t, `${k}r${r}c${j}`)}
+              </Text>
+            ))}
+          </View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const t = useTheme();
+  const t = useLook();
   let tokens: Token[];
   try {
     tokens = Lexer.lex(text, { gfm: true });
   } catch {
     return <Text style={{ color: t.text }}>{text}</Text>;
   }
-  return <View style={s.root}>{blocks(tokens, t)}</View>;
+  return <View>{blocks(tokens, t)}</View>;
 });
 
+// Web の .prose-chat（index.css）を移したもの
 const s = StyleSheet.create({
-  root: { gap: 8 },
-  p: { fontSize: 15, lineHeight: 23 },
-  codespan: { fontFamily: "monospace", fontSize: 13.5 },
-  code: { borderRadius: 8, padding: 10 },
-  mono: { fontFamily: "monospace", fontSize: 13, lineHeight: 19 },
-  quote: { borderLeftWidth: 3, paddingLeft: 10, gap: 6 },
-  list: { gap: 4 },
-  item: { flexDirection: "row", gap: 6 },
-  bullet: { fontSize: 15, lineHeight: 23, minWidth: 16 },
+  p: { fontSize: 15, lineHeight: 28 },
+  codespan: { fontFamily: mono, fontSize: 12.75 },
+  code: { borderRadius: 8 },
+  mono: { fontFamily: mono, fontSize: 13, lineHeight: 24, color: "#f4f4f5" },
+  quote: { borderLeftWidth: 4, paddingLeft: 16 },
+  item: { flexDirection: "row" },
+  bullet: { width: 24, paddingRight: 8, textAlign: "right", fontSize: 15, lineHeight: 28 },
   tableWrap: { flexGrow: 0 },
-  table: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 6 },
   row: { flexDirection: "row" },
-  cell: { minWidth: 90, maxWidth: 240, padding: 6, fontSize: 14, borderWidth: StyleSheet.hairlineWidth },
-  hr: { height: StyleSheet.hairlineWidth, marginVertical: 4 },
+  cell: { maxWidth: 280, paddingHorizontal: 12, paddingVertical: 6, fontSize: 14, lineHeight: 20, borderRightWidth: 1, borderBottomWidth: 1 },
+  hr: { height: 1 },
 });

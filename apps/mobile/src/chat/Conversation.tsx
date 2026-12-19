@@ -1,34 +1,33 @@
 // 会話の画面。Bot とチャットで共通。中身の状態は @karakuri/client/react のフックが持つ
-import { ArrowDown, Clock, Hand, Menu, MoreHorizontal } from "lucide-react-native";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+// 見た目は Web の chat/Conversation.tsx（浮かせた丸いボタン、中央のアイコン、薄れて消える上端、浮いた入力欄）
+import { AlertTriangle, ArrowDown, Clock, Hand, Menu, MoreHorizontal, Phone, SquareTerminal, X } from "lucide-react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal as RNModal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { accentOf, timeLabel, toolCallViews, withAttached, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
 import { useApp, useClient, useSeen } from "@karakuri/client/react";
 import { AppHostContext, AskContext, type AppHost } from "./host";
 import { Avatar } from "../ui/Avatar";
-import { Button, Dot, Muted } from "../ui/parts";
-import { useTheme } from "../ui/theme";
 import { useMenu } from "../menu/SideMenu";
-import { Modal, type IconType } from "../ui/kit";
-import { ApprovalCard } from "./ApprovalCard";
+import type { IconType } from "../ui/kit";
 import { Composer } from "./Composer";
-import { DraftView, MessageView } from "./MessageView";
+import { DraftView, LiveVoiceTranscript, MessageView } from "./MessageView";
 import { QuestionCard } from "./QuestionCard";
-import { CallBar, CallButton, type CallProps } from "../voice/VoiceCall";
+import { ToolCardView } from "./ToolCardView";
+import { Fade, Pulse, shadow, Spinner, useLook } from "./look";
+import { CallControls, CallRing, type CallProps } from "../voice/VoiceCall";
 
 type Item =
   | { kind: "message"; message: ChatMessage; time?: string }
-  | { kind: "draft"; draft: Draft }
+  | { kind: "live"; text: string }
+  | { kind: "draft"; draft: Draft | null }
   | { kind: "pending"; item: InboxItem }
   | { kind: "approval"; approval: ToolApproval }
   | { kind: "question"; question: ToolQuestion }
   /** ほかの Bot の確認待ち（メインの Bot） */
-  | { kind: "waiting"; x: ToolApproval | ToolQuestion; bot: AgentProfile }
-  | { kind: "error"; text: string }
-  | { kind: "working" };
+  | { kind: "waiting"; x: ToolApproval | ToolQuestion; bot: AgentProfile };
 
 export interface ConversationProps {
   /** この会話の承認と質問か */
@@ -50,8 +49,9 @@ export interface ConversationProps {
   onSend(input: UserInput): void;
   onAbort?(): void;
   onDraft?(text: string): void;
+  /** 入力欄の直上に出すもの（モデルの切り替え。承認について質問している間は出さない） */
   composerExtra?: ReactNode;
-  /** 会話の上に出すもの（中期記憶の整理中など） */
+  /** 名前の下に一時的に出す説明（中期記憶の整理中など） */
   notice?: string;
   /** 右上の「…」から開くもの（Web の Conversation の menu） */
   actions?: ConversationAction[];
@@ -63,7 +63,7 @@ export interface ConversationProps {
   disabled?: boolean;
   /** 入力欄の薄い字（「X にメッセージを送信」） */
   placeholder?: string;
-  /** 会話の上に出す、押せる知らせ（裏の処理の進行中など） */
+  /** 名前の下に出し、押すと詳しく見られるもの（裏の処理の進行中など） */
   status?: { label: string; onPress(): void };
   /** 名前とアイコンを押したとき（Bot の編集） */
   onAgent?(): void;
@@ -79,37 +79,62 @@ export interface ConversationProps {
 
 export type ConversationAction = { label: string; icon: IconType; onPress(): void; danger?: boolean };
 
-function Actions({ items, info }: { items: ConversationAction[]; info?: string }) {
-  const t = useTheme();
+/** size-10 rounded-full bg-zinc-200/80 */
+function Round({ onPress, label, children }: { onPress(): void; label: string; children: ReactNode }) {
+  const l = useLook();
+  return (
+    <Pressable onPress={onPress} accessibilityLabel={label} style={({ pressed }) => [s.round, { backgroundColor: l.round }, pressed && { opacity: 0.7 }]}>
+      {children}
+    </Pressable>
+  );
+}
+
+/** 右上の「…」。押すと、ボタンの下に小さなメニューを出す */
+function Actions({ items, info, top }: { items: ConversationAction[]; info?: string; top: number }) {
+  const l = useLook();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Pressable onPress={() => setOpen(true)} style={s.menuButton} accessibilityLabel="会話のメニュー">
-        <MoreHorizontal size={20} color={t.text} />
-      </Pressable>
-      <Modal open={open} onClose={() => setOpen(false)} title="メニュー">
-        {info ? <Text style={{ fontSize: 12, lineHeight: 17, color: t.muted }}>{info}</Text> : null}
-        {items.map((a) => (
-          <Pressable
-            key={a.label}
-            onPress={() => {
-              setOpen(false);
-              a.onPress();
-            }}
-            style={({ pressed }) => [s.action, pressed && { backgroundColor: t.hover }]}
-          >
-            <a.icon size={18} color={a.danger ? t.danger : t.label} />
-            <Text style={{ fontSize: 15, color: a.danger ? t.danger : t.text }}>{a.label}</Text>
-          </Pressable>
-        ))}
-      </Modal>
+      <Round onPress={() => setOpen((o) => !o)} label="会話のメニュー">
+        <MoreHorizontal size={20} color={l.text} />
+      </Round>
+      <RNModal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)} statusBarTranslucent navigationBarTranslucent>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
+        <View style={[s.dropdown, { top, backgroundColor: l.sheet, borderColor: l.sheetBorder, boxShadow: shadow.xl }]}>
+          {info ? <Text style={[s.info, { color: l.muted }]}>{info}</Text> : null}
+          {items.map((a) => (
+            <Pressable
+              key={a.label}
+              onPress={() => {
+                setOpen(false);
+                a.onPress();
+              }}
+              style={({ pressed }) => [s.action, pressed && { backgroundColor: l.hover }]}
+            >
+              <a.icon size={16} color={a.danger ? l.red : l.text} />
+              <Text style={{ fontSize: 14, color: a.danger ? l.red : l.text }}>{a.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </RNModal>
     </>
   );
 }
 
+/** キーボードが出ているか。出ている間は、下の余白を画面の端の分だけ詰める（Web の focus-within:pb-4） */
+function useKeyboardShown() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const subs = [Keyboard.addListener("keyboardDidShow", () => setShown(true)), Keyboard.addListener("keyboardDidHide", () => setShown(false))];
+    return () => subs.forEach((x) => x.remove());
+  }, []);
+  return shown;
+}
+
 export function Conversation(p: ConversationProps) {
-  const t = useTheme();
+  const l = useLook();
   const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardShown();
   const menu = useMenu();
   const { api } = useClient();
   const { approvals, questions, bots, toolProviders, report } = useApp();
@@ -127,6 +152,8 @@ export function Conversation(p: ConversationProps) {
     [],
   );
   const accent = accentOf(p.agent);
+  const call = p.call;
+  const inCall = !!call?.here;
 
   const mine = approvals.filter(p.owns);
   const asked = questions.filter(p.owns);
@@ -151,6 +178,7 @@ export function Conversation(p: ConversationProps) {
   };
 
   const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running, approvals, questions), [p.messages, p.tools, p.running, approvals, questions]);
+  const toolRunning = [...calls.values()].some((cs) => cs.some((c) => c.status === "running"));
 
   // 道具のカードに出ていない承認と質問（実行の外で待っているもの）
   const shown = new Set([...calls.values()].flat().flatMap((c) => [c.pending?.id, c.question?.id]));
@@ -162,13 +190,14 @@ export function Conversation(p: ConversationProps) {
 
   const items: Item[] = [
     ...p.messages.map((message, i): Item => ({ kind: "message", message, time: timeLabel(message, p.messages[i - 1]) })),
+    ...(call?.transcript.trim() ? [{ kind: "live" as const, text: call.transcript }] : []),
     ...(p.pending ?? []).map((item): Item => ({ kind: "pending", item })),
-    ...(p.draft ? [{ kind: "draft" as const, draft: p.draft }] : p.running ? [{ kind: "working" as const }] : []),
+    ...(p.draft || p.running ? [{ kind: "draft" as const, draft: p.draft }] : []),
     ...loose,
-    ...(p.error ? [{ kind: "error" as const, text: p.error }] : []),
   ];
   // 下から積む（新しいものが下）
   const data = items.slice().reverse();
+  const isEmpty = !p.loading && !items.length && !inCall;
 
   const key = (item: Item, i: number) =>
     item.kind === "message"
@@ -205,126 +234,205 @@ export function Conversation(p: ConversationProps) {
     list.current?.scrollToIndex({ index, viewPosition: 0.5 });
   };
 
+  // 上の帯の高さ（Web の h-32、通話中は h-60）。会話はこの下に潜って薄れる
+  const top = insets.top + 12;
+  const headerHeight = insets.top + (inCall ? 240 : 128);
+  const fadeTo = inCall ? 0.9 : 0.7;
+  const solidUntil = insets.top / headerHeight;
+
+  /** 道具の外で届いた質問。枠は amber（Web の WaitingBots と同じ） */
+  const questionBox = (q: ToolQuestion, note: string) => (
+    <View style={[s.questionBox, { borderColor: l.amberBorder }]}>
+      <Text style={{ marginBottom: 8, fontSize: 12, lineHeight: 16, color: l.muted }}>{note}</Text>
+      <QuestionCard question={q} />
+    </View>
+  );
+
   const render = ({ item }: { item: Item }) => {
     switch (item.kind) {
       case "message":
         return (
-          <View style={{ gap: 14 }}>
-            {item.time ? <Text style={[s.time, { color: t.muted }]}>{item.time}</Text> : null}
+          <View style={{ gap: 16 }}>
+            {item.time ? <Text style={[s.time, { color: l.muted }]}>{item.time}</Text> : null}
             <MessageView message={item.message} calls={calls.get(item.message.id)} accent={accent} />
           </View>
         );
+      case "live":
+        return <LiveVoiceTranscript text={item.text} accent={accent} />;
       case "draft":
-        return <DraftView draft={item.draft} voice={!!p.call?.here || Boolean(p.messages.findLast((m) => m.role === "user")?.meta.voice)} />;
-      case "working":
-        return <ActivityIndicator style={{ alignSelf: "flex-start" }} />;
+        return <DraftView draft={item.draft} toolRunning={toolRunning} voice={inCall || Boolean(p.messages.findLast((m) => m.role === "user")?.meta.voice)} />;
       case "pending":
         return (
           <View style={{ alignItems: "flex-end", gap: 4 }}>
             <View style={[s.pending, { backgroundColor: accent }]}>
               {item.item.author.type !== "user" ? <Text style={{ fontSize: 12, color: "#fff", opacity: 0.8 }}>{item.item.author.name} から</Text> : null}
-              <Text numberOfLines={6} style={{ fontSize: 15, lineHeight: 24, color: "#fff" }}>
+              <Text numberOfLines={6} style={{ fontSize: 15, lineHeight: 28, color: "#fff" }}>
                 {item.item.text}
               </Text>
             </View>
             <View style={s.queued}>
-              <Clock size={12} color={t.muted} />
-              <Muted>{item.item.status === "running" ? "準備中" : "待ち"}</Muted>
+              <Clock size={12} color={l.muted} />
+              <Text style={{ fontSize: 12, color: l.muted }}>{item.item.status === "running" ? "準備中" : "待ち"}</Text>
             </View>
           </View>
         );
       case "approval":
-        return <ApprovalCard approval={item.approval} />;
+        return <ToolCardView call={{ callId: item.approval.callId, name: item.approval.tool, args: item.approval.args, status: "running", pending: item.approval }} />;
       case "question":
-        return item.question.background ? (
-          <View style={{ gap: 6 }}>
-            <Muted>「{item.question.from}」で続いている処理からの質問</Muted>
-            <QuestionCard question={item.question} />
-          </View>
-        ) : (
-          <QuestionCard question={item.question} />
-        );
+        return questionBox(item.question, item.question.background ? `「${item.question.from}」で続いている処理からの質問` : `「${item.question.from}」からの質問`);
       case "waiting":
         // 質問すると答えはその Bot の会話に返るので、ここでは出さない
         return (
           <AskContext.Provider value={undefined}>
-            <View style={{ gap: 8 }} accessibilityLabel={`${item.bot.name} の確認待ち`}>
+            <View accessibilityLabel={`${item.bot.name} の確認待ち`}>
               <View style={s.waitingHead}>
                 <Avatar agent={item.bot} size={20} />
-                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, color: t.label }}>
-                  <Text style={{ fontWeight: "600" }}>{item.bot.name}</Text> が{"args" in item.x ? "承認" : "答え"}を待っています
+                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, color: l.sub }}>
+                  <Text style={{ fontWeight: "500" }}>{item.bot.name}</Text> が{"args" in item.x ? "承認" : "答え"}を待っています
                 </Text>
-                <Text onPress={() => router.push(`/b/${encodeURIComponent(item.bot.id)}` as never)} style={{ paddingLeft: 8, fontSize: 12, color: t.link }}>
+                <Text onPress={() => router.push(`/b/${encodeURIComponent(item.bot.id)}` as never)} style={{ paddingLeft: 8, fontSize: 12, color: l.link }}>
                   会話を開く
                 </Text>
               </View>
               {"args" in item.x ? (
-                <ApprovalCard approval={item.x} />
+                <ToolCardView call={{ callId: item.x.callId, name: item.x.tool, args: item.x.args, status: "running", pending: item.x }} />
               ) : (
-                <View style={{ gap: 6 }}>
-                  <Muted>「{item.x.from}」からの質問</Muted>
-                  <QuestionCard question={item.x} />
-                </View>
+                <View style={{ marginTop: 8 }}>{questionBox(item.x, `「${item.x.from}」からの質問`)}</View>
               )}
             </View>
           </AskContext.Provider>
         );
-      case "error":
-        return (
-          <Pressable onPress={p.clearError} style={[s.error, { borderColor: t.danger }]}>
-            <Text style={{ color: t.danger }}>{item.text}</Text>
-            <Muted>押すと閉じます</Muted>
-          </Pressable>
-        );
     }
   };
 
+  const header = (
+    <View pointerEvents="box-none" style={[s.header, { height: headerHeight }]}>
+      {/* bg-linear-to-b from-white via-white/70 to-transparent */}
+      <Fade
+        color={l.bg}
+        stops={[
+          [0, 1],
+          [solidUntil, 1],
+          [solidUntil + (1 - solidUntil) / 2, fadeTo],
+          [1, 0],
+        ]}
+      />
+      <View style={[s.left, { top }]}>
+        <Round onPress={menu.open} label="メニューを開く">
+          <Menu size={20} color={l.text} />
+        </Round>
+        {elsewhere ? (
+          <View style={[s.badge, { backgroundColor: "#f59e0b" }]} accessibilityLabel="ほかの会話に返事待ちあり" />
+        ) : bots.some((b) => b.state.unread) ? (
+          <View style={[s.badge, { backgroundColor: "#3b82f6" }]} accessibilityLabel="新着あり" />
+        ) : null}
+      </View>
+      <View pointerEvents="box-none" style={[s.center, { top }]}>
+        <Pressable onPress={p.onAgent} disabled={!p.onAgent} style={s.agent} accessibilityLabel={p.agent ? `${p.agent.name} の設定` : undefined}>
+          {p.agent ? (
+            <View style={s.avatarWrap}>
+              {call && <CallRing call={call} accent={accent} />}
+              <Avatar agent={p.agent} size={inCall ? 80 : 56} working={p.running || (inCall && (call!.voice.phase === "thinking" || call!.voice.phase === "tool"))} />
+            </View>
+          ) : null}
+          <View style={[s.name, { backgroundColor: l.pill }, !p.agent && { marginTop: 8 }]}>
+            <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 20, fontWeight: "500", color: l.text }}>
+              {p.agent?.name ?? p.title}
+            </Text>
+          </View>
+        </Pressable>
+        {inCall ? (
+          <CallControls call={call!} />
+        ) : p.notice ? (
+          <Pulse style={{ marginTop: 4 }}>
+            <Text style={{ fontSize: 12, lineHeight: 16, color: l.muted }}>{p.notice}</Text>
+          </Pulse>
+        ) : null}
+        {p.status && !inCall ? (
+          <Pressable onPress={p.status.onPress} style={({ pressed }) => [s.status, { backgroundColor: l.pill }, pressed && { opacity: 0.7 }]}>
+            <SquareTerminal size={14} color={l.callText} />
+            <Text style={{ fontSize: 12, lineHeight: 16, color: l.callText }}>{p.status.label}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      <View style={[s.right, { top }]}>
+        {call?.available && !inCall ? (
+          <Round onPress={call.start} label="音声通話を開始">
+            <Phone size={18} color={l.text} />
+          </Round>
+        ) : null}
+        {p.actions?.length ? <Actions items={p.actions} info={p.info} top={top + 48} /> : null}
+      </View>
+    </View>
+  );
+
+  const composer = (
+    <Composer
+      placeholder={p.placeholder}
+      disabled={p.disabled}
+      running={p.running}
+      restore={unsent ?? p.rejected}
+      onSend={(input) => {
+        if (asking) {
+          list.current?.scrollToOffset({ offset: 0 });
+          return void sendQuestion(input);
+        }
+        setUnsent(null);
+        list.current?.scrollToOffset({ offset: 0 });
+        p.onSend({ ...input, text: withAttached(input.text, attached, (n) => Crypto.getRandomBytes(n)) });
+        setAttached([]);
+      }}
+      onAbort={p.onAbort}
+      onDraft={p.onDraft}
+      focusKey={p.focusKey}
+      allowImages={p.allowImages}
+      sendWhileRunning={p.sendWhileRunning}
+      promptProviders={promptProviders}
+      insertion={insertion}
+      attached={attached.map((a) => ({ ...a, remove: () => detach(a.id) }))}
+      {...(asking && { question: { text: `この操作について質問します。${together > 1 ? `承認待ちの ${together} 件は` : ""}実行せずに、Bot が答えます`, onCancel: () => setAskingId(undefined) } })}
+    />
+  );
+
+  const errorBanner = p.error ? (
+    <View style={[s.banner, { backgroundColor: l.redBox }]}>
+      <AlertTriangle size={16} color={l.redText} style={{ marginTop: 2 }} />
+      <Text selectable style={{ flex: 1, fontSize: 14, lineHeight: 20, color: l.redText }}>
+        {p.error}
+      </Text>
+      <Pressable onPress={p.clearError} accessibilityLabel="閉じる" hitSlop={8}>
+        <X size={16} color={l.redText} />
+      </Pressable>
+    </View>
+  ) : null;
+  const modelControl = !asking && p.composerExtra ? <View style={s.model}>{p.composerExtra}</View> : null;
 
   return (
     <AppHostContext.Provider value={host}>
     <AskContext.Provider value={(a) => setAskingId(a.id)}>
-    <KeyboardAvoidingView style={[s.root, { backgroundColor: t.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <View style={[s.header, { paddingTop: insets.top + 6, borderColor: t.border }]}>
-        <Pressable onPress={menu.open} style={s.menuButton} accessibilityLabel="メニューを開く">
-          <Menu size={22} color={t.text} />
-          {elsewhere ? (
-            <View style={s.badge}>
-              <Dot color={t.warn} />
+    <KeyboardAvoidingView style={[s.root, { backgroundColor: l.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={{ flex: 1 }}>
+        {p.loading ? (
+          <ActivityIndicator style={{ flex: 1 }} />
+        ) : isEmpty ? (
+          // 会話がまだないときは、入力欄も真ん中に出す
+          <View style={[s.empty, { paddingTop: headerHeight }]}>
+            {p.empty ?? <Text style={[s.welcome, { color: l.text }]}>何をお手伝いしましょう？</Text>}
+            <View style={{ alignSelf: "stretch", marginTop: 16 }}>
+              {errorBanner}
+              {modelControl}
+              {composer}
             </View>
-          ) : bots.some((b) => b.state.unread) ? (
-            <View style={s.badge}>
-              <Dot color={t.unread} />
-            </View>
-          ) : null}
-        </Pressable>
-        <Pressable onPress={p.onAgent} disabled={!p.onAgent} style={s.agent}>
-          {p.agent && <Avatar agent={p.agent} size={30} />}
-          <Text numberOfLines={1} style={[s.title, { color: t.text }]}>
-            {p.title}
-          </Text>
-        </Pressable>
-        {p.running ? <ActivityIndicator size="small" /> : null}
-        {p.call ? <CallButton call={p.call} /> : null}
-        {p.actions?.length ? <Actions items={p.actions} info={p.info} /> : null}
-      </View>
-      {p.call ? <CallBar call={p.call} /> : null}
-      {p.notice ? <Muted style={s.notice}>{p.notice}</Muted> : null}
-      {p.status ? (
-        <Pressable onPress={p.status.onPress} style={[s.status, { backgroundColor: t.tones.blue.bg }]}>
-          <Text style={{ fontSize: 13, color: t.tones.blue.fg }}>{p.status.label}</Text>
-        </Pressable>
-      ) : null}
-      {p.loading ? (
-        <ActivityIndicator style={{ flex: 1 }} />
-      ) : (
-        <View style={{ flex: 1 }}>
+          </View>
+        ) : (
           <FlatList
             ref={list}
             inverted
             data={data}
             keyExtractor={key}
             renderItem={render}
-            contentContainerStyle={[s.list, !data.length && { flexGrow: 1 }]}
+            // 逆さの一覧なので、paddingBottom が上の余白（見出しの下に潜る分）
+            contentContainerStyle={[s.list, { paddingTop: 32, paddingBottom: headerHeight }]}
             keyboardShouldPersistTaps="handled"
             onEndReached={() => p.older?.hasMore && !p.older.loading && p.older.load()}
             onEndReachedThreshold={0.3}
@@ -338,50 +446,40 @@ export function Conversation(p: ConversationProps) {
               retried.current = true;
               setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: 0.5 }), 100);
             }}
-            ListFooterComponent={p.older?.loading ? <ActivityIndicator /> : p.older?.hasMore ? <Button small variant="ghost" title="前のやりとりを読む" onPress={p.older.load} /> : undefined}
-            ListEmptyComponent={<View style={s.empty}>{p.empty ?? <Text style={[s.welcome, { color: t.text }]}>何をお手伝いしましょう？</Text>}</View>}
+            ListFooterComponent={
+              p.older?.hasMore ? (
+                <Pressable onPress={p.older.load} disabled={p.older.loading} style={({ pressed }) => [s.older, pressed && { backgroundColor: l.hover }]}>
+                  {p.older.loading ? <Spinner size={14} color={l.muted} /> : null}
+                  <Text style={{ fontSize: 12, color: l.muted }}>前のメッセージを読み込む</Text>
+                </Pressable>
+              ) : undefined
+            }
           />
-          {away && data.length ? (
-            <Pressable
-              onPress={() => list.current?.scrollToOffset({ offset: 0 })}
-              style={[s.jump, { backgroundColor: t.sheet, borderColor: t.border }]}
-              accessibilityLabel="最新へ"
-            >
-              <ArrowDown size={16} color={t.text} />
-            </Pressable>
-          ) : null}
-        </View>
-      )}
-      <View style={{ paddingBottom: insets.bottom }}>
-        {banner ? (
-          <Pressable onPress={scrollToTarget} style={[s.banner, { backgroundColor: t.tones.amber.bg }]}>
-            <Hand size={16} color={t.tones.amber.fg} />
-            <Text style={{ flex: 1, fontSize: 13, color: t.tones.amber.fg }}>{banner}</Text>
+        )}
+        {header}
+        {away && !isEmpty ? (
+          <Pressable
+            onPress={() => list.current?.scrollToOffset({ offset: 0 })}
+            style={[s.jump, { backgroundColor: l.sheet, borderColor: l.sheetBorder, boxShadow: shadow.md }]}
+            accessibilityLabel="最新へ"
+          >
+            <ArrowDown size={16} color={l.text} />
           </Pressable>
         ) : null}
-        <Composer
-          placeholder={p.placeholder}
-          disabled={p.disabled}
-          running={p.running}
-          restore={unsent ?? p.rejected}
-          onSend={(input) => {
-            if (asking) return void sendQuestion(input);
-            setUnsent(null);
-            p.onSend({ ...input, text: withAttached(input.text, attached, (n) => Crypto.getRandomBytes(n)) });
-            setAttached([]);
-          }}
-          onAbort={p.onAbort}
-          onDraft={p.onDraft}
-          extra={asking ? undefined : p.composerExtra}
-          focusKey={p.focusKey}
-          allowImages={p.allowImages}
-          sendWhileRunning={p.sendWhileRunning}
-          promptProviders={promptProviders}
-          insertion={insertion}
-          attached={attached.map((a) => ({ ...a, remove: () => detach(a.id) }))}
-          {...(asking && { question: { text: `この操作について質問します。${together > 1 ? `承認待ちの ${together} 件は` : ""}実行せずに、Bot が答えます`, onCancel: () => setAskingId(undefined) } })}
-        />
       </View>
+      {!isEmpty && !p.loading ? (
+        <View style={[s.bottom, { paddingBottom: keyboard ? 16 : Math.max(16, insets.bottom) }]}>
+          {errorBanner}
+          {banner ? (
+            <Pressable onPress={scrollToTarget} style={[s.banner, { backgroundColor: l.amberBanner }]}>
+              <Hand size={16} color={l.amberText} style={{ marginTop: 2 }} />
+              <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: l.amberText }}>{banner}</Text>
+            </Pressable>
+          ) : null}
+          {modelControl}
+          {composer}
+        </View>
+      ) : null}
     </KeyboardAvoidingView>
     </AskContext.Provider>
     </AppHostContext.Provider>
@@ -390,22 +488,40 @@ export function Conversation(p: ConversationProps) {
 
 const s = StyleSheet.create({
   root: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
-  menuButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  badge: { position: "absolute", top: 4, right: 2 },
-  agent: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
-  title: { flexShrink: 1, fontSize: 17, fontWeight: "600" },
-  action: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingHorizontal: 8, borderRadius: 8 },
-  status: { paddingVertical: 6, paddingHorizontal: 14, alignItems: "center" },
-  notice: { textAlign: "center", paddingVertical: 4 },
-  list: { padding: 14, gap: 14 },
-  pending: { borderRadius: 20, paddingHorizontal: 16, paddingVertical: 8, maxWidth: "85%", opacity: 0.6 },
+  // absolute inset-x-0 top-0 px-3 pt-3
+  header: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 20 },
+  round: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  left: { position: "absolute", left: 12 },
+  right: { position: "absolute", right: 12, flexDirection: "row", alignItems: "center", gap: 8 },
+  badge: { position: "absolute", top: 0, right: 0, width: 10, height: 10, borderRadius: 5 },
+  // absolute top-3 left-1/2 max-w-[70%] -translate-x-1/2 flex-col items-center
+  center: { position: "absolute", left: "15%", right: "15%", alignItems: "center" },
+  agent: { alignItems: "center", maxWidth: "100%" },
+  avatarWrap: { alignItems: "center", justifyContent: "center" },
+  // relative -mt-1.5 rounded-full px-3 py-0.5 text-[13px] font-medium
+  name: { marginTop: -6, maxWidth: "100%", borderRadius: 999, paddingHorizontal: 12, paddingVertical: 2 },
+  // rounded-full px-3 py-1 text-xs gap-1.5
+  status: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4 },
+  // absolute top-12 right-0 w-60 rounded-2xl border py-1.5 shadow-xl
+  dropdown: { position: "absolute", right: 12, width: 240, overflow: "hidden", borderRadius: 16, borderWidth: 1, paddingVertical: 6 },
+  info: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8, fontSize: 12, lineHeight: 16 },
+  action: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 10 },
+  // space-y-4 px-4
+  list: { paddingHorizontal: 16, gap: 16 },
+  older: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "center", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
+  time: { textAlign: "center", fontSize: 12, lineHeight: 16, paddingVertical: 8 },
+  pending: { borderRadius: 24, paddingHorizontal: 16, paddingVertical: 8, maxWidth: "85%", opacity: 0.6 },
   queued: { flexDirection: "row", alignItems: "center", gap: 4, paddingRight: 8 },
-  time: { textAlign: "center", fontSize: 12, paddingVertical: 4 },
   waitingHead: { flexDirection: "row", alignItems: "center", gap: 6 },
-  jump: { position: "absolute", bottom: 12, alignSelf: "center", padding: 8, borderRadius: 999, borderWidth: 1, elevation: 3 },
-  banner: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 12, marginBottom: 6, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
+  // w-fit max-w-full rounded-xl border p-3 text-[13px]
+  questionBox: { alignSelf: "flex-start", maxWidth: "100%", borderWidth: 1, borderRadius: 12, padding: 12 },
+  // absolute -top-12 left-1/2 rounded-full border p-2 shadow-md
+  jump: { position: "absolute", bottom: 14, alignSelf: "center", padding: 8, borderRadius: 999, borderWidth: 1 },
+  // px-3 pb-[max(1rem,env(safe-area-inset-bottom))]
+  bottom: { paddingHorizontal: 12 },
+  // mb-2 rounded-xl px-3 py-2 text-sm gap-2
+  banner: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 8, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
+  model: { flexDirection: "row", alignItems: "center", marginBottom: 6 },
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, paddingBottom: 96 },
   welcome: { fontSize: 22, fontWeight: "600", textAlign: "center" },
-  error: { borderWidth: 1, borderRadius: 10, padding: 10, gap: 2 },
-  empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, transform: [{ scaleY: -1 }] },
 });
