@@ -51,6 +51,12 @@ function randomVerifier(): string {
 
 const deviceLabel = () => Device.deviceName ?? Device.modelName ?? "karakuri アプリ";
 
+/** 保存してあるログイン。画面のない処理（ウィジェットなど）からも読む */
+export async function loadSession(): Promise<Session | undefined> {
+  const [server, token, tokenId] = await Promise.all([storage.get(KEY_SERVER), storage.get(KEY_TOKEN, { secure: true }), storage.get(KEY_TOKEN_ID)]);
+  return server && token ? { server, token, ...(tokenId ? { tokenId } : {}) } : undefined;
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [session, setSession] = useState<Session>();
@@ -58,9 +64,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void (async () => {
-      const [server, token, tokenId] = await Promise.all([storage.get(KEY_SERVER), storage.get(KEY_TOKEN, { secure: true }), storage.get(KEY_TOKEN_ID)]);
-      setLastServer(server);
-      if (server && token) setSession({ server, token, ...(tokenId ? { tokenId } : {}) });
+      setLastServer(await storage.get(KEY_SERVER));
+      setSession(await loadSession());
       setLoaded(true);
     })();
   }, []);

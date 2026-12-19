@@ -48,6 +48,25 @@
           "androidForegroundService": false
         }
       ],
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "Main",
+              "label": "karakuri",
+              "description": "メインの Bot と、決めることが残っているか",
+              "minWidth": "180dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 3,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ],
+      "./plugins/withQuickTile",
       "./plugins/withReleaseSigning"
     ],
     "experiments": {

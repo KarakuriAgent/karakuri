@@ -14,6 +14,7 @@ import { SessionProvider, useSession } from "../src/session";
 import { Toasts } from "../src/ui/Toasts";
 import { useTheme } from "../src/ui/theme";
 import { VoiceProvider } from "../src/voice/VoiceCall";
+import { WidgetSync } from "../src/widget/WidgetSync";
 
 function Gate() {
   const t = useTheme();
@@ -48,6 +49,7 @@ function Gate() {
             {stack}
             <PushHooks />
             <ShareWatcher />
+            <WidgetSync />
           </MenuProvider>
         </VoiceProvider>
       </AppProvider>

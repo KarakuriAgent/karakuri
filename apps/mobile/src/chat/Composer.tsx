@@ -1,6 +1,6 @@
 // 入力欄。画像の添付、送信、実行中の停止
 import { ArrowUp, Plus, Square } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import type { UserInput } from "@karakuri/client";
@@ -19,6 +19,7 @@ export function Composer({
   onAbort,
   onDraft,
   extra,
+  focusKey,
 }: {
   running: boolean;
   disabled?: boolean;
@@ -30,8 +31,16 @@ export function Composer({
   onDraft?(text: string): void;
   /** 入力欄の上に出すもの（モデルの切り替えなど） */
   extra?: React.ReactNode;
+  /** 変わるたびに入力欄にカーソルを置く（クイック設定のタイルから開いたとき） */
+  focusKey?: string;
 }) {
   const t = useTheme();
+  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (!focusKey) return;
+    const id = setTimeout(() => input.current?.focus(), 300);
+    return () => clearTimeout(id);
+  }, [focusKey]);
   const [text, setText] = useState("");
   const [images, setImages] = useState<Img[]>([]);
 
@@ -80,6 +89,7 @@ export function Composer({
           <Plus size={22} color={t.muted} />
         </Pressable>
         <TextInput
+          ref={input}
           value={text}
           onChangeText={setText}
           placeholder="メッセージ"

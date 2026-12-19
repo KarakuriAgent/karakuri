@@ -6,6 +6,7 @@ import { Check, Copy, KeyRound, LogOut, Send, Trash2 } from "lucide-react-native
 import type { ApiTokenView, PushDeviceView } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { disablePush, enablePush, savedDevice } from "../platform/push";
+import { clearWidget } from "../widget/WidgetSync";
 import { useSession } from "../session";
 import { Button, Card, Checkbox, confirmAsk, Field, H2, Hint, Input, mono, Rows, Select, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
@@ -264,6 +265,7 @@ export function GeneralTab() {
             if (await confirmAsk("この端末のトークンをサーバーから消します。もう一度使うときは、ログインし直してください。", { title: "ログアウトしますか", ok: "ログアウト", destructive: true })) {
               await disablePush(api).catch(() => {}); // 消せなくても、ログアウトは続ける
               await logout();
+              await clearWidget();
             }
           }}
         >

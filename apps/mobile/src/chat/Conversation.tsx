@@ -56,6 +56,8 @@ export interface ConversationProps {
   onAgent?(): void;
   /** 音声通話 */
   call?: CallProps;
+  /** 変わるたびに入力欄にカーソルを置く */
+  focusKey?: string;
 }
 
 export type ConversationAction = { label: string; icon: IconType; onPress(): void; danger?: boolean };
@@ -209,7 +211,7 @@ export function Conversation(p: ConversationProps) {
         />
       )}
       <View style={{ paddingBottom: insets.bottom }}>
-        <Composer running={p.running} restore={p.rejected} onSend={p.onSend} onAbort={p.onAbort} onDraft={p.onDraft} extra={p.composerExtra} />
+        <Composer running={p.running} restore={p.rejected} onSend={p.onSend} onAbort={p.onAbort} onDraft={p.onDraft} extra={p.composerExtra} focusKey={p.focusKey} />
       </View>
     </KeyboardAvoidingView>
   );

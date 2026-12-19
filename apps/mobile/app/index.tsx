@@ -1,4 +1,5 @@
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { useLocalSearchParams } from "expo-router";
 import { useApp } from "@karakuri/client/react";
 import { BotScreen } from "../src/screens/BotScreen";
 import { Button, Muted } from "../src/ui/parts";
@@ -10,13 +11,15 @@ export default function Home() {
   const t = useTheme();
   const menu = useMenu();
   const { loaded, settings, bots } = useApp();
+  // クイック設定のタイルは ?compose=<時刻> で開き、すぐ書けるようにする
+  const { compose } = useLocalSearchParams<{ compose?: string }>();
   if (!loaded) return <ActivityIndicator style={{ flex: 1 }} />;
   const main = bots.find((b) => b.id === settings.mainBotId);
-  if (main) return <BotScreen botId={main.id} />;
+  if (main) return <BotScreen botId={main.id} focusKey={compose} />;
   return (
     <View style={s.root}>
       <Text style={{ color: t.text, fontSize: 18, fontWeight: "600" }}>メインの Bot がまだありません</Text>
-      <Muted style={{ textAlign: "center" }}>今は Web の画面で作ってください。アプリの設定画面は、このあと足します。</Muted>
+      <Muted style={{ textAlign: "center" }}>設定の「エージェント」で Bot を作り、メインに選んでください。</Muted>
       <Button title="メニューを開く" onPress={menu.open} />
     </View>
   );

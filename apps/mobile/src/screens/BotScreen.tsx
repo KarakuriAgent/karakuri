@@ -14,7 +14,7 @@ import { SubscriptionsPanel, WATCH_TOOL } from "../bots/SubscriptionsPanel";
 import { AgentForm } from "../settings/AgentForm";
 import { confirmAsk } from "../ui/kit";
 
-export function BotScreen({ botId }: { botId: string }) {
+export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: string }) {
   const { api } = useClient();
   const { bots, models, settings, toolProviders, report } = useApp();
   const bot = bots.find((b) => b.id === botId);
@@ -65,6 +65,7 @@ export function BotScreen({ botId }: { botId: string }) {
     <>
     <Conversation
       call={call}
+      focusKey={focusKey}
       actions={actions}
       onAgent={bot ? () => setPanel("edit") : undefined}
       status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onPress: () => setPanel("jobs") } : undefined}
