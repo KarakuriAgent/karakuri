@@ -472,7 +472,7 @@ export function Conversation(p: ConversationProps) {
               <DraftView
                 draft={p.draft}
                 toolRunning={toolRunning}
-                voice={inCall || Boolean([...p.messages].reverse().find((m) => m.role === "user")?.meta.voice)}
+                voice={inCall || Boolean(p.messages.findLast((m) => m.role === "user")?.meta.voice)}
               />
             )}
             {p.tail}

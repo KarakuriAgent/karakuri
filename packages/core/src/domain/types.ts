@@ -629,6 +629,9 @@ export type MessageAuthor =
   /** 外部チャット窓口（プラグイン）から届いたメッセージ */
   | { type: "channel"; pluginId: string; channelId: string; senderId: string; senderName?: string; name: string };
 
+/** 音声通話の決まりの種類。irodori-v5 は Irodori-TTS v5 の表現タグ規約を足したもの */
+export type VoiceGuideKind = "basic" | "irodori-v5";
+
 export interface ChatMessage {
   id: string;
   sessionId: string;
@@ -645,6 +648,8 @@ export interface ChatMessage {
     error?: string;
     /** 音声通話モードでのユーザー発言か */
     voice?: boolean;
+    /** 通話の最初の発言に添えた音声通話の決まり（モデルに渡すとき <voice-guide> として描き直す） */
+    voiceGuide?: VoiceGuideKind;
     /** 画面タイムライン表示用の通話開始・終了レコード（モデルや記憶には渡さない） */
     call?: { event: "started" } | { event: "ended"; durationSeconds: number };
   };

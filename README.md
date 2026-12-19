@@ -65,6 +65,11 @@
 - 付属のスクリプトは、コマンド実行と同じ守りの中で動きます
 - 外部プラグインで、道具・通知先・外部イベント／チャット窓口・独自の API や画面を足せます。画面から ZIP か Git で入れると、その場で動きます（[使い方](docs/setup.md#外部プラグインを入れる)・[設計](docs/plugins.md)）
 
+### 音声通話
+
+- 手元の `speech.cpp` につなぎ、Bot と声で話せます。話している途中に割り込んだり、考え中に言い足したりできます。「おやすみ」などで会話を締めると、通話も自動で終わります
+- 読み上げに Irodori-TTS v5 を使うと、Bot が息づかいや話し方のタグを付けて、抑揚のある声で話します。タグは画面と字幕には出ません（[設計](docs/voice.md)）
+
 ### ローカルモデル・クラウドモデルの両対応
 
 - 手元のマシンで動くローカルモデル（omlx、ollama など）と、Anthropic などのクラウドモデルを組み合わせて使えます
@@ -158,4 +163,5 @@ pnpm start
 - [docs/schedule.md](docs/schedule.md) — 定期実行とリマインドの設計
 - [docs/notifications.md](docs/notifications.md) — スマホへの通知の設計
 - [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（道具・リソース・定型文・OAuth・途中の質問・変更の見張り・長い処理・スキルの取り込み・画面）
+- [docs/voice.md](docs/voice.md) — 音声通話（speech.cpp 連携・割り込み・自動終話・Irodori v5 の表現タグ）の設計
 - [docs/plugins.md](docs/plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・保存・HTTP API・Web 画面）

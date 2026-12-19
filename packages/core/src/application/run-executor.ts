@@ -1,8 +1,8 @@
 import { invalid, notFound } from "../domain/errors.js";
-import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type UserInput } from "../domain/types.js";
+import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type UserInput, type VoiceGuideKind } from "../domain/types.js";
 import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores, ToolResultMeta, TurnRecall } from "../ports/index.js";
 import { visibleHistory } from "./context-window.js";
-import { buildMessageFormatGuide, defaultTimezone, forModel, renderMessage } from "./message-format.js";
+import { defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage, voiceGuideText } from "./message-format.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
 import type { AgentSpecBuilder, SpecExtras } from "./spec-builder.js";
 
@@ -16,8 +16,8 @@ export interface RunExecutorDeps {
   logger: Logger;
   /** 長期記憶。ユーザーの発言に過去の記録を添える */
   recall?: TurnRecall;
-  /** 現在の音声合成モデルが Irodori-TTS v5 かどうかを返す（mode="voice" のタグ規約切替用） */
-  isIrodoriV5Voice?: () => Promise<boolean>;
+  /** 通話中の発言に添える音声通話の決まりの種類。通話の開始時に決まったものを返す。省略時は basic */
+  voiceGuideKind?: () => VoiceGuideKind;
 }
 
 /** 記録を探すのを待つ上限。超えたら添えずに始める（返信を待たせない） */
@@ -84,6 +84,8 @@ export interface PreparedRun {
   /** 切り詰めた後の会話（保存されたままの形） */
   history: ChatMessage[];
   timezone: string;
+  /** 最後の通話開始より後で、history にもう添えてある音声通話の決まり */
+  voiceGuides: VoiceGuideKind[];
 }
 
 export interface RunStartRequest {
@@ -123,19 +125,16 @@ export class RunExecutor {
     const { stores, specBuilder } = this.d;
     const session = await stores.sessions.get(req.sessionId);
     if (!session) throw notFound("session", req.sessionId);
-    const [extras, irodoriV5] = await Promise.all([
-      req.extras?.(),
-      this.d.isIrodoriV5Voice ? this.d.isIrodoriV5Voice().catch(() => false) : Promise.resolve(false),
-    ]);
+    const extras = await req.extras?.();
     const spec = await specBuilder.resolve(req.agent, session.id, {
       ...extras,
       override: req.override ?? extras?.override,
       fallbackMissingOverrideModel: req.fallbackMissingOverrideModel ?? extras?.fallbackMissingOverrideModel,
-      prompt: [buildMessageFormatGuide({ irodoriV5 }), extras?.prompt].filter(Boolean).join("\n\n"),
+      prompt: [MESSAGE_FORMAT_GUIDE, extras?.prompt].filter(Boolean).join("\n\n"),
     });
     const all = await stores.messages.listBySession(session.id);
     const history = visibleHistory(excludeRunId ? all.filter((m) => m.meta.runId !== excludeRunId) : all, session.context);
-    return { session, spec, history, timezone: await this.timezone() };
+    return { session, spec, history, timezone: await this.timezone(), voiceGuides: guidesInCall(all, history) };
   }
 
   /** 実行中の会話に追加する。できなければ false */
@@ -160,7 +159,10 @@ export class RunExecutor {
       if (input.images?.length && !prepared.spec.model.input.includes("image")) {
         throw invalid(`モデル '${prepared.spec.model.name ?? prepared.spec.model.modelId}' は画像入力に対応していません`);
       }
-      const userMessage = { ...this.userMessage(sessionId, runId, input, req.author, req.receivedAt, req.voice), ...(recall ? { recall } : {}) };
+      // 音声通話の決まりは、通話の最初の発言にだけ添える（切り詰めで見えなくなっていたら添え直す）
+      const guideKind = req.voice ? (this.d.voiceGuideKind?.() ?? "basic") : undefined;
+      const voiceGuide = guideKind && !prepared.voiceGuides.includes(guideKind) ? guideKind : undefined;
+      const userMessage = { ...this.userMessage(sessionId, runId, input, req.author, req.receivedAt, req.voice, voiceGuide), ...(recall ? { recall } : {}) };
       await stores.messages.append([userMessage]);
       await stores.sessions.patch(sessionId, {
         ...(session.kind === "chat" && !session.title ? { title: input.text.slice(0, 40) } : {}),
@@ -209,7 +211,7 @@ export class RunExecutor {
     }
   }
 
-  private userMessage(sessionId: string, runId: string, input: UserInput, author?: MessageAuthor, receivedAt?: string, voice?: boolean): ChatMessage {
+  private userMessage(sessionId: string, runId: string, input: UserInput, author?: MessageAuthor, receivedAt?: string, voice?: boolean, voiceGuide?: VoiceGuideKind): ChatMessage {
     const now = this.d.clock.now().toISOString();
     return {
       id: this.d.ids.next("msg"),
@@ -217,7 +219,7 @@ export class RunExecutor {
       role: "user",
       ...(author ? { author } : {}),
       parts: [{ type: "text", text: input.text }, ...(input.images ?? []).map((i) => ({ type: "image" as const, ...i }))],
-      meta: { runId, ...(voice ? { voice: true } : {}) },
+      meta: { runId, ...(voice ? { voice: true } : {}), ...(voiceGuide ? { voiceGuide } : {}) },
       createdAt: now,
       receivedAt: receivedAt ?? now,
     };
@@ -228,7 +230,8 @@ export class RunExecutor {
     const { runs, engine } = this.d;
     const sessionId = prepared.session.id;
     let p = prepared;
-    const inputForFit = userMessage.recall ? `${userMessage.recall}\n${req.input.text}` : req.input.text;
+    const voiceGuide = userMessage.meta.voiceGuide;
+    const inputForFit = [voiceGuide && voiceGuideText(voiceGuide), userMessage.recall, req.input.text].filter(Boolean).join("\n");
     if (req.fit?.needed(p, inputForFit)) {
       const ac = new AbortController();
       runs.attach(runId, { abort: () => ac.abort() });
@@ -238,7 +241,7 @@ export class RunExecutor {
       if (ac.signal.aborted) return undefined;
     }
     const history = req.sliceHistory ? req.sliceHistory(p, inputForFit) : p.history;
-    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}), ...(req.voice ? { voice: true } : {}) }, p.timezone);
+    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}), ...(req.voice ? { voice: true } : {}), ...(voiceGuide ? { voiceGuide } : {}) }, p.timezone);
     const handle = engine.start({ runId, sessionId, spec: p.spec, history: history.map((m) => forModel(m, p.timezone, !req.fromOutsider)), input: { ...req.input, text } });
     runs.attach(runId, handle);
     return { handle, spec: p.spec };
@@ -319,4 +322,16 @@ export class RunExecutor {
     await stores.sessions.patch(sessionId, { updatedAt: clock.now().toISOString() });
     return { messages: saved, events };
   }
+}
+
+/** 最後の通話開始より後のメッセージのうち、モデルに見えている履歴に添えてある音声通話の決まり */
+function guidesInCall(all: ChatMessage[], visible: ChatMessage[]): VoiceGuideKind[] {
+  const ids = new Set(visible.map((m) => m.id));
+  const out: VoiceGuideKind[] = [];
+  for (let i = all.length - 1; i >= 0; i--) {
+    const m = all[i]!;
+    if (m.meta.call?.event === "started") break;
+    if (m.meta.voiceGuide && ids.has(m.id)) out.push(m.meta.voiceGuide);
+  }
+  return out;
 }

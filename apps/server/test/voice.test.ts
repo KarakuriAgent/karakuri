@@ -413,7 +413,7 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
     expect(voiceAssistantMsgs.length).toBe(2);
   });
 
-  it("includes Irodori v5 tagging guide only when Irodori v5 is selected, carries tags across segments, and strips tags from subtitles", async () => {
+  it("attaches the voice guide to the first message of each call (Irodori v5 rules only with Irodori v5), keeps the system prompt fixed, carries tags across segments, and strips tags from subtitles", async () => {
     const stores = createMemoryStores();
     const authSessions = new MemoryAuthSessionStore();
     const speech = new FakeSpeechBackend();
@@ -468,18 +468,36 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
     const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts?: unknown) => any }).WebSocket;
 
     const seenSystemPrompts: string[] = [];
+    const seenUserTexts: string[][] = [];
+    const record = (ctx: { systemPrompt?: string; messages: Array<{ role: string; content: unknown }> }) => {
+      seenSystemPrompts.push(ctx.systemPrompt ?? "");
+      seenUserTexts.push(
+        ctx.messages
+          .filter((m) => m.role === "user")
+          .map((m) =>
+            typeof m.content === "string"
+              ? m.content
+              : (m.content as Array<{ type: string; text?: string }>).map((c) => (c.type === "text" ? (c.text ?? "") : "")).join(""),
+          ),
+      );
+    };
     faux.setResponses([
       // Turn 1: Irodori v5 active -> tagged multi-sentence output with <soft> spanning two sentences
       (ctx) => {
-        seenSystemPrompts.push(ctx.systemPrompt ?? "");
+        record(ctx);
         return fauxAssistantMessage(
           "<soft>[gentle, breathy]おかえりなさい。[soft breathy sigh]今日も一日、お疲れさま。</soft>",
         );
       },
+      // Turn 2: same call -> no guide attached again
+      (ctx) => {
+        record(ctx);
+        return fauxAssistantMessage("[calm, conversational]うん、聞いてるよ。");
+      },
       // Turn 2: Non-Irodori v5 (Qwen3-TTS) active -> prompt must NOT include Irodori v5 guide, stray tags stripped
       (ctx) => {
-        seenSystemPrompts.push(ctx.systemPrompt ?? "");
-        return fauxAssistantMessage("[gentle, breathy]<soft>普通の音声モデルです。</soft>");
+        record(ctx);
+        return fauxAssistantMessage("[gentle, breathy]<soft>普通の音声モデルです。[OK] です。</soft>");
       },
     ]);
 
@@ -502,8 +520,13 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
       speech.events!.onTranscript("ただいま", true);
       await vi.waitFor(() => expect(ev1.filter((e) => e.type === "tts.segment_end").length).toBe(2));
 
-      // Prompt has Irodori v5 guide
-      expect(seenSystemPrompts[0]).toContain("Irodori-TTS v5");
+      // The guide rides on the first voice message, not on the system prompt
+      expect(seenSystemPrompts[0]).not.toContain("Irodori-TTS v5");
+      expect(seenSystemPrompts[0]).not.toContain("END_SESSION");
+      const firstUser = seenUserTexts[0]!.at(-1)!;
+      expect(firstUser).toContain("<voice-guide>");
+      expect(firstUser).toContain("[[END_SESSION]]");
+      expect(firstUser).toContain("Irodori-TTS v5");
       // TTS received balanced tags with <soft> and [gentle, breathy] carried over cleanly
       expect(speech.synthesizedTexts).toEqual([
         "<soft>[gentle, breathy]おかえりなさい。</soft>",
@@ -514,6 +537,13 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
         .filter((e): e is Extract<VoiceServerEvent, { type: "tts.segment_start" }> => e.type === "tts.segment_start")
         .map((e) => e.text);
       expect(subtitles1).toEqual(["おかえりなさい。", "今日も一日、お疲れさま。"]);
+
+      // Second message in the same call: no guide, and the earlier message is rendered identically (cache stays warm)
+      speech.events!.onTranscript("聞いてる？", true);
+      await vi.waitFor(() => expect(ev1.filter((e) => e.type === "tts.segment_end").length).toBe(3));
+      expect(seenSystemPrompts[1]).toBe(seenSystemPrompts[0]);
+      expect(seenUserTexts[1]!.at(-1)).not.toContain("<voice-guide>");
+      expect(seenUserTexts[1]!.at(-2)).toBe(firstUser);
 
       ws1.send(JSON.stringify({ type: "session.stop" }));
       await vi.waitFor(() => expect(c.voice.hasActiveSession()).toBe(false));
@@ -542,12 +572,17 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
       await vi.waitFor(() => expect(ev2.some((e) => e.type === "session.ready")).toBe(true));
 
       speech.events!.onTranscript("テスト", true);
-      await vi.waitFor(() => expect(ev2.filter((e) => e.type === "tts.segment_end").length).toBe(1));
+      await vi.waitFor(() => expect(ev2.filter((e) => e.type === "tts.segment_end").length).toBe(2));
 
-      // Prompt must NOT contain Irodori v5 guide when non-Irodori v5 model is loaded
-      expect(seenSystemPrompts[1]).not.toContain("Irodori-TTS v5");
-      // Stray tags must be stripped before sending to non-Irodori TTS
-      expect(speech.synthesizedTexts).toEqual(["普通の音声モデルです。"]);
+      // New call: the basic guide is attached again, without the Irodori v5 rules. The system prompt never changes
+      expect(seenSystemPrompts[2]).toBe(seenSystemPrompts[0]);
+      const callTwoUser = seenUserTexts[2]!.at(-1)!;
+      expect(callTwoUser).toContain("<voice-guide>");
+      expect(callTwoUser).toContain("[[END_SESSION]]");
+      expect(callTwoUser).not.toContain("Irodori-TTS v5");
+      expect(seenUserTexts[2]![0]).toBe(seenUserTexts[0]!.at(-1));
+      // Stray (lowercase) tags are stripped before non-Irodori TTS; ordinary bracketed text like [OK] is kept
+      expect(speech.synthesizedTexts).toEqual(["普通の音声モデルです。", "[OK] です。"]);
 
       ws2.send(JSON.stringify({ type: "session.stop" }));
       await vi.waitFor(() => expect(c.voice.hasActiveSession()).toBe(false));

@@ -25,6 +25,7 @@ const OUTER_SCOPES = new Set<IrodoriScopedTag>(["soft", "whisper"]);
 const SCOPED_TAG_RE = /<(\/?)(soft|whisper|slow|fast|forceful|emphasis|stress)>/gi;
 const ANY_XML_TAG_RE = /<\/?([a-zA-Z][a-zA-Z0-9_-]*)\s*\/?>/g;
 const FREE_FORM_TAG_RE = /\[([a-zA-Z][a-zA-Z0-9 ,'-]{1,80})\](?!\()/g;
+const LOWERCASE_FREE_FORM_TAG_RE = /\[([a-z][a-zA-Z0-9 ,'-]{1,80})\](?!\()/g;
 
 /**
  * 音声イベント（息継ぎ・間・笑い声など）を示すタグ語彙。
@@ -68,11 +69,12 @@ export function isIrodoriV5Probe(probe?: Pick<SpeechProbeResult, "connected" | "
 /**
  * 画面表示・字幕向けに Irodori-TTS v5 のタグ（`[...]` と 7 種の `<tag>...</tag>`）を除去する。
  * Markdown のリンク `[text](url)` や日本語括弧 `[重要]` は触らない。
+ * lowercaseOnly のときは、英小文字で始まる `[...]` だけをタグとみなす（`[OK]` `[Ctrl]` のような普通の文字を残す）。
  */
-export function stripIrodoriTags(text: string, opts?: { stripTrailingIncomplete?: boolean }): string {
+export function stripIrodoriTags(text: string, opts?: { stripTrailingIncomplete?: boolean; lowercaseOnly?: boolean }): string {
   let out = text
     .replace(SCOPED_TAG_RE, "")
-    .replace(FREE_FORM_TAG_RE, "");
+    .replace(opts?.lowercaseOnly ? LOWERCASE_FREE_FORM_TAG_RE : FREE_FORM_TAG_RE, "");
 
   if (opts?.stripTrailingIncomplete) {
     // ストリーミング途中の開きかけ `[gentle, br` や `<soft` / `</whisper` をちらつかせない

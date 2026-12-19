@@ -2,6 +2,7 @@ import { Fragment, memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2, Mic, Phone, PhoneOff } from "lucide-react";
+import { stripIrodoriTags } from "@karakuri/core/irodori-tags";
 import type { ChatMessage, ModelConfig } from "../lib/api";
 import { thinkingLabel } from "../lib/thinking";
 import { AgentMessage, EventMessage, SentToAgent } from "../bots/AgentCards";
@@ -65,19 +66,11 @@ function CopyButton({ text }: { text: string }) {
 }
 
 const END_SESSION_TAG_RE = /\[\[?\s*END_SESSION\s*\]?\]/gi;
-const IRODORI_SCOPED_TAG_RE = /<\/?(?:soft|whisper|slow|fast|forceful|emphasis|stress)>/gi;
-const IRODORI_FREE_FORM_TAG_RE = /\[[a-zA-Z][a-zA-Z0-9 ,'-]{1,80}\](?!\()/g;
-const IRODORI_INCOMPLETE_TAG_RE =
-  /(?:\[[a-zA-Z][a-zA-Z0-9 ,'-]{0,80}|<\/?(?:s(?:o(?:f(?:t)?)?|l(?:o(?:w)?)?|t(?:r(?:e(?:s(?:s)?)?)?)?)?|w(?:h(?:i(?:s(?:p(?:e(?:r)?)?)?)?)?)?|f(?:a(?:s(?:t)?)?|o(?:r(?:c(?:e(?:f(?:u(?:l)?)?)?)?)?)?)?|e(?:m(?:p(?:h(?:a(?:s(?:i(?:s)?)?)?)?)?)?)?)?)$/i;
 
+/** 音声の返答は、読み上げ用の表現タグを画面に出さない（英小文字で始まるものだけ。`[OK]` などは残す） */
 const stripVoiceTags = (text: string, voice = false, streaming = false) => {
-  let out = text.replace(END_SESSION_TAG_RE, "");
-  if (voice) {
-    out = out.replace(IRODORI_SCOPED_TAG_RE, "").replace(IRODORI_FREE_FORM_TAG_RE, "");
-    if (streaming) out = out.replace(IRODORI_INCOMPLETE_TAG_RE, "");
-    out = out.replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/gm, "").replace(/[ \t]+([。、！？!?])/g, "$1");
-  }
-  return out.trimEnd();
+  const out = text.replace(END_SESSION_TAG_RE, "");
+  return voice ? stripIrodoriTags(out, { lowercaseOnly: true, stripTrailingIncomplete: streaming }) : out.trimEnd();
 };
 const textOf = (parts: Part[]) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n");
 

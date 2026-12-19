@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./types": "./src/domain/types.ts",
-    "./ports": "./src/ports/index.ts"
+    "./ports": "./src/ports/index.ts",
+    "./irodori-tags": "./src/application/irodori-tags.ts"
   },
   "dependencies": {
     "croner": "11.1.0",

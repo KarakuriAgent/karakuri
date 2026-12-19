@@ -228,7 +228,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     specBuilder,
     recall: o.turnRecall ?? longTerm.turn,
     // voice はこの後で作る（遅延評価）
-    isIrodoriV5Voice: () => voice.isIrodoriV5Active(),
+    voiceGuideKind: () => voice.voiceGuideKind(),
   });
   const memory = new MemoryService({ ...common, engine, hub });
   const chat = new ChatService({ ...common, executor, hub });

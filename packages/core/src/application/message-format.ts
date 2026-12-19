@@ -1,40 +1,44 @@
 // モデルに渡すメッセージの形式。タグへの変換はこのファイルだけで行う。
 // 同じデータからは必ず同じ文字列を作ること（変わると、そこから後ろのプロンプトキャッシュが無効になる）。
-import type { ChatMessage, MessageAuthor } from "../domain/types.js";
+import type { ChatMessage, MessageAuthor, VoiceGuideKind } from "../domain/types.js";
 
 export const defaultTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-const BASE_MESSAGE_FORMAT_LINES = [
+export const MESSAGE_FORMAT_GUIDE = [
   "# メッセージの形式",
   "届くメッセージは <message> で囲まれています。from は送信者の種類（user はユーザー、bot はほかの Bot）、at は受信日時です。",
-  'mode="voice" が付いたメッセージは音声通話での発言です。耳で聞いてすぐ分かるよう、前置き・長文の列挙・Markdown 記号や URL の読み上げは省き、結論と要点だけを短く自然な話し言葉（原則 1〜3 文程度）で返答してください。詳しく聞かれたときだけ詳しく答えてください。',
-  'mode="voice" でユーザーが通話を終える意図（「終わり」「もう大丈夫」「通話終了」「ありがとう、バイバイ」「おやすみ」など）を示したときは、短い締めの返答の末尾に必ず [[END_SESSION]] を付けてください。会話を続けるときは絶対に付けないでください。',
   "返答は本文だけを書き、<message> は付けないでください。",
+].join("\n");
+
+/**
+ * 音声通話の決まり。システムプロンプトには入れず、通話の最初の発言の前に <voice-guide> として添える
+ * （文字のチャットに入れない・先頭を変えないため）。どれを添えたかはメッセージに保存し、毎回同じ文字列で描き直す。
+ */
+const VOICE_GUIDE_BASIC = [
+  'ここからは音声通話です。mode="voice" が付いたメッセージは音声での発言です。耳で聞いてすぐ分かるよう、前置き・長文の列挙・Markdown 記号や URL の読み上げは省き、結論と要点だけを短く自然な話し言葉（原則 1〜3 文程度）で返答してください。詳しく聞かれたときだけ詳しく答えてください。',
+  "ユーザーが通話を終える意図（「終わり」「もう大丈夫」「通話終了」「ありがとう、バイバイ」「おやすみ」など）を示したときは、短い締めの返答の末尾に必ず [[END_SESSION]] を付けてください。会話を続けるときは絶対に付けないでください。",
 ];
 
 /**
- * Irodori-TTS v5 が音声合成モデルとして選ばれているときだけ mode="voice" に適用する表現タグ規約。
+ * Irodori-TTS v5 で読み上げるときに足す表現タグの規約。
  * 参考: https://github.com/Aratako/Irodori-TTS/tree/main/skills/irodori-tts
  */
-export const IRODORI_V5_VOICE_TAG_GUIDE = [
-  '## 音声読み上げ用タグ（mode="voice" かつ Irodori-TTS v5 利用時のみ）',
-  'mode="voice" の返答は Irodori-TTS v5 で読み上げられます。タグなしの文章は平坦になりやすいため、通常チャットには付けず、mode="voice" の返答にだけ次の規則で表現タグを付けてください（タグ自体は読み上げられません）。',
+const VOICE_GUIDE_IRODORI_V5 = [
+  'mode="voice" の返答は Irodori-TTS v5 で読み上げられます。タグなしの文章は平坦になりやすいため、mode="voice" の返答にだけ次の規則で表現タグを付けてください（タグ自体は読み上げられません）。',
   "- 自由形式タグ `[...]` は必ず英語小文字で短く書きます：",
   "  - **話し方タグ（delivery tag）**：返答の先頭に 1 つ（感情やトーンが大きく切り替わる場所だけ追加）。2〜3 語をカンマまたは and で繋ぎます。例：`[calm, conversational]` `[relaxed, conversational]` `[friendly, conversational]` `[amused, smiling tone]` `[thoughtful, conversational]` `[cheerful, animated]` `[cheerful and enthusiastic]` `[gentle, reassuring]` `[gentle, breathy]` `[playful, teasing]` `[shy, breathy]` `[curious, animated]` `[serious, composed]` `[hesitant, breathy]`",
   "  - **音声イベントタグ（event tag）**：文頭・文末または `、` `…` `。` `!` `?` の直後にだけ置きます（語の途中には置かない）。例：`[pause]` `[brief pause]` `[soft inhalation]` `[audible breath]` `[soft exhale]` `[breathy sigh]` `[soft breathy giggle]` `[light breathy chuckle]` `[breathy chuckle]` `[sharp gasp]` `[laughing]`（笑い声などは `[soft breathy giggle]ふふっ、` のように仮名と併用すると自然です）",
   "- **スコープタグ（必ず閉じタグを対にする）**：使えるのは次の 7 種のみです：`<soft>`（静かで優しい声、囁きではない）、`<whisper>`（囁き）、`<slow>`、`<fast>`、`<forceful>`、`<emphasis>`（強調する 1 語〜短い句）、`<stress>`。",
   "- 並び順：`<soft>` / `<whisper>` で全体を包むときは話し方タグを内側に、先頭の息・笑い声は外側に置きます（例：`[soft breathy exhale]<soft>[gentle, breathy]おかえりなさい。</soft>`）。`<forceful>` / `<fast>` / `<slow>` は話し方タグの後ろに置きます（例：`[cheerful, energetic]<fast>すぐ確認するね！</fast>`）。",
   "- 分量と禁止事項：通常の会話・説明は控えめ（話し方タグ 0〜1 個＋必要なら間や息 0〜1 個）、感情豊かな返答は話し方タグ 1 個＋イベントやスコープタグを 1〜2 個程度にとどめ、過剰に詰め込まないでください。日本語タグ（`[笑い]`）、ト書き（`(笑)` `*sigh*`）、7 種以外の `<...>`（`<angry>` `<happy>` 等）、SSML、絵文字による演技指定、声質説明（`[young woman]`）は禁止です。終話時の `[[END_SESSION]]` は最も末尾に置きます。",
-].join("\n");
+];
 
-export const MESSAGE_FORMAT_GUIDE = BASE_MESSAGE_FORMAT_LINES.join("\n");
-
-export function buildMessageFormatGuide(opts?: { irodoriV5?: boolean }): string {
-  return opts?.irodoriV5 ? `${MESSAGE_FORMAT_GUIDE}\n\n${IRODORI_V5_VOICE_TAG_GUIDE}` : MESSAGE_FORMAT_GUIDE;
+export function voiceGuideText(kind: VoiceGuideKind): string {
+  return (kind === "irodori-v5" ? [...VOICE_GUIDE_BASIC, ...VOICE_GUIDE_IRODORI_V5] : VOICE_GUIDE_BASIC).join("\n");
 }
 
 /** ブロックとして使うタグ名。本文に現れたら無害化する */
-const BLOCK_TAGS = ["message", "recall"];
+const BLOCK_TAGS = ["message", "recall", "voice-guide"];
 const BLOCK_TAG_RE = new RegExp(`<(?=\\s*/?\\s*(?:${BLOCK_TAGS.join("|")})(?![\\w-]))`, "gi");
 
 const escapeBody = (s: string) => s.replace(BLOCK_TAG_RE, "&lt;");
@@ -67,7 +71,7 @@ export function formatTimestamp(iso: string, timezone: string): string {
 }
 
 /** 値のない属性は書かない（後から属性を足しても、過去のメッセージの文字列を変えないため） */
-export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string; recall?: string; voice?: boolean }, timezone: string): string {
+export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string; recall?: string; voice?: boolean; voiceGuide?: VoiceGuideKind }, timezone: string): string {
   const a = m.author?.type === "agent" ? m.author : undefined;
   const e = m.author?.type === "event" ? m.author : undefined;
   const ch = m.author?.type === "channel" ? m.author : undefined;
@@ -82,7 +86,9 @@ export function renderMessage(m: { text: string; author?: MessageAuthor; receive
   const head = attrs.flatMap(([k, v]) => (v === undefined ? [] : [`${k}="${escapeAttr(v)}"`])).join(" ");
   const message = `<message ${head}>\n${escapeBody(m.text)}\n</message>`;
   // 添えた記録は、メッセージの前に置く。記録の中からメッセージや記録を装えないよう、本文と同じく無害化する
-  return m.recall ? `<recall>\n${escapeBody(m.recall)}\n</recall>\n${message}` : message;
+  const withRecall = m.recall ? `<recall>\n${escapeBody(m.recall)}\n</recall>\n${message}` : message;
+  // 音声通話の決まりは、さらにその前に置く（中身はこちらで書いた固定の文）
+  return m.voiceGuide ? `<voice-guide>\n${voiceGuideText(m.voiceGuide)}\n</voice-guide>\n${withRecall}` : withRecall;
 }
 
 /**
@@ -105,6 +111,7 @@ export function forModel(m: ChatMessage, timezone: string, withRecall = true): C
                 receivedAt: m.receivedAt ?? m.createdAt,
                 ...(recall ? { recall } : {}),
                 ...(m.meta.voice ? { voice: true } : {}),
+                ...(m.meta.voiceGuide ? { voiceGuide: m.meta.voiceGuide } : {}),
               },
               timezone,
             ),
