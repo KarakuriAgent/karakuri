@@ -4,6 +4,7 @@ import { Brain, CalendarClock, Eye, Pencil, RotateCcw, SquareTerminal } from "lu
 import { resolveEffectiveModel, type ModelOverride } from "@karakuri/client";
 import { useApp, useBotChat, useClient, useVisible } from "@karakuri/client/react";
 import { Conversation } from "../chat/Conversation";
+import { useCall } from "../voice/VoiceCall";
 import { ModelPicker } from "../chat/ModelPicker";
 import type { ConversationAction } from "../chat/Conversation";
 import { JobsPanel, useJobs } from "../bots/JobsPanel";
@@ -55,9 +56,15 @@ export function BotScreen({ botId }: { botId: string }) {
       ]
     : [];
 
+  const call = useCall(
+    { kind: "bot", botId },
+    { available: !!bot, override: override && !effective.missingModelId ? override : undefined, sent: chat.pending.map((i) => i.text.trim()) },
+  );
+
   return (
     <>
     <Conversation
+      call={call}
       actions={actions}
       onAgent={bot ? () => setPanel("edit") : undefined}
       status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onPress: () => setPanel("jobs") } : undefined}

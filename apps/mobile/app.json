@@ -38,6 +38,16 @@
           "disableIOS": true
         }
       ],
+      [
+        "react-native-audio-api",
+        {
+          "androidPermissions": [
+            "android.permission.RECORD_AUDIO",
+            "android.permission.MODIFY_AUDIO_SETTINGS"
+          ],
+          "androidForegroundService": false
+        }
+      ],
       "./plugins/withReleaseSigning"
     ],
     "experiments": {

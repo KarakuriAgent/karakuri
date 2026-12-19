@@ -13,6 +13,7 @@ import { touched } from "../src/platform/presence";
 import { SessionProvider, useSession } from "../src/session";
 import { Toasts } from "../src/ui/Toasts";
 import { useTheme } from "../src/ui/theme";
+import { VoiceProvider } from "../src/voice/VoiceCall";
 
 function Gate() {
   const t = useTheme();
@@ -42,11 +43,13 @@ function Gate() {
   return (
     <ClientProvider client={client}>
       <AppProvider>
-        <MenuProvider>
-          {stack}
-          <PushHooks />
-          <ShareWatcher />
-        </MenuProvider>
+        <VoiceProvider>
+          <MenuProvider>
+            {stack}
+            <PushHooks />
+            <ShareWatcher />
+          </MenuProvider>
+        </VoiceProvider>
       </AppProvider>
     </ClientProvider>
   );

@@ -5,6 +5,7 @@ import type { ModelOverride, UserInput } from "@karakuri/client";
 import { pendingSends, useApp, useChat, useClient } from "@karakuri/client/react";
 import { Conversation } from "../chat/Conversation";
 import { ModelPicker } from "../chat/ModelPicker";
+import { useCall } from "../voice/VoiceCall";
 
 export function ChatScreen({ sessionId }: { sessionId?: string }) {
   const { api } = useClient();
@@ -27,6 +28,24 @@ export function ChatScreen({ sessionId }: { sessionId?: string }) {
     }
   };
 
+  // 通話は会話につなぐので、まだなければ先に作る
+  const call = useCall(sessionId ? { kind: "chat", sessionId } : undefined, {
+    available: !!agent,
+    override,
+    sent: chat.messages.filter((m) => m.role === "user").slice(-1).flatMap((m) => m.parts.flatMap((pt) => (pt.type === "text" ? [pt.text.trim()] : []))),
+    start: async () => {
+      try {
+        const created = await api.createSession(draftOverride ? { override: draftOverride } : {});
+        await reloadSessions().catch(() => {});
+        router.replace(`/c/${created.id}` as never);
+        return { kind: "chat", sessionId: created.id };
+      } catch (e) {
+        report(e);
+        return undefined;
+      }
+    },
+  });
+
   const changeOverride = async (o: ModelOverride | undefined) => {
     if (!sessionId) return setDraftOverride(o);
     try {
@@ -39,6 +58,7 @@ export function ChatScreen({ sessionId }: { sessionId?: string }) {
 
   return (
     <Conversation
+      call={call}
       owns={(x) => !!sessionId && x.sessionId === sessionId}
       agent={agent}
       title={session?.title ?? "新しいチャット"}

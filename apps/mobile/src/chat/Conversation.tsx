@@ -14,6 +14,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { DraftView, MessageView } from "./MessageView";
 import { QuestionCard } from "./QuestionCard";
+import { CallBar, CallButton, type CallProps } from "../voice/VoiceCall";
 
 type Item =
   | { kind: "message"; message: ChatMessage }
@@ -53,6 +54,8 @@ export interface ConversationProps {
   status?: { label: string; onPress(): void };
   /** 名前とアイコンを押したとき（Bot の編集） */
   onAgent?(): void;
+  /** 音声通話 */
+  call?: CallProps;
 }
 
 export type ConversationAction = { label: string; icon: IconType; onPress(): void; danger?: boolean };
@@ -175,8 +178,10 @@ export function Conversation(p: ConversationProps) {
           </Text>
         </Pressable>
         {p.running ? <ActivityIndicator size="small" /> : null}
+        {p.call ? <CallButton call={p.call} /> : null}
         {p.actions?.length ? <Actions items={p.actions} /> : null}
       </View>
+      {p.call ? <CallBar call={p.call} /> : null}
       {p.notice ? <Muted style={s.notice}>{p.notice}</Muted> : null}
       {p.status ? (
         <Pressable onPress={p.status.onPress} style={[s.status, { backgroundColor: t.tones.blue.bg }]}>

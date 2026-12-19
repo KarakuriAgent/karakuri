@@ -74,9 +74,9 @@ apps/mobile ┘
 | `lib/router.ts` の `parseRoute` | `client/src/routes.ts` | URL の決まりだけを共有する。画面の切り替えはそれぞれで |
 | `lib/push.ts` | Web に残す | 共有するのは、通知の登録のポートの形だけ |
 | `lib/plugin-bridge.ts`・`components/PluginFrame.tsx` と MCP Apps のやりとり | `client/src/plugin-bridge.ts`（済み。MCP Apps は `@modelcontextprotocol/ext-apps` の AppBridge をそのまま使う） | 画面とのメッセージの決まりだけを移す。iframe と WebView の送り口・受け口は、それぞれに残す |
-| `chat/useVoiceCall.ts` | `client/src/react/useVoiceCall.ts` | 音声の取り込みと再生、WebSocket の作り方をポートに替える |
+| `chat/useVoiceCall.ts` | `client/src/react/useVoiceCall.ts`（済み） | 音声の取り込みと再生、WebSocket の作り方をポート（`VoiceAudio`）に替える |
 
-ブリッジと `useVoiceCall` は段階 3 で移す。それ以外は移し済み。Web の側では、ポートの実装を `apps/web/src/platform/` に置き、`lib/api.ts` は `createApi` に Web の通信と認証を渡して `api` を作るだけになった。
+すべて移し済み。Web の側では、ポートの実装を `apps/web/src/platform/` に置き、`lib/api.ts` は `createApi` に Web の通信と認証を渡して `api` を作るだけになった。
 
 ## 4. ポート（差し替えポイント）
 
@@ -148,14 +148,16 @@ interface PushRegistrar {
   clear(path: string): Promise<void>;
 }
 
-/** 音声通話のマイクとスピーカー。形は WS /v1/voice に合わせる（docs/voice.md） */
+/** 音声通話のマイクとスピーカー。形は WS /v1/voice に合わせる（docs/voice.md）。
+ *  実際の名前は VoiceAudio（packages/client/src/react/useVoiceCall.ts）。再生は Web Audio と同じ形の AudioContext を返して共有のフックが並べる */
 interface AudioPort {
-  /** エコー除去つきで取り込み、決まった長さの PCM ごとに渡す */
-  startCapture(onPcm: (pcm: Int16Array) => void): Promise<{ sampleRate: number; stop(): void }>;
-  /** 届いた順に、途切れずに再生する */
-  play(pcm: Int16Array, sampleRate: number): void;
-  /** 再生待ちを捨てる（tts.clear） */
-  clear(): void;
+  requestMic?(): Promise<void>;
+  createContext(): Promise<VoiceAudioContext>;
+  /** エコー除去つきで取り込み、届いた音（-1..1）とサンプルレートを渡す */
+  openMic(ctx: VoiceAudioContext, onSamples: (floats: Float32Array, sampleRate: number) => void): Promise<VoiceMic>;
+  openSocket(): VoiceSocket;
+  /** 通話の間だけの端末の準備（音の経路など） */
+  begin?(): Promise<(() => void) | void>;
 }
 ```
 
@@ -167,7 +169,7 @@ interface AudioPort {
 | `PresencePort` | `visibilitychange` と、入力のイベント | `AppState` と、画面に触れたとき |
 | `NetworkPort` | `window` の `online` | `@react-native-community/netinfo` |
 | `PushRegistrar` | 今の `lib/push.ts`（Web Push） | `expo-notifications` と FCM（7 章） |
-| `AudioPort` | 今の `useVoiceCall` の Web Audio の部分 | 音声のライブラリか自作モジュール（10 章） |
+| `AudioPort` | Web Audio（`apps/web/src/chat/useVoiceCall.ts`） | `react-native-audio-api`（`apps/mobile/src/platform/voice.ts`） |
 | `openSocket` | ブラウザの `WebSocket`（Cookie） | `WebSocket` に `Authorization: Bearer` を付ける |
 | `navigate` | 今の `lib/router.ts` | Expo Router の `router.push` |
 | `toast` | 今のトースト | アプリのトースト |
@@ -371,7 +373,8 @@ POST /auth/native/token { code, code_verifier } ──────────�
 - **共有メニューは `expo-share-intent` で受け取る。** 文字・URL・画像（複数可）を受け、`/share` の画面で送り先の Bot と一言を選んで送る。画像は長い辺を 1600px までに縮める（`expo-image-manipulator`。Bot のアイコンも同じ部品で 256px にする）
 - **通知は `expo-notifications` で受け取る。** FCM のデータだけのメッセージは、アプリが閉じていても `expo-task-manager` の裏の処理で受け取れる。そのため裏の処理は、画面より前（`apps/mobile/index.ts`）で登録する。開くのは `@noble/ciphers`（JS だけの AES-GCM）。同じ `tag` は通知の ID にして置き換える
 - **Firebase の設定（`google-services.json`）は、リポジトリに入れない。** CI では Secrets の `GOOGLE_SERVICES_JSON` から作り、なければ通知なしで作る。サーバーは `KARAKURI_FCM_SERVICE_ACCOUNT` があるときだけ FCM で送り、`GET /v1/push` の `kinds` に `fcm` を入れる。アプリはそれを見て、オンにできるかを決める
-- **日時は文字で入れる**（予定・中期記憶の期限）。日付を選ぶ部品は、まだない
+- **日時は、端末の日付と時刻を選ぶ部品で入れる**（予定・中期記憶の期限。`src/ui/DateTimeField.tsx`）
+- **音声通話は `react-native-audio-api` で作った。** Web Audio と同じ形（AudioContext・AudioBuffer）なので、再生の順番の決め方や字幕・承認の扱いは `packages/client` の `useVoiceCall` を Web と共有し、端末ごとに違うのはマイク・再生・WebSocket のつなぎ方（`VoiceAudio`）だけにした。マイクは `AudioRecorder` の `voiceCommunication`（エコー除去つき）で 24 kHz・モノラルを受け、音の経路は通話用（`inCommunication`）でスピーカーから出す。WebSocket には React Native の 3 つ目の引数で `Authorization` を付ける。通話はアプリ全体で 1 つ持つので、画面を移っても切れない。アプリを裏に回したときに通話を続ける仕組み（フォアグラウンドサービス）は、まだない
 - **MCP のログインは、外のブラウザで開く。** 終わるとブラウザは Web の画面に戻るので、アプリでは結果のお知らせが出ない。アプリに戻ったときに設定を読み直して、ログインの状態を出し直す
 
 ### まだ確かめていないこと
@@ -384,7 +387,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 - 共有メニューから受け取るのに使うライブラリ
 - WebView に読み込むプラグインの画面と MCP Apps のファイルの認証。期限の短い使い捨ての URL か、WebView にだけ渡す Cookie か
 - 部品で作る画面の形式。Block Kit・Adaptive Cards・A2UI などを比べ、React Native で描く部品が揃っているか、自分で決めた方がよいか
-- 音声通話で、PCM の取り込み（エコー除去つき）と、途切れない再生ができるライブラリ。だめなら自作モジュール（Kotlin）にする
+- 音声通話で、エコー除去と途切れない再生が実機で十分か（`react-native-audio-api`）。だめなら自作モジュール（Kotlin）にする
 
 ## 11. 作る順番
 
@@ -410,7 +413,7 @@ POST /auth/native/token { code, code_verifier } ──────────�
 
 8. **プラグインの画面と MCP Apps。** WebView と、iframe と共通のブリッジ。プラグインの設定タブも（最初の形は済み。実機での確かめ待ち）
 9. **部品で作る画面。** 形式を決め、サーバー・`plugin-sdk`・Web・アプリに足す
-10. **音声通話。** `AudioPort` と、`useVoiceCall` の共有
+10. **音声通話。** `AudioPort` と、`useVoiceCall` の共有（最初の形は済み。実機での確かめ待ち）
 
 ### 段階 4：端末の機能
 

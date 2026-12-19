@@ -4,3 +4,4 @@ export * from "./context";
 export * from "./useBotChat";
 export * from "./useChat";
 export * from "./useRunView";
+export * from "./useVoiceCall";
