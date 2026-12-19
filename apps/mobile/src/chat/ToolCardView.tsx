@@ -1,4 +1,5 @@
 // 道具の呼び出しと結果を 1 枚のカードに
+import { Check, ChevronRight, Ellipsis, X } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { argsSummary, commandOf, showArgs, skillOf, type ToolCallView } from "@karakuri/client";
@@ -39,14 +40,14 @@ export function ToolCardView({ call }: { call: ToolCallView }) {
   const skill = skillOf(call.name, call.args);
   const title = cmd ? cmd.command.split("\n")[0] : skill ? `スキル「${skill}」を読む` : call.name;
   const sub = cmd || skill ? undefined : argsSummary(call.args);
-  const icon = call.status === "running" ? null : call.status === "done" ? "✓" : call.status === "error" ? "✕" : "…";
+  const Icon = call.status === "running" ? null : call.status === "done" ? Check : call.status === "error" ? X : Ellipsis;
   const color = call.status === "error" ? t.danger : call.status === "done" ? t.success : t.muted;
   const text = resultText(call);
   return (
     <View style={{ gap: 8 }}>
       <Pressable onPress={() => setOpen((o) => !o)} style={[s.card, { borderColor: t.border, backgroundColor: t.surface }]}>
         <View style={s.head}>
-          {icon ? <Text style={{ color, width: 16 }}>{icon}</Text> : <ActivityIndicator size="small" />}
+          {Icon ? <Icon size={15} color={color} /> : <ActivityIndicator size="small" />}
           <View style={{ flex: 1 }}>
             <Text numberOfLines={open ? undefined : 1} style={{ color: t.text, fontFamily: cmd ? "monospace" : undefined, fontSize: 13.5 }}>
               {title}
@@ -58,7 +59,7 @@ export function ToolCardView({ call }: { call: ToolCallView }) {
             ) : null}
           </View>
           {call.approval ? <Text style={{ color: t.muted, fontSize: 11 }}>{APPROVAL[call.approval.status] ?? call.approval.status}</Text> : null}
-          <Text style={{ color: t.muted }}>{open ? "▾" : "▸"}</Text>
+          <ChevronRight size={15} color={t.muted} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
         </View>
         {open && (
           <View style={{ gap: 8 }}>

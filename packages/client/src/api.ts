@@ -257,7 +257,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
       const isText = r.headers.get("content-type")?.startsWith("text/");
       return { text: isText ? await r.text() : undefined, etag: r.headers.get("etag") ?? undefined };
     },
-    putSkillFile: (name: string, path: string, data: Blob, etag?: string) => raw("PUT", skillFile(name, path), data, etag ? { "if-match": etag } : {}),
+    putSkillFile: (name: string, path: string, data: Blob | string, etag?: string) => raw("PUT", skillFile(name, path), data, etag ? { "if-match": etag } : {}),
     deleteSkillFile: (name: string, path: string) => json<void>("DELETE", skillFile(name, path)),
 
     subscriptions: (bot: string) => json<SubscriptionView[]>("GET", `/v1/bots/${enc(bot)}/subscriptions`),

@@ -4,6 +4,7 @@ export * from "./avatar";
 export * from "./client";
 export * from "./command";
 export * from "./events";
+export * from "./form";
 export * from "./modelOverride";
 export * from "./policy";
 export * from "./ports";

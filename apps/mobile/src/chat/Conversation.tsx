@@ -1,5 +1,6 @@
 // 会話の画面。Bot とチャットで共通。中身の状態は @karakuri/client/react のフックが持つ
-import { useMemo, type ReactNode } from "react";
+import { Menu, MoreHorizontal } from "lucide-react-native";
+import { useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { accentOf, toolCallViews, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
@@ -8,6 +9,7 @@ import { Avatar } from "../ui/Avatar";
 import { Button, Dot, Muted } from "../ui/parts";
 import { useTheme } from "../ui/theme";
 import { useMenu } from "../menu/SideMenu";
+import { Modal, type IconType } from "../ui/kit";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { DraftView, MessageView } from "./MessageView";
@@ -45,6 +47,41 @@ export interface ConversationProps {
   composerExtra?: ReactNode;
   /** 会話の上に出すもの（中期記憶の整理中など） */
   notice?: string;
+  /** 右上の「…」から開くもの（Web の Conversation の menu） */
+  actions?: ConversationAction[];
+  /** 会話の上に出す、押せる知らせ（裏の処理の進行中など） */
+  status?: { label: string; onPress(): void };
+  /** 名前とアイコンを押したとき（Bot の編集） */
+  onAgent?(): void;
+}
+
+export type ConversationAction = { label: string; icon: IconType; onPress(): void; danger?: boolean };
+
+function Actions({ items }: { items: ConversationAction[] }) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} style={s.menuButton} accessibilityLabel="会話のメニュー">
+        <MoreHorizontal size={20} color={t.text} />
+      </Pressable>
+      <Modal open={open} onClose={() => setOpen(false)} title="メニュー">
+        {items.map((a) => (
+          <Pressable
+            key={a.label}
+            onPress={() => {
+              setOpen(false);
+              a.onPress();
+            }}
+            style={({ pressed }) => [s.action, pressed && { backgroundColor: t.hover }]}
+          >
+            <a.icon size={18} color={a.danger ? t.danger : t.label} />
+            <Text style={{ fontSize: 15, color: a.danger ? t.danger : t.text }}>{a.label}</Text>
+          </Pressable>
+        ))}
+      </Modal>
+    </>
+  );
 }
 
 export function Conversation(p: ConversationProps) {
@@ -120,7 +157,7 @@ export function Conversation(p: ConversationProps) {
     <KeyboardAvoidingView style={[s.root, { backgroundColor: t.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={[s.header, { paddingTop: insets.top + 6, borderColor: t.border }]}>
         <Pressable onPress={menu.open} style={s.menuButton} accessibilityLabel="メニューを開く">
-          <Text style={{ color: t.text, fontSize: 22 }}>☰</Text>
+          <Menu size={22} color={t.text} />
           {elsewhere ? (
             <View style={s.badge}>
               <Dot color={t.warn} />
@@ -131,13 +168,21 @@ export function Conversation(p: ConversationProps) {
             </View>
           ) : null}
         </Pressable>
-        {p.agent && <Avatar agent={p.agent} size={30} />}
-        <Text numberOfLines={1} style={[s.title, { color: t.text }]}>
-          {p.title}
-        </Text>
+        <Pressable onPress={p.onAgent} disabled={!p.onAgent} style={s.agent}>
+          {p.agent && <Avatar agent={p.agent} size={30} />}
+          <Text numberOfLines={1} style={[s.title, { color: t.text }]}>
+            {p.title}
+          </Text>
+        </Pressable>
         {p.running ? <ActivityIndicator size="small" /> : null}
+        {p.actions?.length ? <Actions items={p.actions} /> : null}
       </View>
       {p.notice ? <Muted style={s.notice}>{p.notice}</Muted> : null}
+      {p.status ? (
+        <Pressable onPress={p.status.onPress} style={[s.status, { backgroundColor: t.tones.blue.bg }]}>
+          <Text style={{ fontSize: 13, color: t.tones.blue.fg }}>{p.status.label}</Text>
+        </Pressable>
+      ) : null}
       {p.loading ? (
         <ActivityIndicator style={{ flex: 1 }} />
       ) : (
@@ -170,7 +215,10 @@ const s = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   menuButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   badge: { position: "absolute", top: 4, right: 2 },
-  title: { flex: 1, fontSize: 17, fontWeight: "600" },
+  agent: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
+  title: { flexShrink: 1, fontSize: 17, fontWeight: "600" },
+  action: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingHorizontal: 8, borderRadius: 8 },
+  status: { paddingVertical: 6, paddingHorizontal: 14, alignItems: "center" },
   notice: { textAlign: "center", paddingVertical: 4 },
   list: { padding: 14, gap: 14 },
   pending: { borderWidth: 1, borderStyle: "dashed", borderRadius: 14, padding: 10, maxWidth: "85%", gap: 2 },

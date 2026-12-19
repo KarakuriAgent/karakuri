@@ -1,4 +1,5 @@
 // 入力欄。画像の添付、送信、実行中の停止
+import { ArrowUp, Plus, Square } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
@@ -76,7 +77,7 @@ export function Composer({
       )}
       <View style={s.row}>
         <Pressable onPress={() => void pick()} disabled={images.length >= MAX_IMAGES} style={s.icon} accessibilityLabel="画像を添付">
-          <Text style={{ color: t.muted, fontSize: 22 }}>＋</Text>
+          <Plus size={22} color={t.muted} />
         </Pressable>
         <TextInput
           value={text}
@@ -89,11 +90,11 @@ export function Composer({
         />
         {running && onAbort && !text.trim() ? (
           <Pressable onPress={onAbort} style={[s.send, { backgroundColor: t.surface2 }]} accessibilityLabel="止める">
-            <Text style={{ color: t.text, fontSize: 16 }}>■</Text>
+            <Square size={14} color={t.text} fill={t.text} />
           </Pressable>
         ) : (
           <Pressable onPress={send} disabled={disabled || (!text.trim() && !images.length)} style={[s.send, { backgroundColor: t.primary, opacity: !text.trim() && !images.length ? 0.4 : 1 }]} accessibilityLabel="送信">
-            <Text style={{ color: t.onPrimary, fontSize: 16 }}>↑</Text>
+            <ArrowUp size={18} color={t.onPrimary} />
           </Pressable>
         )}
       </View>

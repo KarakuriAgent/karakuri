@@ -2,6 +2,8 @@ import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type Re
 import { createPortal } from "react-dom";
 import { Loader2, X } from "lucide-react";
 
+export { numOrUndef, withoutBlankLines } from "@karakuri/client";
+
 const cx = (...c: (string | false | undefined | null)[]) => c.filter(Boolean).join(" ");
 export { cx };
 
@@ -56,13 +58,6 @@ export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLText
 /** 文字列の配列を、1 行に 1 つで入力する。空の行は保存の前に除く（{@link withoutBlankLines}） */
 export function ListInput({ value, onChange, ...rest }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & { value: unknown; onChange(v: string[]): void }) {
   return <Textarea rows={3} spellCheck={false} {...rest} className="font-mono" value={Array.isArray(value) ? value.join("\n") : ""} onChange={(e) => onChange(e.target.value.split("\n"))} />;
-}
-
-/** list の項目から空の行を除く */
-export function withoutBlankLines(fields: { name: string; type: string }[], values: Record<string, unknown>): Record<string, unknown> {
-  const out = { ...values };
-  for (const f of fields) if (f.type === "list" && Array.isArray(out[f.name])) out[f.name] = (out[f.name] as string[]).filter((x) => x.trim() !== "");
-  return out;
 }
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
@@ -160,6 +155,3 @@ export function EmptyState({ title, children, action }: { title: string; childre
     </div>
   );
 }
-
-/** 空文字は undefined、それ以外は数値に */
-export const numOrUndef = (v: string) => (v.trim() === "" ? undefined : Number(v));

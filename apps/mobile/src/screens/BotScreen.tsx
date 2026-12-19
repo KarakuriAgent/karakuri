@@ -1,13 +1,21 @@
 // Bot の会話。送信はすぐ終わり、進み具合は全体のイベントで受け取る
 import { useEffect, useState } from "react";
+import { Brain, CalendarClock, Eye, Pencil, RotateCcw, SquareTerminal } from "lucide-react-native";
 import { resolveEffectiveModel, type ModelOverride } from "@karakuri/client";
 import { useApp, useBotChat, useClient, useVisible } from "@karakuri/client/react";
 import { Conversation } from "../chat/Conversation";
 import { ModelPicker } from "../chat/ModelPicker";
+import type { ConversationAction } from "../chat/Conversation";
+import { JobsPanel, useJobs } from "../bots/JobsPanel";
+import { MemoryPanel } from "../bots/MemoryPanel";
+import { canSchedule, SchedulesPanel } from "../bots/SchedulesPanel";
+import { SubscriptionsPanel, WATCH_TOOL } from "../bots/SubscriptionsPanel";
+import { AgentForm } from "../settings/AgentForm";
+import { confirmAsk } from "../ui/kit";
 
 export function BotScreen({ botId }: { botId: string }) {
   const { api } = useClient();
-  const { bots, models, settings, report } = useApp();
+  const { bots, models, settings, toolProviders, report } = useApp();
   const bot = bots.find((b) => b.id === botId);
   const chat = useBotChat(botId);
   const visible = useVisible();
@@ -20,8 +28,39 @@ export function BotScreen({ botId }: { botId: string }) {
     if (unread) api.readBot(botId).catch(() => {}); // 失敗しても、次に開いたときに既読になる
   }, [unread, botId, api]);
 
+  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | "schedules" | null>(null);
+  const jobs = useJobs(bot, visible);
+  const runningJobs = jobs.list.filter((j) => j.status === "running").length;
+  // 予定の道具を外しても、残った予定は見られるようにする
+  const scheduling = !!bot && canSchedule(bot);
+  const [leftover, setLeftover] = useState(false);
+  useEffect(() => {
+    if (!scheduling && panel === null) api.schedules(botId).then((x) => setLeftover(x.length > 0), () => {});
+  }, [scheduling, botId, panel, api]);
+
+  const reset = async () => {
+    if (!bot) return;
+    if (!(await confirmAsk(`「${bot.name}」との会話を最初からにしますか？\n履歴と「今やっていること」の記憶が消えます。元に戻せません。`, { ok: "リセット", destructive: true }))) return;
+    await api.resetBot(botId).catch(report);
+  };
+
+  const actions: ConversationAction[] = bot
+    ? [
+        { label: "今やっていること", icon: Brain, onPress: () => setPanel("memory") },
+        ...(scheduling || leftover ? [{ label: "予定", icon: CalendarClock, onPress: () => setPanel("schedules") }] : []),
+        ...(jobs.list.length ? [{ label: "裏の処理", icon: SquareTerminal, onPress: () => setPanel("jobs") }] : []),
+        ...(toolProviders.some((p) => p.tools.some((x) => x.name === WATCH_TOOL)) ? [{ label: "変更の見張り", icon: Eye, onPress: () => setPanel("watch") }] : []),
+        { label: "Bot を編集", icon: Pencil, onPress: () => setPanel("edit") },
+        { label: "会話をリセット", icon: RotateCcw, danger: true, onPress: () => void reset() },
+      ]
+    : [];
+
   return (
+    <>
     <Conversation
+      actions={actions}
+      onAgent={bot ? () => setPanel("edit") : undefined}
+      status={runningJobs ? { label: `裏で ${runningJobs} 件の処理が進行中`, onPress: () => setPanel("jobs") } : undefined}
       owns={(x) => x.agentId === botId}
       agent={bot}
       title={bot?.name ?? "Bot"}
@@ -45,5 +84,11 @@ export function BotScreen({ botId }: { botId: string }) {
       onDraft={(text) => void api.draftBot(botId, text).catch(() => undefined)}
       composerExtra={<ModelPicker agent={bot} override={override} onChange={setOverride} note="画面を開いている間だけ変わります。予定などで動くときは既定のままです" />}
     />
+      {bot && panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}
+      {bot && panel === "jobs" && <JobsPanel bot={bot} jobs={jobs.list} reload={jobs.reload} onClose={() => setPanel(null)} />}
+      {bot && panel === "schedules" && <SchedulesPanel bot={bot} onClose={() => setPanel(null)} />}
+      {bot && panel === "watch" && <SubscriptionsPanel bot={bot} onClose={() => setPanel(null)} />}
+      {bot && panel === "memory" && <MemoryPanel bot={bot} onClose={() => setPanel(null)} />}
+    </>
   );
 }

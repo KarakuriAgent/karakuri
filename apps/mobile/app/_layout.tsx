@@ -24,7 +24,8 @@ function Gate() {
         <Stack.Screen name="b/[botId]" />
         <Stack.Screen name="c/[sessionId]" />
         <Stack.Screen name="new" />
-        <Stack.Screen name="settings/general" />
+        <Stack.Screen name="settings/index" />
+        <Stack.Screen name="settings/[tab]" />
       </Stack.Protected>
       <Stack.Protected guard={!session}>
         <Stack.Screen name="login" />

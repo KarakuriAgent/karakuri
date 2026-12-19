@@ -1,4 +1,5 @@
 // 会話の 1 件
+import { Brain, ChevronRight } from "lucide-react-native";
 import { memo, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { stripIrodoriTags } from "@karakuri/core/irodori-tags";
@@ -15,7 +16,11 @@ function Thinking({ text, streaming }: { text: string; streaming?: boolean }) {
   return (
     <View>
       <Pressable onPress={() => setOpen((o) => !o)}>
-        <Muted>{streaming ? "考えています…" : "思考の過程"} {open ? "▾" : "▸"}</Muted>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Brain size={14} color={t.muted} />
+          <Muted>{streaming ? "考えています…" : "思考の過程"}</Muted>
+          <ChevronRight size={14} color={t.muted} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
+        </View>
       </Pressable>
       {open && <Text style={[s.thinking, { color: t.muted, borderColor: t.border }]}>{text}</Text>}
     </View>

@@ -1,4 +1,5 @@
 // 引き出しのメニュー。Web の左メニューと同じ並び（メインの Bot、グループと Bot、チャットの履歴、設定）
+import { Settings, SquarePen } from "lucide-react-native";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router, usePathname } from "expo-router";
@@ -17,7 +18,7 @@ function BotRow({ bot, onGo, current }: { bot: BotView; onGo(path: string): void
   const { approvals } = useApp();
   const waiting = approvals.some((a) => a.agentId === bot.id);
   return (
-    <Pressable onPress={() => onGo(`/b/${bot.id}`)} style={[s.row, current && { backgroundColor: t.surface }]}>
+    <Pressable onPress={() => onGo(`/b/${bot.id}`)} style={[s.row, current && { backgroundColor: t.selected }]}>
       <Avatar agent={bot} size={26} />
       <Text numberOfLines={1} style={[s.rowText, { color: t.text }]}>
         {bot.name}
@@ -42,10 +43,11 @@ function Menu({ close }: { close(): void }) {
   const ordered = [...groups].sort((a, b) => a.order - b.order);
 
   return (
-    <View style={[s.panel, { backgroundColor: t.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
+    <View style={[s.panel, { backgroundColor: t.side, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
       <ScrollView contentContainerStyle={{ gap: 4 }}>
         <Pressable onPress={() => go("/new")} style={[s.row, { borderColor: t.border, borderWidth: 1, marginBottom: 8 }]}>
-          <Text style={{ color: t.text, fontWeight: "600" }}>＋ 新しいチャット</Text>
+          <SquarePen size={17} color={t.text} />
+          <Text style={{ color: t.text, fontWeight: "600" }}>新しいチャット</Text>
         </Pressable>
         {main && <BotRow bot={main} onGo={go} current={path === "/" || path === `/b/${main.id}`} />}
         {ordered.map((g) => {
@@ -64,7 +66,7 @@ function Menu({ close }: { close(): void }) {
           <View style={{ gap: 2, marginTop: 14 }}>
             <Muted style={s.section}>チャット</Muted>
             {chats.map((c) => (
-              <Pressable key={c.id} onPress={() => go(`/c/${c.id}`)} style={[s.row, path === `/c/${c.id}` && { backgroundColor: t.surface }]}>
+              <Pressable key={c.id} onPress={() => go(`/c/${c.id}`)} style={[s.row, path === `/c/${c.id}` && { backgroundColor: t.selected }]}>
                 <Text numberOfLines={1} style={[s.rowText, { color: t.text }]}>
                   {c.title ?? "無題のチャット"}
                 </Text>
@@ -73,7 +75,14 @@ function Menu({ close }: { close(): void }) {
           </View>
         )}
       </ScrollView>
-      <Pressable onPress={() => go("/settings/general")} style={[s.row, { borderTopWidth: StyleSheet.hairlineWidth, borderColor: t.border }]}>
+      <Pressable
+        onPress={() => {
+          close();
+          router.push("/settings");
+        }}
+        style={[s.row, { borderTopWidth: StyleSheet.hairlineWidth, borderColor: t.border }]}
+      >
+        <Settings size={17} color={t.label} />
         <Text style={{ color: t.text }}>設定</Text>
       </Pressable>
     </View>
