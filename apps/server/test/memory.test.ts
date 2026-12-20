@@ -399,6 +399,32 @@ describe.each([
     expect(n).toBeLessThanOrEqual(4);
   });
 
+  it("stops a run at the agent's turn limit, and never when it has none", async () => {
+    let n = 0;
+    const call = () => fauxAssistantMessage([fauxToolCall("message_agent", { target: `nobody${n++}`, message: "x" })], { stopReason: "toolUse" });
+    const last = async () => {
+      let e: any;
+      for await (const x of t.c.chat.getRun((await say("x")).json.runId)!.subscribe()) e = x;
+      return e;
+    };
+    expect((await t.call("PUT", "/v1/agents/alice", { name: "alice", modelId: "faux/faux-1", maxTurns: 4 })).json.maxTurns).toBe(4);
+    faux.setResponses(Array.from({ length: 10 }, () => call));
+    expect(await last()).toMatchObject({ type: "run.failed", error: "応答が 4 回に達したため、実行を止めました" });
+    // 止めるのは非同期なので、次の応答がもう始まっていることがある
+    expect(n).toBeLessThanOrEqual(5);
+
+    // 省略は今の値を保ち、0 は制限なし
+    expect((await t.call("PUT", "/v1/agents/alice", { name: "alice", modelId: "faux/faux-1" })).json.maxTurns).toBe(4);
+    expect((await t.call("PUT", "/v1/agents/alice", { name: "alice", modelId: "faux/faux-1", maxTurns: 0 })).json.maxTurns).toBe(0);
+    n = 0;
+    faux.setResponses([...Array.from({ length: 60 }, () => call), fauxAssistantMessage("終わり")]);
+    expect(await last()).toMatchObject({ type: "run.completed" });
+    expect(n).toBe(60);
+
+    // null で既定に戻す
+    expect((await t.call("PUT", "/v1/agents/alice", { name: "alice", modelId: "faux/faux-1", maxTurns: null })).json.maxTurns).toBeUndefined();
+  });
+
   it("lets the user manage memory, restore revisions, and discards a racing update", async () => {
     expect((await t.call("POST", "/v1/bots/alice/memory/refresh")).status).toBe(400);
     expect((await t.call("POST", "/v1/bots/alice/memory", { text: "x", due: "2026-02-30" })).status).toBe(400);

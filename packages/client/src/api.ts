@@ -4,7 +4,7 @@ import type { CatalogProvider } from "@karakuri/core/ports";
 import type { AuthPort, HttpPort } from "./ports";
 import { parseSSE } from "./sse";
 
-export { MAIN_GROUP_ID } from "@karakuri/core/types";
+export { DEFAULT_MAX_TURNS, MAIN_GROUP_ID } from "@karakuri/core/types";
 export type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone };
 export type { AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceClientEvent, VoiceServerEvent, VoiceSettings, VoiceStatus };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
@@ -12,8 +12,9 @@ export type ToolKind = { kind: string; label: string; description: string; multi
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
 export type Me = { sub: string; email?: string; name?: string; via: string };
 export type SessionDetail = Session & { activeRunId: string | null };
-/** avatar / approvalJudge / voice は、省略すると今のままで、null で外す */
-export type AgentBody = Partial<Omit<AgentProfile, "avatar" | "approvalJudge" | "voice">> & {
+/** avatar / approvalJudge / voice / maxTurns は、省略すると今のままで、null で外す */
+export type AgentBody = Partial<Omit<AgentProfile, "avatar" | "approvalJudge" | "voice" | "maxTurns">> & {
+  maxTurns?: number | null;
   avatar?: AgentProfile["avatar"] | null;
   approvalJudge?: AgentProfile["approvalJudge"] | null;
   voice?: AgentVoiceConfig | null;

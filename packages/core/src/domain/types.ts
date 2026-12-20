@@ -232,11 +232,19 @@ export interface AgentProfile {
   thinkingLevel: ThinkingLevel;
   systemPrompt: string;
   params?: { temperature?: number; maxTokens?: number };
+  /** 1 回の実行でモデルが応答できる回数。省略は DEFAULT_MAX_TURNS、0 は制限なし */
+  maxTurns?: number;
   tools: ToolBinding[];
   /** 自動判定のうち、このエージェントだけの設定。共通の設定（Settings.approvalJudge）に重ねる */
   approvalJudge?: AgentJudgeSettings;
   skills: string[];
 }
+
+/** エージェントが応答回数の上限を決めていないときの値 */
+export const DEFAULT_MAX_TURNS = 50;
+
+/** エージェントの応答回数の上限。undefined は制限なし */
+export const maxTurnsOf = (a: Pick<AgentProfile, "maxTurns">): number | undefined => (a.maxTurns === undefined ? DEFAULT_MAX_TURNS : a.maxTurns || undefined);
 
 export interface AgentJudgeSettings {
   /** 省略は共通の設定に合わせる。null は、共通の設定に関わらず、このエージェントと同じモデル */

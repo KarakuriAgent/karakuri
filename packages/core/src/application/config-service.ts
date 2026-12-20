@@ -244,7 +244,8 @@ export class ConfigService {
     const prev = await this.stores.agents.get(input.id);
     if (opts.kind && prev && prev.kind !== opts.kind) throw conflict(`'${input.id}' はチャット用エージェントの ID です`);
     const kind = prev?.kind ?? opts.kind ?? ((await this.getChatAgent()) ? "bot" : "chat");
-    const { groupId: wanted, avatar: icon, approvalJudge: judge, voice: rawVoice, ...rest } = input;
+    const { groupId: wanted, avatar: icon, approvalJudge: judge, voice: rawVoice, maxTurns: turns, ...rest } = input;
+    const maxTurns = turns === undefined ? prev?.maxTurns : (turns ?? undefined);
     const avatar = icon === undefined ? prev?.avatar : icon;
     const approvalJudge = judge === undefined ? prev?.approvalJudge : cleanJudge(judge);
     const voice = rawVoice === undefined ? prev?.voice : cleanVoice(rawVoice);
@@ -269,6 +270,7 @@ export class ConfigService {
       ...(avatar ? { avatar } : {}),
       ...(approvalJudge ? { approvalJudge } : {}),
       ...(voice ? { voice } : {}),
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
       ...(kind === "bot" ? { groupId } : {}),
       description: input.description ?? prev?.description,
       messaging: input.messaging ?? prev?.messaging ?? true,

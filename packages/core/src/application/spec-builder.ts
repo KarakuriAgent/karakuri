@@ -1,5 +1,5 @@
 import { invalid, notFound } from "../domain/errors.js";
-import { closestThinkingLevel, normalizeModelOverride, type AgentProfile, type ModelOverride, type ProviderConfig } from "../domain/types.js";
+import { closestThinkingLevel, maxTurnsOf, normalizeModelOverride, type AgentProfile, type ModelOverride, type ProviderConfig } from "../domain/types.js";
 import type {
   Clock,
   HookProvider,
@@ -79,6 +79,7 @@ export class AgentSpecBuilder {
         ? { ...rawParams, maxTokens: model.maxTokens }
         : rawParams;
 
+    const maxTurns = maxTurnsOf(agent);
     return {
       agentId: agent.id,
       model,
@@ -87,6 +88,7 @@ export class AgentSpecBuilder {
       systemPrompt: await this.buildSystemPrompt(agent, ctx, extras.prompt),
       thinkingLevel: closestThinkingLevel(model, override?.thinkingLevel ?? agent.thinkingLevel),
       params,
+      ...(maxTurns ? { maxTurns } : {}),
       tools: (await this.collectTools(agent, extras.tools)).map((t) => runner.wrap(t)),
       resultMeta: runner.resultMeta,
       hooks: await this.collectHooks(ctx),

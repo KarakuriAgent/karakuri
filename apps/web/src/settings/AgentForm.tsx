@@ -5,7 +5,7 @@ import { readAvatar } from "../lib/avatar";
 import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
-import { cleanCommandSettings, type CommandSettings } from "@karakuri/client";
+import { cleanCommandSettings, DEFAULT_MAX_TURNS, type CommandSettings } from "@karakuri/client";
 import { cleanPolicies } from "@karakuri/client";
 import { closestLevel, thinkingOptions } from "@karakuri/client";
 import { AgentJudge } from "./JudgeCard";
@@ -56,6 +56,8 @@ export function AgentForm({
   const [prompt, setPrompt] = useState(initial?.systemPrompt ?? "");
   const [temp, setTemp] = useState(String(initial?.params?.temperature ?? ""));
   const [maxTok, setMaxTok] = useState(String(initial?.params?.maxTokens ?? ""));
+  const [unlimited, setUnlimited] = useState(initial?.maxTurns === 0);
+  const [maxTurns, setMaxTurns] = useState(initial?.maxTurns ? String(initial.maxTurns) : "");
   const [tools, setTools] = useState(initial?.tools ?? []);
   const [skills, setSkills] = useState(initial?.skills ?? []);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -97,6 +99,7 @@ export function AgentForm({
         thinkingLevel: closestLevel(model, thinking),
         systemPrompt: prompt,
         params: params.temperature === undefined && params.maxTokens === undefined ? undefined : params,
+        maxTurns: unlimited ? 0 : (numOrUndef(maxTurns) ?? null),
         tools: tools.filter((b) => toolProviders.some((p) => p.id === b.providerId)).map((b) => ({
           ...b,
           policies: cleanPolicies(b.policies ?? {}),
@@ -252,6 +255,14 @@ export function AgentForm({
         <Field label="最大出力トークン（任意）" hint="空ならモデルの上限">
           <Input inputMode="numeric" value={maxTok} onChange={(e) => setMaxTok(e.target.value)} />
         </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="応答の上限（任意）" hint={`1 回の依頼でモデルが応答できる回数。空なら ${DEFAULT_MAX_TURNS} 回`}>
+          <Input inputMode="numeric" value={unlimited ? "" : maxTurns} onChange={(e) => setMaxTurns(e.target.value)} placeholder={unlimited ? "制限なし" : String(DEFAULT_MAX_TURNS)} disabled={unlimited} />
+        </Field>
+        <div className="pt-8">
+          <Checkbox label="制限なし" checked={unlimited} onChange={setUnlimited} />
+        </div>
       </div>
       {(settings.voice?.enabled || initial?.voice) && (
         <div className="space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">

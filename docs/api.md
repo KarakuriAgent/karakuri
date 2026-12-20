@@ -82,6 +82,8 @@ Bot だけの設定がある種類では、`tools` の中に `settings` も書�
 
 Bot とエージェントの `approvalJudge` は、自動判定のそのエージェントだけの設定（`{"modelId"?,"guide"?}`）で、`/v1/settings` の共通の設定に重ねます。`modelId` は、省略すると共通に合わせ、`null` ならそのエージェントと同じモデルを使います。`guide` は共通のものと両方を使います。`approvalJudge` 自体は、省略すると今の値を保ち、`null` で消します。
 
+Bot とエージェントの `maxTurns` は、1 回の実行でモデルが応答できる回数の上限です。`0` で制限なし、`null` で既定（50 回）に戻し、省略すると今の値を保ちます。
+
 種類 `web` の `config` は、`{"engine":"searxng","url":"..."}`・`{"engine":"brave"}`（キーは `secrets/braveApiKey`）・`{"engine":"none"}`（ページの読み取りだけ）のどれかです。
 
 種類 `mcp-http`（作成中）の `config` は、`{"url":"...","auth":"none"}` か `{"url":"...","auth":"token","header"?}`（値は `secrets/token`）です。`header` を省略すると `Authorization: Bearer` で送ります。認証を使うときは https が必要です（localhost を除く）。
@@ -266,4 +268,4 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 - Claude 4.7 以降には、思考の深さを `effort` で送ります（`adaptive`）。`temperature` は受け付けないので送りません。思考を止められないモデル（Opus 5.5、Sonnet 5.5、Fable など）で `off` を選ぶと、いちばん浅い `low` になります
 - `discover` の `register` は、プロバイダーが返した項目（omlx ならコンテキスト長・最大出力・画像対応・思考の深さ）をすべて上書きします。**手動で変更した値も上書きされます。** 返ってこない項目（料金など）は現在値を残します。起動時の自動登録は新しいモデルを足すだけで、登録済みのモデルは変更しません
 - 道具の結果は、1 件につき 8,000 トークンかコンテキスト長の 1 割の小さい方まで、1 回の実行の合計で 4 割までに切り詰めます。道具は 120 秒で打ち切ります（詳細は [docs/tools.md](tools.md)）
-- 同じツール呼び出しが 3 回失敗するか、応答が 50 回に達した実行は止めて `run.failed` にします。自動判定の拒否が続けて 3 回か合計 20 回になったときも同じです
+- 同じツール呼び出しが 3 回失敗するか、応答がエージェントの上限（`maxTurns`。既定 50 回）に達した実行は止めて `run.failed` にします。自動判定の拒否が続けて 3 回か合計 20 回になったときも同じです

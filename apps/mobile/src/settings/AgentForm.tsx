@@ -10,6 +10,7 @@ import {
   cleanCommandSettings,
   cleanPolicies,
   closestLevel,
+  DEFAULT_MAX_TURNS,
   MAIN_GROUP_ID,
   thinkingOptions,
   type AgentBody,
@@ -82,6 +83,8 @@ export function AgentForm({
   const [prompt, setPrompt] = useState(initial?.systemPrompt ?? "");
   const [temp, setTemp] = useState(String(initial?.params?.temperature ?? ""));
   const [maxTok, setMaxTok] = useState(String(initial?.params?.maxTokens ?? ""));
+  const [unlimited, setUnlimited] = useState(initial?.maxTurns === 0);
+  const [maxTurns, setMaxTurns] = useState(initial?.maxTurns ? String(initial.maxTurns) : "");
   const [tools, setTools] = useState(initial?.tools ?? []);
   const [skills, setSkills] = useState(initial?.skills ?? []);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -122,6 +125,7 @@ export function AgentForm({
         thinkingLevel: closestLevel(model, thinking),
         systemPrompt: prompt,
         params: params.temperature === undefined && params.maxTokens === undefined ? undefined : params,
+        maxTurns: unlimited ? 0 : (numOrUndef(maxTurns) ?? null),
         tools: tools.filter((b) => toolProviders.some((p) => p.id === b.providerId)).map((b) => ({
           ...b,
           policies: cleanPolicies(b.policies ?? {}),
@@ -259,6 +263,14 @@ export function AgentForm({
         <Field label="最大出力トークン（任意）" hint="空ならモデルの上限" style={half}>
           <Input keyboardType="number-pad" value={maxTok} onChangeText={setMaxTok} />
         </Field>
+      </View>
+      <View style={{ flexDirection: "row", gap: 12 }}>
+        <Field label="応答の上限（任意）" hint={`1 回の依頼でモデルが応答できる回数。空なら ${DEFAULT_MAX_TURNS} 回`} style={half}>
+          <Input keyboardType="number-pad" value={unlimited ? "" : maxTurns} onChangeText={setMaxTurns} placeholder={unlimited ? "制限なし" : String(DEFAULT_MAX_TURNS)} editable={!unlimited} />
+        </Field>
+        <View style={[half, { paddingTop: 30 }]}>
+          <Checkbox label="制限なし" checked={unlimited} onChange={setUnlimited} />
+        </View>
       </View>
       {(settings.voice?.enabled || initial?.voice) && (
         <View style={{ gap: 12, borderWidth: 1, borderColor: t.cardBorder, borderRadius: 12, padding: 16 }}>

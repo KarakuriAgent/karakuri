@@ -32,15 +32,13 @@ export interface StartedRun {
   done: Promise<{ messages: ChatMessage[]; events: RunEvent[] }>;
 }
 
-/** 1 回の実行で、モデルが応答できる回数 */
-const MAX_TURNS = 50;
 /** まったく同じツール呼び出しが、この回数失敗したら止める */
 const MAX_SAME_FAILURES = 3;
 /** 自動判定の拒否が、続けてか合計でこの回数になったら止める。少しずつ変えて試し続けるのを防ぐ */
 const MAX_AUTO_DENIALS = { inRow: 3, total: 20 };
 
 /** ツールの呼び出しを繰り返して終わらない実行を見つける。止めるべきなら理由を返す */
-function loopGuard(): (e: RunEvent) => string | undefined {
+function loopGuard(maxTurns: number | undefined): (e: RunEvent) => string | undefined {
   const calls = new Map<string, string>();
   const failures = new Map<string, number>();
   let turns = 0;
@@ -59,8 +57,8 @@ function loopGuard(): (e: RunEvent) => string | undefined {
       failures.set(key, n);
       if (n >= MAX_SAME_FAILURES) return `同じツール呼び出しが ${n} 回失敗したため、実行を止めました`;
     }
-    if (e.type === "message.completed" && e.message.role === "assistant" && ++turns >= MAX_TURNS && e.message.meta.stopReason === "toolUse") {
-      return `応答が ${MAX_TURNS} 回に達したため、実行を止めました`;
+    if (e.type === "message.completed" && e.message.role === "assistant" && maxTurns && ++turns >= maxTurns && e.message.meta.stopReason === "toolUse") {
+      return `応答が ${maxTurns} 回に達したため、実行を止めました`;
     }
     return undefined;
   };
@@ -269,7 +267,7 @@ export class RunExecutor {
         return { messages: saved, events };
       }
       const { handle, spec } = launched;
-      const guard = loopGuard();
+      const guard = loopGuard(spec.maxTurns);
       let stopped: string | undefined;
       for await (const raw of handle.events) {
         const e = withResultMeta(raw, spec.resultMeta);

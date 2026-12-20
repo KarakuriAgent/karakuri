@@ -100,6 +100,8 @@ export interface ResolvedAgentSpec {
   systemPrompt: string;
   thinkingLevel: ThinkingLevel;
   params: { temperature?: number; maxTokens?: number };
+  /** 1 回の実行でモデルが応答できる回数。省略は制限なし */
+  maxTurns?: number;
   tools: ToolSpec[];
   /** 道具の結果に足す情報（callId ごと。実行中に増える）。モデルには渡さない */
   resultMeta: ReadonlyMap<string, ToolResultMeta>;
