@@ -122,6 +122,7 @@ const longTermFactUpdateSchema = z.object({ text: z.string().trim().min(1).max(1
 const pluginGitInstallSchema = z.object({
   gitUrl: z.string().trim().min(1).max(500),
   ref: z.string().trim().max(200).optional(),
+  path: z.string().trim().max(200).optional(),
   replace: z.boolean().optional(),
 });
 

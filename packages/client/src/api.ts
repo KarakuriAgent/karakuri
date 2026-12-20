@@ -54,7 +54,7 @@ export type SkillDetail = SkillView & { content: string; revision: string; files
 export type ScheduleInput = Pick<Schedule, "name" | "when" | "instruction"> & { script?: Schedule["script"] | null; enabled?: boolean };
 
 export type PluginStatus = "active" | "disabled" | "degraded" | "failed";
-export type PluginOrigin = { kind: "zip" | "git"; url?: string; ref?: string; commit?: string; filename?: string; installedAt: string };
+export type PluginOrigin = { kind: "zip" | "git"; url?: string; ref?: string; path?: string; commit?: string; filename?: string; installedAt: string };
 export type PluginLogLine = { at: string; level: "debug" | "info" | "warn" | "error"; message: string; data?: Record<string, unknown> };
 export type PluginSettingField = ToolField & { defaultValue?: string | number | boolean };
 export type PluginSettingsView = { fields: PluginSettingField[]; values: Record<string, unknown>; secrets: string[] };
@@ -233,7 +233,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
       if (replace) form.set("replace", "true");
       return json<PluginInfoView>("POST", "/v1/plugins", form);
     },
-    installPluginGit: (b: { gitUrl: string; ref?: string; replace?: boolean }) => json<PluginInfoView>("POST", "/v1/plugins", b),
+    installPluginGit: (b: { gitUrl: string; ref?: string; path?: string; replace?: boolean }) => json<PluginInfoView>("POST", "/v1/plugins", b),
     updatePluginConfig: (id: string, b: { enabled?: boolean; denyCapabilities?: string[]; allowedBots?: string[] }) =>
       json<PluginInfoView>("PUT", `/v1/plugins/${enc(id)}`, b),
     updatePluginSettings: (id: string, b: { values?: Record<string, unknown>; secrets?: Record<string, string | null> }) =>

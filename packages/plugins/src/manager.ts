@@ -910,9 +910,9 @@ export class PluginManager {
   }
 
   /** Git リポジトリからプラグインをクローン・検証し、即座に稼働させる */
-  async installFromGit(input: { gitUrl: string; ref?: string; replace?: boolean }): Promise<PluginInfoWithUi> {
+  async installFromGit(input: { gitUrl: string; ref?: string; path?: string; replace?: boolean }): Promise<PluginInfoWithUi> {
     return this.lock.run("manage", async () => {
-      const staged = await stageGit(input.gitUrl, input.ref, this.stageOptions());
+      const staged = await stageGit(input.gitUrl, input.ref, this.stageOptions(), undefined, input.path);
       return this.activateStaged(staged, !!input.replace);
     });
   }
@@ -925,7 +925,7 @@ export class PluginManager {
       if (cur.source.kind !== "dir" || cur.origin?.kind !== "git" || !cur.origin.url) {
         throw invalid(`プラグイン '${id}' は Git から導入されたものではないため更新できません`);
       }
-      const staged = await stageGit(cur.origin.url, cur.origin.ref, this.stageOptions(), id);
+      const staged = await stageGit(cur.origin.url, cur.origin.ref, this.stageOptions(), id, cur.origin.path);
       return this.activateStaged(staged, true);
     });
   }

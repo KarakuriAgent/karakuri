@@ -21,7 +21,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 
 - **使うのは本人だけという前提で作る。** karakuri にログインできるのは持ち主ひとりなので、ログインした人が Web からプラグイン（＝任意のコード）を入れられることは許す。守るのは、本人以外から入ってくるもの（外部チャットの相手、公開 Webhook、プラグイン UI に出る外のデータ）と、事故（壊れたプラグインが本体を巻き込むこと）
 - **インプロセスの ESM 動的 `import` で動かす。** karakuri サーバーは Node.js 24 以上（`tsx`）で動いている。同じプロセスで読み込めば、既存の `ToolDriver`（`assess`・`login`・`watch`・`tasks`・`apps`・`binding`）や Hono のルートを独自プロトコルに翻訳せずそのまま使える
-- **Web / API からは `~/.karakuri/plugins/<id>/` への ZIP アップロード・Git クローンのみ導入でき、即座に反映される。** 任意のローカル絶対パスを Web / API から指定させることはしない。手元の別フォルダを直接参照する開発モードは `~/.karakuri/plugins.json` だけで行う。ZIP は Zip Slip・シンボリックリンク・サイズ上限（20 MB / 展開後 50 MB）を検査し、Git は `https://`・`ssh://`・`git@...` のみ許可（`file://`・フック実行を禁止）。`package.json` に `dependencies` がある場合は `--ignore-scripts` 付きで自動インストールする（ローカルパス依存は拒否）。プラグインのフォルダと設定ファイルはすべて `protectedPaths` に加え、Bot のコマンド実行から読み書きさせない
+- **Web / API からは `~/.karakuri/plugins/<id>/` への ZIP アップロード・Git クローンのみ導入でき、即座に反映される。** 任意のローカル絶対パスを Web / API から指定させることはしない。手元の別フォルダを直接参照する開発モードは `~/.karakuri/plugins.json` だけで行う。ZIP は Zip Slip・シンボリックリンク・サイズ上限（20 MB / 展開後 50 MB）を検査し、Git は `https://`・`ssh://`・`git@...` のみ許可（`file://`・フック実行を禁止）。リポジトリの中のフォルダを指定すると、その中身だけを入れる（アプリとプラグインを同じリポジトリに置く形のため）。フォルダは `..`・絶対パス・`.git` を拒否し、途中のシンボリックリンクと、フォルダの外を指すシンボリックリンクも拒否する。`package.json` に `dependencies` がある場合は `--ignore-scripts` 付きで自動インストールする（ローカルパス依存は拒否）。プラグインのフォルダと設定ファイルはすべて `protectedPaths` に加え、Bot のコマンド実行から読み書きさせない
 - **使う機能はマニフェストで宣言する（`capabilities`）。** 宣言していない口は登録できない。インプロセスなので完全な OS 隔離ではないが、「どのプラグインが公開 Webhook や外部チャットに触れるか」を画面で一目で確かめられ、意図しない権限の混入を防ぐ
 - **名前空間で衝突を防ぐ。** 道具の種類・フック ID・HTTP パス・KVS・秘密の鍵・データフォルダはすべて `<pluginId>` で区切る。他プラグインのデータや秘密、本体の API パスには触れない
 - **1 つのプラグインの失敗で、本体全体を止めない。** 読み込みや `setup`・`start` で失敗したプラグインは「失敗」として記録してスキップし、本体とほかのプラグインはそのまま動かす。途中の登録は破棄する
@@ -58,7 +58,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 - `plugins.json` 自体のパーミッションが他ユーザーから読める／書ける場合は、`mcp.json` と同じく `chmod 600` を促して読み込まない
 - フォルダ配置と `plugins.json` の両方に同じ `id` がある場合は、`plugins.json` の設定（`enabled`・`path`・`denyCapabilities`・`allowedBots`）を優先する
 - `allowedBots` は、`bots:channel` で外部チャットのメッセージを送り込める Bot の ID の一覧。書いていなければどの Bot にも送れない
-- 画面から ZIP・Git で入れたものは `~/.karakuri/plugins/<id>/` に置き、由来（ZIP のファイル名、Git の URL・ブランチ・コミット）を `.karakuri-origin.json` に書く。Git から入れたものは画面から最新に更新できる
+- 画面から ZIP・Git で入れたものは `~/.karakuri/plugins/<id>/` に置き、由来（ZIP のファイル名、Git の URL・ブランチ・フォルダ・コミット）を `.karakuri-origin.json` に書く。Git から入れたものは画面から最新に更新できる
 - `~/.karakuri/plugins` の中で、`.` で始まるもの（`.staging-*`・`.backup-*`・`.runtime`）と `node_modules`（SDK の中継）は karakuri が使う。プラグインとしては読まない
 - 外部パス参照のプラグインは、自分で SDK を解決できるようにしておく（例：開発中のリポジトリで karakuri の `packages/plugin-sdk` を `pnpm link` する）。画面から有効・無効を切り替えたあとは、複製を `~/.karakuri/plugins/.runtime` に置いて読むので、中継の SDK も使える
 
@@ -433,10 +433,10 @@ execute: async () => ({
 | メソッド | パス | 内容 |
 |---|---|---|
 | GET | `/v1/plugins` | 導入済みプラグインの一覧（ID・名前・版・状態・読み込み元・由来・権限・登録したもの・UI 定義・エラー） |
-| POST | `/v1/plugins` | プラグインの導入（`multipart/form-data` の `file` で ZIP アップロード、または JSON の `{ gitUrl, ref?, replace? }` で Git クローン）。`~/.karakuri/plugins/<id>/` に配置して即反映 |
+| POST | `/v1/plugins` | プラグインの導入（`multipart/form-data` の `file` で ZIP アップロード、または JSON の `{ gitUrl, ref?, path?, replace? }` で Git クローン。`path` はリポジトリの中のフォルダ）。`~/.karakuri/plugins/<id>/` に配置して即反映 |
 | PUT | `/v1/plugins/:id` | 有効/無効（`enabled`）・権限制限（`denyCapabilities`）・許可 Bot（`allowedBots`）の変更と即反映 |
 | PUT | `/v1/plugins/:id/settings` | プラグイン自身の設定値・暗号化秘密の保存と、関連する道具一覧の自動更新（`registerSettings` で宣言した項目） |
-| POST | `/v1/plugins/:id/update` | Git から導入したプラグインを最新に更新して即反映 |
+| POST | `/v1/plugins/:id/update` | Git から導入したプラグインを、導入したときのフォルダから最新に更新して即反映 |
 | DELETE | `/v1/plugins/:id` | プラグインの停止・削除（`~/.karakuri/plugins/<id>/` の実体ごと削除。外部パス参照は設定のみ解除）。プラグインの KVS・`ctx.secrets`・設定・`plugin-data/<id>` も消す。道具の提供元の設定は残す |
 | GET | `/v1/plugins/:id/logs` | そのプラグインの直近ログ（メモリ保持、新しい 200 行まで） |
 | ALL | `/v1/plugins/:id/api/*` | プラグイン独自の認証付き API（`http`） |

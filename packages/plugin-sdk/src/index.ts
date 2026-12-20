@@ -354,6 +354,8 @@ export interface PluginOrigin {
   kind: "zip" | "git";
   url?: string;
   ref?: string;
+  /** Git のリポジトリの中で、プラグインを置いたフォルダ（一番上なら無し） */
+  path?: string;
   commit?: string;
   filename?: string;
   installedAt: string;

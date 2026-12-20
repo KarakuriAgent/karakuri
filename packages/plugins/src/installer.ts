@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { inflateRawSync } from "node:zlib";
 import { invalid, type Logger } from "@karakuri/core";
@@ -229,6 +229,53 @@ export function validateGitRef(raw: string | undefined): string | undefined {
   return ref;
 }
 
+const GIT_PATH_RE = /^[A-Za-z0-9._/-]{1,200}$/;
+
+/** リポジトリの中のフォルダ（例: plugin、packages/foo）。前後の / と ./ は外す。.. や絶対パスは拒否 */
+export function validateGitPath(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const path = raw.trim().replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+  if (!path || path === ".") return undefined;
+  const bad = () => invalid(`リポジトリ内のフォルダが不正です: ${raw.trim()}`);
+  if (path.startsWith("/") || !GIT_PATH_RE.test(path)) throw bad();
+  if (path.split("/").some((seg) => !seg || seg === "." || seg === ".." || seg === ".git")) throw bad();
+  return path;
+}
+
+/** from の中に、from の外を指すシンボリックリンクがあれば拒否する（フォルダだけを取り出すと、外への参照になるため） */
+function assertNoEscapingLinks(root: string): void {
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isSymbolicLink()) {
+        const target = resolve(dirname(p), readlinkSync(p));
+        const rel = relative(root, target);
+        if (rel.startsWith("..") || isAbsolute(rel)) throw invalid(`フォルダの外を指すシンボリックリンクがあります: ${relative(root, p)}`);
+      } else if (e.isDirectory()) {
+        walk(p);
+      }
+    }
+  };
+  walk(root);
+}
+
+/** クローンしたリポジトリから、指定のフォルダだけを destDir に移す */
+function takeSubdir(cloneDir: string, path: string, destDir: string): void {
+  let cur = cloneDir;
+  for (const seg of path.split("/")) {
+    cur = join(cur, seg);
+    if (!existsSync(cur)) throw invalid(`リポジトリにフォルダ '${path}' がありません`);
+    const st = lstatSync(cur);
+    if (st.isSymbolicLink()) throw invalid(`フォルダ '${path}' にシンボリックリンクは使えません`);
+    if (!st.isDirectory()) throw invalid(`'${path}' はフォルダではありません`);
+  }
+  const real = realpathSync(cur);
+  const rel = relative(realpathSync(cloneDir), real);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw invalid(`リポジトリ内のフォルダが不正です: ${path}`);
+  assertNoEscapingLinks(real);
+  renameSync(real, destDir);
+}
+
 async function cloneGitRepo(gitUrl: string, ref: string | undefined, destDir: string): Promise<{ commit?: string }> {
   const args = [
     "clone",
@@ -398,18 +445,30 @@ export async function stageZip(zipBytes: Uint8Array, filename: string | undefine
 }
 
 /** Git リポジトリを一時フォルダにクローンして検証する。配置はまだしない */
-export async function stageGit(rawUrl: string, rawRef: string | undefined, opts: StageOptions, expectedId?: string): Promise<StagedPlugin> {
+export async function stageGit(
+  rawUrl: string,
+  rawRef: string | undefined,
+  opts: StageOptions,
+  expectedId?: string,
+  rawPath?: string,
+): Promise<StagedPlugin> {
   const url = validateGitUrl(rawUrl);
   const ref = validateGitRef(rawRef);
+  const path = validateGitPath(rawPath);
   const stageDir = newStageDir(opts.pluginsDir);
+  // フォルダを指定したときは、リポジトリ全体を別の一時フォルダに取り、そのフォルダだけを移す
+  const cloneDir = path ? newStageDir(opts.pluginsDir) : stageDir;
   try {
     const clone = opts.cloneFn ?? cloneGitRepo;
-    const { commit } = await clone(url, ref, stageDir);
-    const origin: PluginOrigin = { kind: "git", url, ...(ref ? { ref } : {}), ...(commit ? { commit } : {}), installedAt: opts.now() };
+    const { commit } = await clone(url, ref, cloneDir);
+    if (path) takeSubdir(cloneDir, path, stageDir);
+    const origin: PluginOrigin = { kind: "git", url, ...(ref ? { ref } : {}), ...(path ? { path } : {}), ...(commit ? { commit } : {}), installedAt: opts.now() };
     return await finishStage(stageDir, origin, opts, expectedId);
   } catch (e) {
     rmSync(stageDir, { recursive: true, force: true });
     throw e;
+  } finally {
+    if (path) rmSync(cloneDir, { recursive: true, force: true });
   }
 }
 

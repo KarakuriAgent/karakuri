@@ -218,10 +218,10 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | メソッド | パス | 説明 |
 |---|---|---|
 | GET | `/v1/plugins` | 導入済みプラグインの一覧（状態・権限・登録したもの・UI・設定・エラー） |
-| POST | `/v1/plugins` | 導入してその場で動かす。`multipart/form-data` の `file`（ZIP、20 MB まで）と `replace`、または JSON の `{"gitUrl","ref"?,"replace"?}`。同じ ID があれば `replace` なしで 409 |
+| POST | `/v1/plugins` | 導入してその場で動かす。`multipart/form-data` の `file`（ZIP、20 MB まで）と `replace`、または JSON の `{"gitUrl","ref"?,"path"?,"replace"?}`。`path` はリポジトリの中のフォルダで、その中身だけを入れる。同じ ID があれば `replace` なしで 409 |
 | PUT / DELETE | `/v1/plugins/:id` | `{"enabled"?,"denyCapabilities"?,"allowedBots"?}` の変更とその場での反映・削除（データ・秘密も消す） |
 | PUT | `/v1/plugins/:id/settings` | `{"values"?,"secrets"?}` プラグイン自身の設定と秘密（`null` で削除） |
-| POST | `/v1/plugins/:id/update` | Git から入れたものを最新にする。新しい版が動かなければ前の版に戻して 400 |
+| POST | `/v1/plugins/:id/update` | Git から入れたものを最新にする（入れたときのフォルダから）。新しい版が動かなければ前の版に戻して 400 |
 | GET | `/v1/plugins/:id/logs` | 直近 200 行のログ |
 | ALL | `/v1/plugins/:id/api/*` | プラグイン独自の API（ログイン必須） |
 | ALL | `/webhooks/plugins/:id/*` | プラグイン独自の公開 API（ログイン不要。本文の上限あり） |

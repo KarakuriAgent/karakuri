@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -116,6 +116,83 @@ describe("PluginManager live reload, SDK resolution and cleanup", () => {
     // 止めると、読み込み用の複製も消える
     await pm.uninstall("gitplug");
     expect(existsSync(join(pluginsDir, RUNTIME_DIR)) ? readdirSync(join(pluginsDir, RUNTIME_DIR)) : []).toEqual([]);
+  });
+
+  it("installs a plugin kept in a folder of a repository, and updates it from the same folder", async () => {
+    let release: Record<string, string> = versionedPlugin("subplug", "1.0.0");
+    const cloned: string[] = [];
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      clock,
+      cloneFn: async (_u, _r, dest) => {
+        cloned.push(dest);
+        writeFiles(join(dest, "plugin"), release);
+        writeFiles(join(dest, "app"), { "build.gradle.kts": "// android" });
+        return { commit: "c0ffee" };
+      },
+      installDepsFn: async () => {},
+    });
+    pm.attachRuntime(runtime);
+    await pm.load();
+    await pm.startAll();
+
+    await expect(pm.installFromGit({ gitUrl: "https://example.com/assistant.git" })).rejects.toThrow("karakuri-plugin.json");
+    const info = await pm.installFromGit({ gitUrl: "https://example.com/assistant.git", path: "./plugin/" });
+    expect(info.origin).toMatchObject({ kind: "git", path: "plugin", commit: "c0ffee" });
+    expect(await runTool("subplug")).toBe("1.0.0");
+    // フォルダの中身だけを置き、ほかの部分や取得に使った一時フォルダは残さない
+    expect(existsSync(join(pluginsDir, "subplug", "karakuri-plugin.json"))).toBe(true);
+    expect(existsSync(join(pluginsDir, "subplug", "app"))).toBe(false);
+    expect(cloned.every((d) => !existsSync(d))).toBe(true);
+
+    release = versionedPlugin("subplug", "2.0.0");
+    expect((await pm.updateFromGit("subplug")).version).toBe("2.0.0");
+    expect(await runTool("subplug")).toBe("2.0.0");
+  });
+
+  it("refuses a folder that leaves the repository or links outside it", async () => {
+    let layout: (dest: string) => void = () => {};
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      clock,
+      cloneFn: async (_u, _r, dest) => {
+        mkdirSync(dest, { recursive: true });
+        layout(dest);
+        return {};
+      },
+      installDepsFn: async () => {},
+    });
+    pm.attachRuntime(runtime);
+    await pm.load();
+    await pm.startAll();
+    const install = (path: string) => pm.installFromGit({ gitUrl: "https://example.com/r.git", path });
+
+    await expect(install("../plugin")).rejects.toThrow("フォルダが不正");
+    await expect(install("/etc")).rejects.toThrow("フォルダが不正");
+    await expect(install(".git")).rejects.toThrow("フォルダが不正");
+    await expect(install("missing")).rejects.toThrow("ありません");
+
+    layout = (dest) => {
+      writeFiles(join(dest, "real"), versionedPlugin("linked", "1.0.0"));
+      symlinkSync(join(dest, "real"), join(dest, "plugin"));
+    };
+    await expect(install("plugin")).rejects.toThrow("シンボリックリンク");
+
+    layout = (dest) => {
+      writeFiles(join(dest, "plugin"), versionedPlugin("leaky", "1.0.0"));
+      writeFileSync(join(dest, "secret.txt"), "x");
+      symlinkSync("../secret.txt", join(dest, "plugin", "secret.txt"));
+    };
+    await expect(install("plugin")).rejects.toThrow("外を指す");
+
+    expect((await pm.list()).plugins).toEqual([]);
+    expect(readdirSync(pluginsDir).filter((n) => n.startsWith(".staging-"))).toEqual([]);
   });
 
   it("lets installed plugins import @karakuri/plugin-sdk and get karakuri's own classes", async () => {

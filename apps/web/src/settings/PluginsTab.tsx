@@ -33,6 +33,7 @@ function InstallPluginCard() {
   const [mode, setMode] = useState<"zip" | "git">("git");
   const [gitUrl, setGitUrl] = useState("");
   const [ref, setRef] = useState("");
+  const [path, setPath] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [replace, setReplace] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,9 +51,10 @@ function InstallPluginCard() {
         if (fileRef.current) fileRef.current.value = "";
       } else {
         if (!gitUrl.trim()) throw new Error("Git リポジトリの URL を入力してください");
-        installed = await api.installPluginGit({ gitUrl: gitUrl.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}), replace });
+        installed = await api.installPluginGit({ gitUrl: gitUrl.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}), ...(path.trim() ? { path: path.trim() } : {}), replace });
         setGitUrl("");
         setRef("");
+        setPath("");
       }
       await reloadConfig();
       toast(`プラグイン「${installed.name}」を導入しました`, installed.status === "active" ? "success" : "info");
@@ -92,7 +94,7 @@ function InstallPluginCard() {
       </div>
 
       {mode === "git" ? (
-        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label className="mb-1 block text-xs text-zinc-500">リポジトリ URL（https:// または git@...）</label>
             <Input
@@ -105,6 +107,10 @@ function InstallPluginCard() {
           <div>
             <label className="mb-1 block text-xs text-zinc-500">ブランチ / タグ（任意）</label>
             <Input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="main" disabled={busy} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-zinc-500">リポジトリ内のフォルダ（任意）</label>
+            <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="plugin" disabled={busy} />
           </div>
         </div>
       ) : (
@@ -393,6 +399,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
             <p className="mt-1 font-mono text-xs text-zinc-500 break-all">
               Git: {p.origin.url}
               {p.origin.ref ? ` (${p.origin.ref})` : ""}
+              {p.origin.path ? ` フォルダ: ${p.origin.path}` : ""}
               {p.origin.commit ? ` @ ${p.origin.commit.slice(0, 7)}` : ""}
             </p>
           ) : p.origin?.kind === "zip" ? (

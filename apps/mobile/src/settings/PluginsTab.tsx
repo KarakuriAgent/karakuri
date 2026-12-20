@@ -91,6 +91,7 @@ function InstallPluginCard() {
   const [mode, setMode] = useState<"zip" | "git">("git");
   const [gitUrl, setGitUrl] = useState("");
   const [ref, setRef] = useState("");
+  const [path, setPath] = useState("");
   const [file, setFile] = useState<{ name: string; uri: string } | null>(null);
   const [replace, setReplace] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -111,9 +112,10 @@ function InstallPluginCard() {
         setFile(null);
       } else {
         if (!gitUrl.trim()) throw new Error("Git リポジトリの URL を入力してください");
-        installed = await api.installPluginGit({ gitUrl: gitUrl.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}), replace });
+        installed = await api.installPluginGit({ gitUrl: gitUrl.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}), ...(path.trim() ? { path: path.trim() } : {}), replace });
         setGitUrl("");
         setRef("");
+        setPath("");
       }
       await reloadConfig();
       toast(`プラグイン「${installed.name}」を導入しました`, installed.status === "active" ? "success" : "info");
@@ -174,6 +176,10 @@ function InstallPluginCard() {
           <View>
             <SmallLabel>ブランチ / タグ（任意）</SmallLabel>
             <Input value={ref} onChangeText={setRef} placeholder="main" editable={!busy} autoCapitalize="none" autoCorrect={false} />
+          </View>
+          <View>
+            <SmallLabel>リポジトリ内のフォルダ（任意）</SmallLabel>
+            <Input value={path} onChangeText={setPath} placeholder="plugin" editable={!busy} autoCapitalize="none" autoCorrect={false} />
           </View>
         </View>
       ) : (
@@ -460,7 +466,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
 
   const origin =
     p.origin?.kind === "git"
-      ? `Git: ${p.origin.url}${p.origin.ref ? ` (${p.origin.ref})` : ""}${p.origin.commit ? ` @ ${p.origin.commit.slice(0, 7)}` : ""}`
+      ? `Git: ${p.origin.url}${p.origin.ref ? ` (${p.origin.ref})` : ""}${p.origin.path ? ` フォルダ: ${p.origin.path}` : ""}${p.origin.commit ? ` @ ${p.origin.commit.slice(0, 7)}` : ""}`
       : p.origin?.kind === "zip"
         ? `ZIP: ${p.origin.filename || "アップロード済み"}`
         : `${p.source.kind === "external" ? "外部パス" : "フォルダ"}: ${p.source.path}`;

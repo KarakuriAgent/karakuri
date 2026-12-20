@@ -22,6 +22,7 @@ export {
   readOrigin,
   stageGit,
   stageZip,
+  validateGitPath,
   validateGitRef,
   validateGitUrl,
   type StageOptions,
