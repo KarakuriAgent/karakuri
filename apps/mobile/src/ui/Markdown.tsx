@@ -198,7 +198,8 @@ const s = StyleSheet.create({
   // rounded bg-black/6 px-1.5 text-[0.85em]
   codespan: { fontFamily: mono, fontSize: 12.75 },
   codePad: { fontFamily: Platform.select({ android: "sans-serif", ios: "System" }) },
-  code: { borderRadius: 8 },
+  // 横スクロールの ScrollView は既定で flexGrow: 1 なので、止めないと縦に伸びて会話の一覧が重なる
+  code: { borderRadius: 8, flexGrow: 0 },
   mono: { fontFamily: mono, fontSize: 13, lineHeight: 24, color: "#f4f4f5" },
   quote: { borderLeftWidth: 4, paddingLeft: 16 },
   item: { flexDirection: "row" },

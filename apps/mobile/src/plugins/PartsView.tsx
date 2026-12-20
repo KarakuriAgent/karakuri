@@ -302,7 +302,8 @@ function PartsTable({ columns, rows }: { columns: string[]; rows: string[][] }) 
           )),
         )}
       </View>
-      <ScrollView horizontal scrollEnabled={!!widths && sumMin > box} contentContainerStyle={{ minWidth: "100%" }}>
+      {/* 横スクロールの ScrollView は既定で flexGrow: 1。会話の道具のカードの中で縦に伸びないよう止める */}
+      <ScrollView horizontal style={{ flexGrow: 0 }} scrollEnabled={!!widths && sumMin > box} contentContainerStyle={{ minWidth: "100%" }}>
         <View style={{ width: widths ? Math.max(box, sum(widths)) : box || undefined }}>
           <View style={[s.tr, { backgroundColor: t.nav }]}>
             {cols.map((c, j) => (
