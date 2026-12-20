@@ -1,6 +1,7 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, type AgentProfile, type BotGroup, type BotView, type Me, type ModelConfig, type PluginListResponse, type ProviderConfig, type Session, type Settings, type SkillView, type ToolApproval, type ToolProviderView, type ToolQuestion, type VoiceStatus } from "../api";
 import { withColors } from "../avatar";
+import { CACHE_WRITE_DELAY, cacheKeys } from "../cache";
 import { connectEvents, type StreamEvent } from "../events";
 import type { ToastKind } from "../ports";
 import { applyEvent, type LiveState } from "../state";
@@ -28,7 +29,10 @@ export interface AppState {
   reloadQuestions(): Promise<void>;
   voiceStatus?: VoiceStatus;
   reloadVoiceStatus(): Promise<VoiceStatus | undefined>;
+  /** 表示できる状態か。写し（キャッシュ）があれば、サーバーから読み終える前に true になる */
   loaded: boolean;
+  /** サーバーから読み終えたか。false の間は、写しの古い値かもしれない */
+  fresh: boolean;
   reloadConfig(): Promise<void>;
   reloadSessions(): Promise<void>;
   /** 全体のイベントを受け取る。"ready" はつながった（つなぎ直した）合図で、状態を読み直す */
@@ -41,6 +45,22 @@ export interface AppState {
 export type EventListener = (e: StreamEvent) => void;
 
 const Ctx = createContext<AppState | null>(null);
+
+/** 写しに置く一式。承認・質問は押せば動くので置かない */
+interface AppSnapshot {
+  me: Me;
+  settings: Settings;
+  providers: ProviderConfig[];
+  models: ModelConfig[];
+  agents: AgentProfile[];
+  groups: BotGroup[];
+  toolProviders: ToolProviderView[];
+  plugins: PluginListResponse;
+  skills: { root: string; skills: SkillView[] };
+  bots: BotView[];
+  sessions: Session[];
+  voiceStatus?: VoiceStatus;
+}
 
 /** サーバーの状態を読み込み、全体のイベントで最新に保つ。表示は環境ごとに行う */
 export function AppProvider({ children }: { children?: ReactNode }) {
@@ -58,6 +78,9 @@ export function AppProvider({ children }: { children?: ReactNode }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>();
   const [loaded, setLoaded] = useState(false);
+  const [fresh, setFresh] = useState(false);
+  /** サーバーから読み終えたら、写しは使わない */
+  const freshRef = useRef(false);
   const listeners = useRef(new Set<EventListener>());
 
   const toast = useCallback((text: string, kind: ToastKind = "info") => platform.toast(text, kind), [platform]);
@@ -113,16 +136,37 @@ export function AppProvider({ children }: { children?: ReactNode }) {
     setLive((cur) => ({ ...cur, questions }));
   }, [api]);
 
+  const reloadSessions = useCallback(async () => setSessions(await api.sessions()), [api]);
+
+  /** すべて読み直す。読み終えたら、写しは使わない */
+  const loading = useRef<Promise<void>>(undefined);
+  const loadAll = useCallback(() => {
+    loading.current ??= (async () => {
+      try {
+        setMe(await api.me());
+        await Promise.all([reloadConfig(), reloadSessions()]);
+        freshRef.current = true;
+        setFresh(true);
+      } finally {
+        loading.current = undefined;
+      }
+    })();
+    return loading.current;
+  }, [api, reloadConfig, reloadSessions]);
+
   const onEvent = useCallback((fn: EventListener) => {
     listeners.current.add(fn);
     return () => void listeners.current.delete(fn);
   }, []);
 
-  // 全体のイベントにつなぎ続ける
+  // 全体のイベントにつなぎ続ける。写しの me が新しくなっても、つなぎ直さない
+  const signedIn = !!me;
   useEffect(() => {
-    if (!loaded || !me) return;
+    if (!loaded || !signedIn) return;
     return connectEvents({ api, presence: platform.presence, network: platform.network }, async (e) => {
       if (e === "ready") {
+        // 開いたときに読めなかった（写しを出している）なら、ここで全部読み直す
+        if (!freshRef.current) void loadAll().catch(() => {});
         const bots = await colored(await api.bots());
         setLive((cur) => ({ ...cur, bots }));
         await Promise.all([reloadApprovals(), reloadQuestions()]);
@@ -131,15 +175,32 @@ export function AppProvider({ children }: { children?: ReactNode }) {
       }
       for (const fn of [...listeners.current]) fn(e);
     });
-  }, [loaded, me, api, platform, colored, reloadApprovals, reloadQuestions]);
-
-  const reloadSessions = useCallback(async () => setSessions(await api.sessions()), [api]);
+  }, [loaded, signedIn, api, platform, colored, reloadApprovals, reloadQuestions, loadAll]);
 
   useEffect(() => {
+    // 写しがあれば先に出す。サーバーの方が先に届いたら使わない
+    void platform.cache
+      ?.get<AppSnapshot>(cacheKeys.app)
+      .then((c) => {
+        if (!c || freshRef.current) return;
+        setMe(c.me);
+        setSettings(c.settings);
+        setProviders(c.providers);
+        setModels(c.models);
+        setAgents(c.agents);
+        setGroups(c.groups);
+        setToolProviders(c.toolProviders);
+        setPlugins(c.plugins);
+        setSkills(c.skills);
+        setLive((cur) => ({ ...cur, bots: c.bots }));
+        setSessions(c.sessions);
+        if (c.voiceStatus) setVoiceStatus(c.voiceStatus);
+        setLoaded(true);
+      })
+      .catch(() => {});
     (async () => {
       try {
-        setMe(await api.me());
-        await Promise.all([reloadConfig(), reloadSessions()]);
+        await loadAll();
         void platform.push.refresh().then((m) => m && toast(m, "error"), () => {});
       } catch (e) {
         report(e);
@@ -147,12 +208,21 @@ export function AppProvider({ children }: { children?: ReactNode }) {
         setLoaded(true);
       }
     })();
-  }, [api, platform, reloadConfig, reloadSessions, report, toast]);
+  }, [api, platform, loadAll, report, toast]);
 
   const { bots, approvals, questions } = live;
+
+  // サーバーから読んだ後は、変わるたびに写しを書き直す
+  useEffect(() => {
+    if (!fresh || !me || !platform.cache) return;
+    const snapshot: AppSnapshot = { me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, ...(voiceStatus ? { voiceStatus } : {}) };
+    const t = setTimeout(() => void platform.cache?.set(cacheKeys.app, snapshot).catch(() => {}), CACHE_WRITE_DELAY);
+    return () => clearTimeout(t);
+  }, [fresh, platform, me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, voiceStatus]);
+
   const value = useMemo(
-    () => ({ me, settings, providers, models, agents, groups, toolProviders, plugins, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, reloadConfig, reloadSessions, onEvent, toast, report }),
-    [me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, reloadConfig, reloadSessions, onEvent, toast, report],
+    () => ({ me, settings, providers, models, agents, groups, toolProviders, plugins, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, fresh, reloadConfig, reloadSessions, onEvent, toast, report }),
+    [me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, fresh, reloadConfig, reloadSessions, onEvent, toast, report],
   );
 
   return createElement(Ctx.Provider, { value }, children);

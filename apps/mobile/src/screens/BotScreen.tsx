@@ -17,7 +17,7 @@ import { confirmAsk, Hint } from "../ui/kit";
 
 export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: string }) {
   const { api } = useClient();
-  const { bots, models, groups, settings, toolProviders, loaded, report } = useApp();
+  const { bots, models, groups, settings, toolProviders, fresh, report } = useApp();
   const bot = bots.find((b) => b.id === botId);
   const chat = useBotChat(botId);
   const visible = useVisible();
@@ -34,8 +34,8 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
   const effective = resolveEffectiveModel(bot, models, override);
   const model = effective.model;
 
-  // 削除された Bot
-  const lost = loaded && !bot;
+  // 削除された Bot。写しの一覧には、新しい Bot がまだないことがある
+  const lost = fresh && !bot;
   useEffect(() => {
     if (lost) router.replace("/");
   }, [lost]);

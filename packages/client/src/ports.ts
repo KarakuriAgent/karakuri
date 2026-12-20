@@ -31,6 +31,15 @@ export interface KeyValueStore {
   delete(key: string, o?: { secure?: boolean }): Promise<void>;
 }
 
+/**
+ * 前に読んだ応答の写し。通信が遅くても、先にこれを出して裏で読み直す（docs/mobile-app.md）。
+ * 消えても困らないものだけを置く。承認・質問など、押せば動くものは置かない
+ */
+export interface CachePort {
+  get<T>(key: string): Promise<T | undefined>;
+  set(key: string, value: unknown): Promise<void>;
+}
+
 /** 見ているか。通知を止める判断（docs/notifications.md の 5 章）に使う */
 export interface PresencePort {
   visible(): boolean;
@@ -56,6 +65,8 @@ export interface ClientPlatform {
   http: HttpPort;
   auth: AuthPort;
   storage: KeyValueStore;
+  /** ない環境（Web）は、毎回サーバーから読む */
+  cache?: CachePort;
   presence: PresencePort;
   network: NetworkPort;
   push: PushRegistrar;

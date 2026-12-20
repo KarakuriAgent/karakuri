@@ -14,7 +14,7 @@ import { useTheme } from "../ui/theme";
 export function ChatScreen({ sessionId }: { sessionId?: string }) {
   const { api } = useClient();
   const t = useTheme();
-  const { sessions, agents, models, settings, loaded, reloadSessions, report } = useApp();
+  const { sessions, agents, models, settings, fresh, reloadSessions, report } = useApp();
   const session = sessions.find((s) => s.id === sessionId);
   const agent = agents.find((a) => a.id === (session?.agentId ?? settings.defaultAgentId));
   const chat = useChat(sessionId, () => void reloadSessions().catch(() => {}));
@@ -23,8 +23,8 @@ export function ChatScreen({ sessionId }: { sessionId?: string }) {
   const effective = resolveEffectiveModel(agent, models, override);
   const model = effective.model;
 
-  // 削除されたチャット
-  const lost = !!sessionId && loaded && !sessions.some((x) => x.id === sessionId);
+  // 削除されたチャット。写しの一覧には、新しいチャットがまだないことがある
+  const lost = !!sessionId && fresh && !sessions.some((x) => x.id === sessionId);
   useEffect(() => {
     if (lost) router.replace("/new");
   }, [lost]);

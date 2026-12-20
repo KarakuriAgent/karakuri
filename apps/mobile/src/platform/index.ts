@@ -3,6 +3,7 @@ import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
 import { createApi, createClient, type Api, type Client, type ClientPlatform } from "@karakuri/client";
 import type { Session } from "../session";
+import { createCache } from "./cache";
 import { mobileNetwork, mobilePresence } from "./presence";
 import { refreshPush } from "./push";
 import { storage } from "./storage";
@@ -23,6 +24,7 @@ export function createMobileClient(session: Session, unauthorized: () => void): 
       unauthorized,
     },
     storage,
+    cache: createCache(session.server),
     presence: mobilePresence,
     network: mobileNetwork,
     push: { refresh: async () => (api ? refreshPush(api) : undefined) },

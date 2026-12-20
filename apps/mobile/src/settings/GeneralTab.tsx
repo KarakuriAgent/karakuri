@@ -5,6 +5,7 @@ import * as Clipboard from "expo-clipboard";
 import { Check, Copy, KeyRound, LogOut, Send, Trash2 } from "lucide-react-native";
 import type { ApiTokenView, PushDeviceView } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
+import { cacheSize, clearCache } from "../platform/cache";
 import { disablePush, enablePush, savedDevice } from "../platform/push";
 import { clearWidget } from "../widget/WidgetSync";
 import { useSession } from "../session";
@@ -225,6 +226,42 @@ function ApiTokensCard() {
   );
 }
 
+const sizeText = (n: number) => (n < 1024 * 1024 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/** 前に読んだ一覧や会話の写し。消すと、次に開くときはサーバーから読み終えるまで待つ */
+function CacheCard() {
+  const { toast, report } = useApp();
+  const [size, setSize] = useState<number>();
+  const [busy, setBusy] = useState(false);
+  const reload = useCallback(() => cacheSize().then(setSize, () => setSize(undefined)), []);
+  useEffect(() => void reload(), [reload]);
+  return (
+    <Card>
+      <H2>キャッシュ</H2>
+      <Hint>前に読んだ一覧や会話をこの端末に置いて、通信が遅くても先に表示します。表示のあとにサーバーから読み直します。</Hint>
+      <Txt>使っている大きさ: {size === undefined ? "-" : sizeText(size)}</Txt>
+      <Button
+        icon={Trash2}
+        loading={busy}
+        onPress={async () => {
+          setBusy(true);
+          try {
+            await clearCache();
+            toast("キャッシュを消しました", "success");
+          } catch (e) {
+            report(e);
+          } finally {
+            await reload();
+            setBusy(false);
+          }
+        }}
+      >
+        キャッシュを消す
+      </Button>
+    </Card>
+  );
+}
+
 export function GeneralTab() {
   const { api } = useClient();
   const { settings, me, reloadConfig, toast, report } = useApp();
@@ -256,6 +293,8 @@ export function GeneralTab() {
       <NotificationsCard />
 
       <ApiTokensCard />
+
+      <CacheCard />
 
       <Card>
         <H2>アカウント</H2>

@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
 import * as WebBrowser from "expo-web-browser";
+import { clearCache } from "./platform/cache";
 import { storage } from "./platform/storage";
 import { normalizeServer, queryOf } from "./url";
 
@@ -82,6 +83,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const forget = useCallback(async () => {
     await storage.delete(KEY_TOKEN, { secure: true });
     await storage.delete(KEY_TOKEN_ID);
+    await clearCache().catch(() => {}); // 前の会話を端末に残さない
     setSession(undefined);
   }, []);
 

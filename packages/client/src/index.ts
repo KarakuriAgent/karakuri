@@ -1,6 +1,7 @@
 export * from "./api";
 export * from "./attention";
 export * from "./avatar";
+export * from "./cache";
 export * from "./client";
 export * from "./command";
 export * from "./events";

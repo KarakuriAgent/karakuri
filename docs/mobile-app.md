@@ -89,6 +89,8 @@ interface ClientPlatform {
   http: HttpPort;
   auth: AuthPort;
   storage: KeyValueStore;
+  /** ない環境は、毎回サーバーから読む */
+  cache?: CachePort;
   presence: PresencePort;
   network: NetworkPort;
   push: PushRegistrar;
@@ -119,6 +121,12 @@ interface KeyValueStore {
   get(key: string, o?: { secure?: boolean }): Promise<string | undefined>;
   set(key: string, value: string, o?: { secure?: boolean }): Promise<void>;
   delete(key: string, o?: { secure?: boolean }): Promise<void>;
+}
+
+/** 前に読んだ応答の写し。先にこれを出して、裏で読み直す（5 章「通信が遅いとき」） */
+interface CachePort {
+  get<T>(key: string): Promise<T | undefined>;
+  set(key: string, value: unknown): Promise<void>;
 }
 
 /** 見ているか。通知を止める判断（docs/notifications.md の 5 章）に使う */
@@ -166,6 +174,7 @@ interface AudioPort {
 | `HttpPort` | ブラウザの `fetch` | `expo/fetch`（本文を読みながら受け取れる） |
 | `AuthPort` | Cookie。401 で `/auth/login` へ | 端末用トークン。401 でログイン画面へ |
 | `KeyValueStore` | `localStorage`（secure は使わない） | `expo-secure-store`（secure）と `AsyncStorage` |
+| `CachePort` | なし（同じマシンから読むので待たない） | `expo-sqlite`（`apps/mobile/src/platform/cache.ts`） |
 | `PresencePort` | `visibilitychange` と、入力のイベント | `AppState` と、画面に触れたとき |
 | `NetworkPort` | `window` の `online` | `@react-native-community/netinfo` |
 | `PushRegistrar` | 今の `lib/push.ts`（Web Push） | `expo-notifications` と FCM（7 章） |
@@ -259,6 +268,17 @@ Expo Router を使い、**URL を Web と同じにする**。通知の `path` �
 
 - 全体のイベント（`/v1/events`）は、アプリが表にある間だけつなぐ。裏に回ったら切り、表に戻ったらつなぎ直して、最新の状態を読み直す（Web の「つなぎ直したら読み直す」と同じ決まり）
 - 裏にある間の知らせは、通知だけで受け取る
+
+### 通信が遅いとき
+
+- 前に読んだ応答の写し（キャッシュ）を端末の SQLite（`cache.db`）に置き、開いたときは先にそれを出して、裏でサーバーから読み直す。届いたら差し替えて、写しも書き直す
+- 置くもの：開いた直後に要る一式（自分・設定・プロバイダー・モデル・エージェント・グループ・道具・プラグイン・スキル・Bot・チャットの一覧・音声の状態）、チャットごとの履歴、Bot ごとの会話の最後のページ。履歴は新しい方から 100 件まで
+- 置かないもの：承認・質問・Bot の受信箱。押せば動くので、古い値を出さない。秘密の値（API キー）は一覧の応答に入らないので、写しにも残らない
+- 写しは実行していないときだけ書く。送信中の仮のメッセージは置かない。写しを出している間に送ったものは、サーバーの履歴が届いても消さない
+- サーバーの URL ごとに分けて置く。全体で 32 MB を超えたら、古く使ったものから消す。形を変えたときはキーの版（`packages/client/src/cache.ts` の `VERSION`）を上げる
+- `AppState.loaded` は写しを出せた時点で true、`fresh` はサーバーから読み終えたら true。「削除されたチャット・Bot」の判定は `fresh` で行う（写しの一覧には、新しく作ったものがまだないため）
+- 開いたときに読めなかったら写しのまま使い、全体のイベントがつながった時点で全部読み直す
+- 設定の「一般」の「キャッシュ」で、大きさを見て消せる。ログアウトや、トークンが使えなくなったときも消す
 
 ### 共有メニュー
 

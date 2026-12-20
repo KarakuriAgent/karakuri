@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type UserInput } from "../api";
+import { ApiError, type ChatMessage, type UserInput } from "../api";
+import { CACHE_WRITE_DELAY, cacheKeys, cacheableMessages } from "../cache";
 import { useApp } from "./AppProvider";
 import { useClient } from "./context";
 import { useRunView } from "./useRunView";
@@ -9,7 +10,7 @@ export const pendingSends = new Map<string, UserInput>();
 
 export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
   const { onEvent } = useApp();
-  const { api, attention } = useClient();
+  const { api, attention, platform } = useClient();
   const { messages, setMessages, draft, setDraft, tools, setTools, runId, setRunId, error, setError, consume } = useRunView();
   const [loading, setLoading] = useState(false);
   /** 届かなかった入力。入力欄に戻す */
@@ -19,6 +20,8 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
   const streamAbort = useRef<AbortController | null>(null);
   const sendingLocal = useRef(false);
   const followedRuns = useRef(new Set<string>());
+  /** サーバーから履歴を読み終えた会話。写しを書くのは、その後だけ */
+  const synced = useRef<string | undefined>(undefined);
   const onRunEndRef = useRef(onRunEnd);
   onRunEndRef.current = onRunEnd;
 
@@ -57,15 +60,35 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
     setError(null);
     setRunId(null);
     followedRuns.current.clear();
+    synced.current = undefined;
     if (!sessionId) return;
     const ac = new AbortController();
     streamAbort.current = ac;
     setLoading(true);
+    let got = false;
+    /** 写しから出したメッセージ */
+    const cached = new Set<string>();
+    // 写しがあれば先に出す。サーバーの方が先に届いたら使わない
+    void platform.cache
+      ?.get<ChatMessage[]>(cacheKeys.chat(sessionId))
+      .then((c) => {
+        if (!c || got || ac.signal.aborted) return;
+        for (const m of c) cached.add(m.id);
+        setMessages((cur) => [...c, ...cur]);
+        setLoading(false);
+      })
+      .catch(() => {});
     (async () => {
       try {
         const [detail, msgs] = await Promise.all([api.session(sessionId), api.messages(sessionId)]);
         if (ac.signal.aborted) return;
-        setMessages(msgs);
+        got = true;
+        // 写しを出している間に送ったものは残す
+        setMessages((cur) => {
+          const ids = new Set(msgs.map((m) => m.id));
+          return [...msgs, ...cur.filter((m) => !ids.has(m.id) && !cached.has(m.id))];
+        });
+        synced.current = sessionId;
         setLoading(false);
         if (!detail.activeRunId) attention.reportSeen([msgs.at(-1)?.meta.runId]);
         const pending = pendingSends.get(sessionId);
@@ -127,6 +150,13 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
+
+  // 実行していないときに、履歴の写しを書き直す
+  useEffect(() => {
+    if (!sessionId || runId !== null || synced.current !== sessionId || !platform.cache) return;
+    const t = setTimeout(() => void platform.cache?.set(cacheKeys.chat(sessionId), cacheableMessages(messages)).catch(() => {}), CACHE_WRITE_DELAY);
+    return () => clearTimeout(t);
+  }, [sessionId, runId, messages, platform]);
 
   const sendInner = useCallback(
     async (sid: string, input: UserInput, ac: AbortController) => {

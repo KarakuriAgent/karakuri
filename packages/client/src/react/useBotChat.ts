@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type BotSendInput, type InboxItem, type UserInput } from "../api";
+import { ApiError, type BotSendInput, type ChatMessage, type InboxItem, type UserInput } from "../api";
+import { CACHE_WRITE_DELAY, cacheKeys, cacheableMessages } from "../cache";
 import { useApp } from "./AppProvider";
 import { useClient } from "./context";
 import { useRunView } from "./useRunView";
@@ -7,7 +8,7 @@ import { useRunView } from "./useRunView";
 /** Bot の会話。送信はすぐ終わり、進み具合は全体のイベントと、実行ごとのイベントで受け取る */
 export function useBotChat(botId: string) {
   const { onEvent } = useApp();
-  const { api, attention } = useClient();
+  const { api, attention, platform } = useClient();
   const view = useRunView();
   const { messages, setMessages, setDraft, setTools, setRunId, setError, consume } = view;
   const [pending, setPending] = useState<InboxItem[]>([]);
@@ -25,6 +26,8 @@ export function useBotChat(botId: string) {
   const session = useRef<{ ac: AbortController; ready: boolean; missed?: string; tail: Promise<void>; followed: Set<string> }>(undefined);
 
   const syncRef = useRef<() => void>(() => {});
+  /** サーバーから会話を読み終えた Bot。写しを書くのは、その後だけ */
+  const synced = useRef<string | undefined>(undefined);
 
   const follow = useCallback(
     (runId: string) => {
@@ -52,8 +55,7 @@ export function useBotChat(botId: string) {
     const s: NonNullable<typeof session.current> = { ac: new AbortController(), ready: false, tail: Promise.resolve(), followed: new Set() };
     session.current = s;
     try {
-      const chat = await api.botChat(botId);
-      const page = await api.botMessages(botId);
+      const [chat, page] = await Promise.all([api.botChat(botId), api.botMessages(botId)]);
       if (s.ac.signal.aborted) return;
       setMessages((cur) => {
         // 読み込み済みの古い履歴は残す
@@ -69,6 +71,7 @@ export function useBotChat(botId: string) {
       setRunId(null);
       if (chat.lastRun?.error && !page.messages.at(-1)?.meta.error) setError(chat.lastRun.error);
       setLoading(false);
+      synced.current = botId;
       s.ready = true;
       const run = chat.activeRunId ?? s.missed;
       if (run) follow(run);
@@ -81,6 +84,17 @@ export function useBotChat(botId: string) {
   syncRef.current = () => void sync();
 
   useEffect(() => {
+    synced.current = undefined;
+    // 写しがあれば先に出す。サーバーの方が先に届いたら使わない
+    void platform.cache
+      ?.get<{ messages: ChatMessage[]; hasMore: boolean }>(cacheKeys.bot(botId))
+      .then((c) => {
+        if (!c || session.current?.ready) return;
+        setMessages((cur) => (cur.length ? cur : c.messages));
+        setHasMore(c.hasMore);
+        setLoading(false);
+      })
+      .catch(() => {});
     void sync();
     const off = onEvent((e) => {
       if (e === "ready") return void sync();
@@ -127,7 +141,16 @@ export function useBotChat(botId: string) {
       off();
       session.current?.ac.abort(); // 画面を離れても、実行はサーバーで続く
     };
-  }, [botId, follow, onEvent, setError, setMessages, sync]);
+  }, [botId, follow, onEvent, platform, setError, setMessages, sync]);
+
+  // 実行していないときに、最後のページの写しを書き直す
+  useEffect(() => {
+    if (view.runId !== null || synced.current !== botId || !platform.cache) return;
+    const kept = cacheableMessages(messages);
+    const value = { messages: kept, hasMore: hasMore || kept.length < messages.filter((m) => !m.id.startsWith("local-")).length };
+    const t = setTimeout(() => void platform.cache?.set(cacheKeys.bot(botId), value).catch(() => {}), CACHE_WRITE_DELAY);
+    return () => clearTimeout(t);
+  }, [botId, view.runId, messages, hasMore, platform]);
 
   const send = async (input: BotSendInput) => {
     setError(null);
