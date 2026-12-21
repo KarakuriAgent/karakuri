@@ -23,10 +23,14 @@ describe("needsCompaction", () => {
     expect(needsCompaction(entries, budget, 100)).toBe(true);
   });
 
-  it("trusts a larger measurement over the estimate", () => {
+  it("uses the measurement and estimates only what came after it", () => {
     const entries = [user(1_000), assistant(500, 15_000), user(100)];
     expect(conversationTokens(entries, budget)).toBe(15_100);
     expect(needsCompaction(entries, budget, 100)).toBe(true);
+    // 見積もりの方が大きくても、実測があればそちらを使う（日本語は見積もりが多めになる）
+    const ja = [user(12_000), assistant(500, 7_000), user(100)];
+    expect(conversationTokens(ja, budget)).toBe(7_100);
+    expect(needsCompaction(ja, budget, 100)).toBe(false);
   });
 });
 

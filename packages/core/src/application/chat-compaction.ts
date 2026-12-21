@@ -61,12 +61,14 @@ export interface CompactionBudget {
   maxOutput: number;
 }
 
-/** 今の会話の長さ。実測があれば、それと後ろの見積もりの和と、全体の見積もりの大きい方 */
+/**
+ * 今の会話の長さ。実測があれば、それと後ろの見積もりの和。なければ全体の見積もり。
+ * 見積もりは多め（日本語は 1 文字 1 トークン）なので、実測があるときに混ぜると、入るのに早く要約してしまう
+ */
 export function conversationTokens(entries: CompactionEntry[], b: Pick<CompactionBudget, "fixed">): number {
-  const estimated = b.fixed + entries.reduce((n, e) => n + e.tokens, 0);
   const i = entries.findLastIndex((e) => e.measured !== undefined);
-  if (i < 0) return estimated;
-  return Math.max(estimated, entries[i]!.measured! + entries.slice(i + 1).reduce((n, e) => n + e.tokens, 0));
+  if (i < 0) return b.fixed + entries.reduce((n, e) => n + e.tokens, 0);
+  return entries[i]!.measured! + entries.slice(i + 1).reduce((n, e) => n + e.tokens, 0);
 }
 
 /** 普段の応答と要約の出力が入らなくなりそうなら true。要約を頼む分の空きを残して判定する */

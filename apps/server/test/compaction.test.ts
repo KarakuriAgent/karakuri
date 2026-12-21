@@ -60,7 +60,8 @@ describe("chat compaction", () => {
   it("passes everything while it fits, summarizes on the same conversation when it would not, and keeps the summary", async () => {
     const { call } = setup();
     await configure(call);
-    const long = (c: string) => c.repeat(2_500);
+    // 偽のモデルは 4 文字を 1 トークンと数えるので、見積もりと揃うよう ASCII で埋める
+    const long = (c: string) => c.repeat(10_000);
     const seen: Context[] = [];
     faux.setResponses([
       (ctx) => {
@@ -83,10 +84,10 @@ describe("chat compaction", () => {
     ]);
 
     const sid = (await call("POST", "/v1/sessions", {})).json.id;
-    expect((await call("POST", `/v1/sessions/${sid}/messages`, { text: long("あ") })).json.status).toBe("completed");
+    expect((await call("POST", `/v1/sessions/${sid}/messages`, { text: long("a") })).json.status).toBe("completed");
     expect((await call("GET", `/v1/sessions/${sid}`)).json.context).toBeUndefined();
 
-    const r2 = await call("POST", `/v1/sessions/${sid}/messages`, { text: long("い") });
+    const r2 = await call("POST", `/v1/sessions/${sid}/messages`, { text: long("b") });
     expect(r2.json.status).toBe("completed");
 
     // 要約の依頼：先頭側は普段の返信とまったく同じ（キャッシュが効く）
@@ -101,7 +102,7 @@ describe("chat compaction", () => {
     expect(text(after.messages[0]!)).toContain("<summary>");
     expect(text(after.messages[0]!)).toContain("あ を 2500 字送られた");
     expect(after.messages.slice(1).map((m) => m.role)).toEqual(["assistant", "user"]);
-    expect(text(after.messages.at(-1)!)).toContain("いいい");
+    expect(text(after.messages.at(-1)!)).toContain("bbb");
 
     // 境目と要約はセッションに残り、DB の会話は消えない
     const s = (await call("GET", `/v1/sessions/${sid}`)).json;
@@ -126,8 +127,8 @@ describe("chat compaction", () => {
       fauxAssistantMessage("二つ目"),
     ]);
     const sid = (await call("POST", `/v1/sessions`, {})).json.id;
-    await call("POST", `/v1/sessions/${sid}/messages`, { text: "あ".repeat(2_500) });
-    const r = await call("POST", `/v1/sessions/${sid}/messages`, { text: "い".repeat(2_500) });
+    await call("POST", `/v1/sessions/${sid}/messages`, { text: "a".repeat(10_000) });
+    const r = await call("POST", `/v1/sessions/${sid}/messages`, { text: "b".repeat(10_000) });
     expect(r.json.status).toBe("completed");
     expect(r.json.messages.at(-1).parts[0].text).toBe("二つ目");
     expect((await call("GET", `/v1/sessions/${sid}`)).json.context).toBeUndefined();
