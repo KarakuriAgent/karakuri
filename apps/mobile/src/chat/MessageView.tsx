@@ -279,6 +279,36 @@ export function DraftView({ draft, toolRunning = false, voice }: { draft: Draft 
   );
 }
 
+/** ここより前を要約に置き換えた境目。押すと要約が見られる（チャットの compact） */
+export function CompactionDivider({ summary }: { summary: string }) {
+  const l = useLook();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ paddingVertical: 8 }}>
+      <Pressable onPress={() => setOpen((o) => !o)} style={{ flexDirection: "row", alignItems: "center", gap: 12 }} accessibilityRole="button">
+        <View style={{ flex: 1, height: 1, backgroundColor: l.line }} />
+        <Text style={{ fontSize: 12, color: l.muted }}>{open ? "要約を閉じる" : "ここより前は要約して渡しています"}</Text>
+        <View style={{ flex: 1, height: 1, backgroundColor: l.line }} />
+      </Pressable>
+      {open ? (
+        <View style={[s.bubble, { backgroundColor: l.bubble, marginTop: 8, maxWidth: "100%" }]}>
+          <Markdown text={summary} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** 会話が長くなったので、古い部分を要約している */
+export function CompactingNote() {
+  const l = useLook();
+  return (
+    <Pulse>
+      <Text style={{ textAlign: "center", fontSize: 12, color: l.muted, paddingVertical: 4 }}>会話が長くなったため、ここまでを要約しています…</Text>
+    </Pulse>
+  );
+}
+
 const s = StyleSheet.create({
   center: { alignItems: "center", paddingVertical: 6 },
   marker: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 4 },

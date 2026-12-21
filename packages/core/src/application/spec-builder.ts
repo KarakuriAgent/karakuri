@@ -71,7 +71,9 @@ export class AgentSpecBuilder {
     const ctx: ResolveContext = { agent, model, provider, sessionId };
 
     const { ids, clock, logger } = this.deps;
-    const runner = new ToolRunner({ outputs: stores.toolOutputs, files: stores.toolFiles, apps: { repo: stores.appViews, agentId: agent.id }, ids, clock, logger }, effectiveWindow(model, provider), this.deps.gate.open(agent.id), this.deps.interactions?.open(agent.id));
+    // チャットは普段は会話を全部渡し、溢れそうなときだけ compact するので、モデル本来の長さを基準にする
+    const window = agent.kind === "chat" ? model.contextWindow : effectiveWindow(model, provider);
+    const runner = new ToolRunner({ outputs: stores.toolOutputs, files: stores.toolFiles, apps: { repo: stores.appViews, agentId: agent.id }, ids, clock, logger }, window, this.deps.gate.open(agent.id), this.deps.interactions?.open(agent.id));
 
     const rawParams = agent.params ?? {};
     const params =

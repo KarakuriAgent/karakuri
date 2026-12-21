@@ -64,6 +64,20 @@ export interface RunRequest {
   spec: ResolvedAgentSpec;
   history: ChatMessage[];
   input: UserInput;
+  /**
+   * チャットだけ。会話がコンテキストに入らなくなりそうなときだけ、モデルを呼ぶ前に古い部分を要約に置き換える
+   * （chat-compaction.ts）。置き換えたら context.compacted を流す。省略時は何もしない（Bot Chat）
+   */
+  compaction?: RunCompaction;
+}
+
+export interface RunCompaction {
+  /** 基準にするコンテキスト長 */
+  window: number;
+  /** この日時（ミリ秒）より前の応答の実測値は使わない。前に要約したときの値は、要約より前の分を含むため */
+  since: number;
+  /** 今回の入力を保存したメッセージの ID。ここから後ろを残せるようにする */
+  inputMessageId: string;
 }
 
 /** steer で渡した入力が会話に入ったことの通知。core が保存して message.injected にする */

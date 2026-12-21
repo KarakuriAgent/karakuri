@@ -96,7 +96,7 @@ export function renderMessage(m: { text: string; author?: MessageAuthor; receive
  * withRecall が false なら、添えた記録を出さない（本人以外が発端の実行に、過去の記録を見せないため）
  */
 export function forModel(m: ChatMessage, timezone: string, withRecall = true): ChatMessage {
-  if (m.role !== "user") return m;
+  if (m.role !== "user" || m.meta.compacted) return m;
   const recall = withRecall ? m.recall : undefined;
   return {
     ...m,

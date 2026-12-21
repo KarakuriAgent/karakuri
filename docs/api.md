@@ -234,7 +234,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 実行は HTTP 接続から独立しています。SSE が途中で切れても実行は最後まで走り、結果は DB に保存されます。同じセッションで同時に実行できるのは 1 本までで、チャット（`/v1/sessions`）の 2 本目は `409`（`busy`）になります。
 
 - 実行イベント（`/v1/sessions/:id/messages`・`/v1/runs/:runId/events`）：
-  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `approval.requested` / `approval.updated`（要約が付いた） / `approval.resolved` / `question.asked` / `question.resolved`（答えは含まない） / `message.completed` / `run.completed` / `run.failed`
+  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `approval.requested` / `approval.updated`（要約が付いた） / `approval.resolved` / `question.asked` / `question.resolved`（答えは含まない） / `message.completed` / `context.compacting` / `context.compacted`（チャットだけ。`startMessageId` と `summary` が付く。要約できなかったときは付かない） / `run.completed` / `run.failed`
 - 全チャット共通の SSE（`GET /v1/events`）：
   データ形式は `{agentId, sessionId?, event}` です。上記の実行イベントに加えて `inbox.updated` / `bot.state` / `chat.reset` / `memory.updating` / `memory.updated` / `memory.failed` が流れます。リプレイしないため、`ready` を受け取ってから `/v1/bots/:id/chat` や `/v1/bots` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつきます。
 
@@ -256,7 +256,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 - 1 つのユーザーメッセージから生まれる Bot 間のメッセージは、返信も含めて 20 件までです。同じ相手への同じ依頼は断り、返信への自動返信はしません
 - サーバーの再起動で中断した実行は、やり直さずに失敗として送信元に伝えます。順番待ちのものは起動時に再開します
 - モデルに渡すのは、直近 10〜20 やりとりと中期記憶だけです。履歴は DB にすべて残ります。更新は返信の後に裏で行い、`memory.updating` / `memory.updated` / `memory.failed` を `/v1/events` に流します（設計の詳細は [docs/bot-memory.md](bot-memory.md)、画面やグループの仕様は [docs/bot-ui.md](bot-ui.md) を参照）
-- `/v1/sessions` のチャットは切り詰めません
+- `/v1/sessions` のチャットは切り詰めず、すべて渡します。モデル本来のコンテキスト長に入らなくなりそうなときだけ、古い部分を要約に置き換えます（実行の途中でも）。境目と要約はセッションの `context`（`startMessageId`・`trimmedAt`・`summary`）に入ります（詳細は [docs/chat-compaction.md](chat-compaction.md)）
 
 ## モデルに渡すメッセージと思考
 

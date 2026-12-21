@@ -3,6 +3,11 @@ import type { ChatMessage, RunEvent } from "../api";
 import type { Draft, ToolActivity } from "../run";
 import { useClient } from "./context";
 
+export interface Compaction {
+  startMessageId: string;
+  summary: string;
+}
+
 /** 会話と、実行中の様子。チャットと Bot で共通 */
 export function useRunView() {
   const { attention } = useClient();
@@ -11,6 +16,10 @@ export function useRunView() {
   const [tools, setTools] = useState<ToolActivity[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** 会話が長くなったので、古い部分を要約している（チャットだけ） */
+  const [compacting, setCompacting] = useState(false);
+  /** モデルに渡す会話の境目と、それより前を置き換えた要約（チャットだけ） */
+  const [compaction, setCompaction] = useState<Compaction | null>(null);
 
   /** イベントを画面に反映する。ended が false なら、終わる前に接続が切れている */
   const consume = useCallback(async (events: AsyncGenerator<RunEvent>, optimisticId?: string, onEvent?: (e: RunEvent) => void) => {
@@ -21,7 +30,14 @@ export function useRunView() {
       for await (const e of events) {
         onEvent?.(e);
         if (e.type === "run.completed" || e.type === "run.failed") attention.reportSeen([e.runId]);
+        if (e.type !== "context.compacting") setCompacting(false);
         switch (e.type) {
+          case "context.compacting":
+            setCompacting(true);
+            break;
+          case "context.compacted":
+            if (e.startMessageId && e.summary !== undefined) setCompaction({ startMessageId: e.startMessageId, summary: e.summary });
+            break;
           case "run.started":
             started = true;
             setRunId(e.runId);
@@ -78,5 +94,5 @@ export function useRunView() {
     return { started, ended, failure };
   }, [attention]);
 
-  return { messages, setMessages, draft, setDraft, tools, setTools, runId, setRunId, error, setError, consume };
+  return { messages, setMessages, draft, setDraft, tools, setTools, runId, setRunId, error, setError, compacting, compaction, setCompaction, consume };
 }

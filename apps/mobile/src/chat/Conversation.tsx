@@ -14,7 +14,7 @@ import { Avatar } from "../ui/Avatar";
 import { useMenu } from "../menu/SideMenu";
 import type { IconType } from "../ui/kit";
 import { Composer } from "./Composer";
-import { DraftView, LiveVoiceTranscript, MessageView } from "./MessageView";
+import { CompactingNote, CompactionDivider, DraftView, LiveVoiceTranscript, MessageView } from "./MessageView";
 import { QuestionCard } from "./QuestionCard";
 import { ToolCardView } from "./ToolCardView";
 import { BlurTarget, Fade, Frost, Pulse, shadow, Spinner, useLook, useReduceMotion } from "./look";
@@ -39,6 +39,10 @@ export interface ConversationProps {
   draft: Draft | null;
   tools: ToolActivity[];
   running: boolean;
+  /** 会話が長くなったので、古い部分を要約している（チャットだけ） */
+  compacting?: boolean;
+  /** モデルに渡す会話の境目と、それより前を置き換えた要約（チャットだけ） */
+  compaction?: { startMessageId: string; summary: string } | null;
   loading: boolean;
   error: string | null;
   clearError(): void;
@@ -269,6 +273,7 @@ export function Conversation(p: ConversationProps) {
       case "message":
         return (
           <View style={{ gap: 16 }}>
+            {p.compaction?.startMessageId === item.message.id ? <CompactionDivider summary={p.compaction.summary} /> : null}
             {item.time ? <Text style={[s.time, { color: l.muted }]}>{item.time}</Text> : null}
             <MessageView message={item.message} calls={calls.get(item.message.id)} accent={accent} />
           </View>
@@ -276,7 +281,12 @@ export function Conversation(p: ConversationProps) {
       case "live":
         return <LiveVoiceTranscript text={item.text} accent={accent} />;
       case "draft":
-        return <DraftView draft={item.draft} toolRunning={toolRunning} voice={inCall || Boolean(p.messages.findLast((m) => m.role === "user")?.meta.voice)} />;
+        return (
+          <View>
+            {p.running && p.compacting ? <CompactingNote /> : null}
+            <DraftView draft={item.draft} toolRunning={toolRunning} voice={inCall || Boolean(p.messages.findLast((m) => m.role === "user")?.meta.voice)} />
+          </View>
+        );
       case "pending":
         return (
           <View style={{ alignItems: "flex-end", gap: 4 }}>

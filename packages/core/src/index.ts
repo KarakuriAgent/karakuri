@@ -30,6 +30,7 @@ export * from "./application/config-service.js";
 export * from "./application/irodori-tags.js";
 export * from "./application/message-format.js";
 export * from "./application/context-window.js";
+export * from "./application/chat-compaction.js";
 export * from "./application/memory-dates.js";
 export * from "./application/memory-rules.js";
 export * from "./application/memory-service.js";

@@ -102,6 +102,8 @@ export interface RunStartRequest {
     needed(p: PreparedRun, inputText: string): boolean;
     run(signal: AbortSignal, prepare: () => Promise<PreparedRun>): Promise<void>;
   };
+  /** 会話がコンテキストに入らなくなりそうなときだけ、古い部分を要約に置き換える（チャットだけ。chat-compaction.ts） */
+  compact?: boolean;
   /** 永続コンテキストを変えず、この 1 回の実行に渡す履歴だけを切り出す */
   sliceHistory?(p: PreparedRun, inputText: string): ChatMessage[];
   /** 本人以外が発端の実行。履歴に添えてある過去の記録を見せない */
@@ -244,7 +246,18 @@ export class RunExecutor {
     }
     const history = req.sliceHistory ? req.sliceHistory(p, inputForFit) : p.history;
     const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}), ...(req.voice ? { voice: true } : {}), ...(voiceGuide ? { voiceGuide } : {}) }, p.timezone);
-    const handle = engine.start({ runId, sessionId, spec: p.spec, history: history.map((m) => forModel(m, p.timezone, !req.fromOutsider)), input: { ...req.input, text } });
+    const context = p.session.context;
+    const compaction = req.compact
+      ? { window: p.spec.model.contextWindow, since: context?.summary !== undefined ? Date.parse(context.trimmedAt) || 0 : 0, inputMessageId: userMessage.id }
+      : undefined;
+    const handle = engine.start({
+      runId,
+      sessionId,
+      spec: p.spec,
+      history: history.map((m) => forModel(m, p.timezone, !req.fromOutsider)),
+      input: { ...req.input, text },
+      ...(compaction ? { compaction } : {}),
+    });
     runs.attach(runId, handle);
     return { handle, spec: p.spec };
   }
@@ -294,6 +307,9 @@ export class RunExecutor {
             handle.abort();
           }
           continue;
+        }
+        if (e.type === "context.compacted" && req.compact && e.startMessageId && e.summary !== undefined) {
+          await stores.sessions.patch(sessionId, { context: { startMessageId: e.startMessageId, trimmedAt: clock.now().toISOString(), summary: e.summary } });
         }
         emit(e);
         if (!stopped && (stopped = guard(e))) {

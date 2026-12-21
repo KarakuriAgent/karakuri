@@ -101,6 +101,8 @@ export function ChatScreen({ sessionId }: { sessionId?: string }) {
       draft={chat.draft}
       tools={chat.tools}
       running={chat.running}
+      compacting={chat.compacting}
+      compaction={chat.compaction}
       loading={chat.loading}
       error={chat.error}
       clearError={chat.clearError}

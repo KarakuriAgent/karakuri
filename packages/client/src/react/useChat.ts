@@ -11,7 +11,7 @@ export const pendingSends = new Map<string, UserInput>();
 export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
   const { onEvent } = useApp();
   const { api, attention, platform } = useClient();
-  const { messages, setMessages, draft, setDraft, tools, setTools, runId, setRunId, error, setError, consume } = useRunView();
+  const { messages, setMessages, draft, setDraft, tools, setTools, runId, setRunId, error, setError, compacting, compaction, setCompaction, consume } = useRunView();
   const [loading, setLoading] = useState(false);
   /** 届かなかった入力。入力欄に戻す */
   const [rejected, setRejected] = useState<UserInput | null>(null);
@@ -59,6 +59,7 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
     setTools([]);
     setError(null);
     setRunId(null);
+    setCompaction(null);
     followedRuns.current.clear();
     synced.current = undefined;
     if (!sessionId) return;
@@ -83,6 +84,8 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
         const [detail, msgs] = await Promise.all([api.session(sessionId), api.messages(sessionId)]);
         if (ac.signal.aborted) return;
         got = true;
+        const ctx = detail.context;
+        setCompaction(ctx?.summary !== undefined ? { startMessageId: ctx.startMessageId, summary: ctx.summary } : null);
         // 写しを出している間に送ったものは残す
         setMessages((cur) => {
           const ids = new Set(msgs.map((m) => m.id));
@@ -219,5 +222,5 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
     if (sessionId) await api.abort(sessionId);
   }, [sessionId]);
 
-  return { messages, draft, tools, running: runId !== null, error, loading, rejected, send, abort, clearError: () => setError(null) };
+  return { messages, draft, tools, running: runId !== null, error, loading, rejected, compacting, compaction, send, abort, clearError: () => setError(null) };
 }

@@ -127,7 +127,7 @@ interface ToolField { name: string; label: string; type: "text" | "url" | "numbe
 
 会話の切り詰めは実行と実行の間にしか行われない。そのため 1 件ずつの上限に加えて、**1 回の実行で読める総量**も抑える。ローカルのモデルは 32,768 トークンを基準にするので、上限がないと数回の呼び出しであふれる。
 
-`window` は `planContext` と同じ値（手元のモデルなら最大 32,768）、数え方は `estimateTokens`。
+`window` は、Bot では `planContext` と同じ値（手元のモデルなら最大 32,768）、チャットではモデル本来のコンテキスト長（チャットは実行の途中でも compact するため。[chat-compaction.md](chat-compaction.md)）。数え方は `estimateTokens`。
 
 | | 上限 | 手元のモデル | 20 万トークンのモデル |
 |---|---|---|---|

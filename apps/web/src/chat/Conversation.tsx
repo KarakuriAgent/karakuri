@@ -8,7 +8,7 @@ import { useSeen } from "@karakuri/client/react";
 import { useApp } from "../lib/store";
 import { Composer } from "./Composer";
 import { QuestionCard } from "./QuestionCard";
-import { DraftView, LiveVoiceTranscript, MessageView } from "./Messages";
+import { CompactingNote, CompactionDivider, DraftView, LiveVoiceTranscript, MessageView } from "./Messages";
 import type { VoiceAgentPhase } from "./useVoiceCall";
 import { AskContext } from "./ToolCard";
 import { AppHostContext, withAttached, type AppHost } from "./appContext";
@@ -52,6 +52,10 @@ export interface ConversationProps {
   draft: Draft | null;
   tools: ToolActivity[];
   running: boolean;
+  /** 会話が長くなったので、古い部分を要約している（チャットだけ） */
+  compacting?: boolean;
+  /** モデルに渡す会話の境目と、それより前を置き換えた要約（チャットだけ） */
+  compaction?: { startMessageId: string; summary: string } | null;
   error: string | null;
   clearError(): void;
   loading?: boolean;
@@ -451,12 +455,14 @@ export function Conversation(p: ConversationProps) {
               const time = timeLabel(m, p.messages[i - 1]);
               return (
                 <Fragment key={m.id}>
+                  {p.compaction?.startMessageId === m.id && <CompactionDivider summary={p.compaction.summary} />}
                   {time && <div className="py-2 text-center text-xs text-zinc-500">{time}</div>}
                   <MessageView m={m} calls={calls.get(m.id)} model={m.meta.modelId ? modelsById.get(m.meta.modelId) : undefined} />
                 </Fragment>
               );
             })}
             {liveTranscript && <LiveVoiceTranscript text={liveTranscript} />}
+            {p.running && p.compacting && <CompactingNote />}
             {p.running && (
               <DraftView
                 draft={p.draft}

@@ -58,6 +58,7 @@ apps/
 ## 関連する設計ドキュメント
 
 - [docs/bot-memory.md](bot-memory.md) — 構造化メッセージ・思考の設定・会話の切り詰めと中期記憶
+- [docs/chat-compaction.md](chat-compaction.md) — チャットの compact（入らなくなるときだけ要約する）
 - [docs/long-term-memory.md](long-term-memory.md) — 長期記憶（過去の会話の索引・検索・今後の取り込みと整理）
 - [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計
 - [docs/model-override.md](model-override.md) — チャット画面からの動的なモデル・思考レベル変更の設計

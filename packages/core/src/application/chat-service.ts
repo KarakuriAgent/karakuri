@@ -92,6 +92,7 @@ export class ChatService {
       ...(opts.voice ? { voice: true } : {}),
       override: session.override,
       fallbackMissingOverrideModel: true,
+      compact: true,
       onInputConsumed: async (id) => {
         const q = this.asked.get(id);
         this.asked.delete(id);

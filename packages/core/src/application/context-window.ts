@@ -2,6 +2,7 @@
 import type { ChatMessage, ModelConfig, Part, ProviderConfig, Session } from "../domain/types.js";
 import type { ResolvedAgentSpec } from "../ports/index.js";
 import { isLoopback } from "../util/loopback.js";
+import { summaryMessageText } from "./chat-compaction.js";
 
 /** 1 やりとり = 1 回の実行。届いたメッセージから最終回答まで（ツール呼び出しと途中の追加も含む） */
 export const KEEP_EXCHANGES = 10;
@@ -57,12 +58,26 @@ function partTokens(p: Part): number {
 const messageTokens = (m: ChatMessage) => m.parts.reduce((n, p) => n + partTokens(p), m.role === "user" ? 40 + (m.recall ? estimateTokens(m.recall) + 10 : 0) : 5);
 const sum = (ms: ChatMessage[]) => ms.reduce((n, m) => n + messageTokens(m), 0);
 
-/** 切り詰めた後の会話。先頭のメッセージが見つからなければ全部を返す（通話開始・終了の表示用レコードはモデルに渡さない） */
+/**
+ * 切り詰めた後の会話。先頭のメッセージが見つからなければ全部を返す（通話開始・終了の表示用レコードはモデルに渡さない）。
+ * 要約があれば（チャットの compact）、先頭より前の代わりに要約を 1 件目に置く
+ */
 export function visibleHistory(history: ChatMessage[], context: Session["context"]): ChatMessage[] {
   const clean = history.filter((m) => !m.meta.call);
   if (!context) return clean;
   const i = clean.findIndex((m) => m.id === context.startMessageId);
-  return i < 0 ? clean : clean.slice(i);
+  if (i < 0) return clean;
+  const rest = clean.slice(i);
+  if (context.summary === undefined) return rest;
+  const summary: ChatMessage = {
+    id: "",
+    sessionId: clean[i]!.sessionId,
+    role: "user",
+    parts: [{ type: "text", text: summaryMessageText(context.summary) }],
+    meta: { compacted: true },
+    createdAt: context.trimmedAt,
+  };
+  return [summary, ...rest];
 }
 
 export function splitExchanges(history: ChatMessage[]): ChatMessage[][] {

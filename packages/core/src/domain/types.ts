@@ -424,8 +424,11 @@ export interface Session {
   title?: string;
   /** 話題ごとのチャット（kind: "chat"）だけ。エージェントの既定を上書きするモデル設定 */
   override?: ModelOverride;
-  /** Bot Chat だけ。モデルに渡す会話の先頭（それより前も DB には残る） */
-  context?: { startMessageId: string; trimmedAt: string };
+  /**
+   * モデルに渡す会話の先頭（それより前も DB には残る）。Bot Chat は切り詰め、チャットは compact で決める。
+   * summary はチャットだけ。先頭より前を置き換えた要約
+   */
+  context?: { startMessageId: string; trimmedAt: string; summary?: string };
   /** Bot Chat だけ。新着の対象になる最後の実行（ほかの Bot からの依頼と、ユーザーが止めたものは含めない） */
   lastRun?: { runId?: string; status: "completed" | "failed"; endedAt: string; error?: string };
   /** Bot Chat だけ。ユーザーが最後に読んだ日時 */
@@ -685,6 +688,8 @@ export interface ChatMessage {
     voiceGuide?: VoiceGuideKind;
     /** 画面タイムライン表示用の通話開始・終了レコード（モデルや記憶には渡さない） */
     call?: { event: "started" } | { event: "ended"; durationSeconds: number };
+    /** 古い部分を置き換えた要約（チャットの compact）。モデルに渡すときだけ作り、保存しない */
+    compacted?: true;
   };
   /** エンジン固有の元データ。同じエンジンなら完全に復元できるよう保持する */
   native?: { engine: string; payload: unknown };
@@ -838,6 +843,10 @@ export type RunEvent =
   | { type: "question.asked"; runId: string; question: ToolQuestion }
   | { type: "question.resolved"; runId: string; questionId: string }
   | { type: "message.completed"; runId: string; message: ChatMessage }
+  /** 会話が長くなったので、古い部分を要約している（チャットだけ） */
+  | { type: "context.compacting"; runId: string }
+  /** 要約が終わった。startMessageId より前を summary に置き換えた。summary がなければ要約できず、古い道具の結果を省いて続けた */
+  | { type: "context.compacted"; runId: string; startMessageId?: string; summary?: string }
   | { type: "run.completed"; runId: string; usage: Usage }
   | { type: "run.failed"; runId: string; error: string; aborted?: boolean };
 
