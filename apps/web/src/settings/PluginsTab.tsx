@@ -23,6 +23,8 @@ const CAP_LABEL: Record<string, { label: string; warn?: boolean }> = {
   "events:read": { label: "イベント購読" },
   "bots:event": { label: "外部イベント起動", warn: true },
   "bots:channel": { label: "外部チャット窓口", warn: true },
+  "bots:read": { label: "Bot の会話を読む", warn: true },
+  models: { label: "モデルを使う" },
   http: { label: "認証付き API" },
   "http:public": { label: "公開 URL（ログインなし）", warn: true },
   ui: { label: "独自画面" },
@@ -296,6 +298,42 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
   );
 }
 
+/** Bot の会話を読む・外部チャットを送り込むプラグインに、使ってよい Bot を選ばせる */
+const BOT_SCOPED_CAPS = ["bots:read", "bots:channel"];
+
+function AllowedBots({ p }: { p: PluginInfoView }) {
+  const { bots, reloadConfig, report } = useApp();
+  const [busy, setBusy] = useState(false);
+  if (!p.capabilities.some((c) => BOT_SCOPED_CAPS.includes(c))) return null;
+  const allowed = new Set(p.allowedBots ?? []);
+  const toggle = async (id: string, on: boolean) => {
+    const next = new Set(allowed);
+    if (on) next.add(id);
+    else next.delete(id);
+    setBusy(true);
+    try {
+      await api.updatePluginConfig(p.id, { allowedBots: [...next] });
+      await reloadConfig();
+    } catch (e) {
+      report(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-3 border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">
+      <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">使ってよい Bot</p>
+      <p className="mt-0.5 text-xs text-zinc-500">選んだ Bot の会話だけを読み、外部チャットを送り込めます。変えるとプラグインを読み込み直します。</p>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+        {bots.map((b) => (
+          <Checkbox key={b.id} label={b.name} checked={allowed.has(b.id)} disabled={busy} onChange={(v) => void toggle(b.id, v)} />
+        ))}
+        {!bots.length && <span className="text-xs text-zinc-500">Bot がありません</span>}
+      </div>
+    </div>
+  );
+}
+
 function PluginCard({ p }: { p: PluginInfoView }) {
   const { reloadConfig, report, toast } = useApp();
   const hasMissingSetting = !!p.settings?.fields.some((f) => {
@@ -471,6 +509,8 @@ function PluginCard({ p }: { p: PluginInfoView }) {
       )}
 
       {regParts.length > 0 && <p className="mt-2 text-xs text-zinc-500">{regParts.join(" · ")}</p>}
+
+      <AllowedBots p={p} />
 
       {p.settings && p.settings.fields.length > 0 && (
         <div className="mt-3 border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">

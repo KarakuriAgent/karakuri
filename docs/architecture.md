@@ -72,4 +72,5 @@ apps/
 - [docs/notifications.md](notifications.md) — スマホへの通知の設計
 - [docs/mobile-app.md](mobile-app.md) — モバイルアプリ（Expo）と、Web と共有するクライアントの設計
 - [docs/plugins.md](plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・保存・HTTP API・Web 画面）
+- [docs/proactive.md](proactive.md) — 先回りして動く Bot の設計（別リポジトリのプラグインで作る）
 - [docs/voice.md](voice.md) — 音声対話モード（リアルタイム音声通話・speech.cpp 連携）の設計

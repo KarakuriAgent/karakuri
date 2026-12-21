@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
-import type { AgentProfile, RememberChange, RememberOption, ToolBinding, ToolDefinition, ToolFile, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
+import type { AgentProfile, RememberChange, RememberOption, RunOrigin, ToolBinding, ToolDefinition, ToolFile, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
 import type { Clock, Logger, RemoteSkill, ScriptResult, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
@@ -36,6 +36,8 @@ export interface ToolServiceDeps {
   /** 続きを裏で待つもの */
   tasks?: Pick<RemoteTaskService, "add" | "check" | "jobs" | "get" | "cancel">;
   changed?: { provider(id: string): Promise<void>; agent(id: string): Promise<void>; tools(providerId: string): void };
+  /** 今の実行のきっかけ。道具に origin として渡す */
+  origin?(agentId: string, sessionId: string): Promise<RunOrigin | undefined>;
 }
 
 /** 項目の順番によらない文字列 */
@@ -490,9 +492,11 @@ export class ToolService {
             if (name === driver.tasks?.tool) return tasks?.check(agent.id, p.id, (args as { id?: string } | undefined)?.id?.trim()) ?? { content: [] };
             const bot = await this.d.stores.agents.get(agent.id);
             const skills = bot && (await this.d.skills?.access(bot));
+            const origin = await this.d.origin?.(agent.id, ctx.sessionId);
             return driver.execute(this.runtime(now), name, args, {
               ...ctx,
               agentId: agent.id,
+              ...(origin ? { origin } : {}),
               settings: bot?.tools.find((b) => b.providerId === p.id)?.settings ?? {},
               ...(skills ? { skills } : {}),
               ...(tasks && driver.tasks ? { later: (t) => tasks.add({ agentId: agent.id, providerId: p.id, tool: name, label: def.label ?? name }, ctx, t) } : {}),

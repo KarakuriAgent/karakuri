@@ -80,7 +80,7 @@ export const pluginConfigEntrySchema = z.object({
   enabled: z.boolean().optional(),
   path: z.string().min(1).max(1000).optional(),
   denyCapabilities: z.array(capabilitySchema).optional(),
-  /** bots:channel でメッセージを送り込める Bot ID の一覧 */
+  /** bots:channel でメッセージを送り込め、bots:read で会話を読める Bot ID の一覧 */
   allowedBots: z.array(z.string().min(1).max(200)).optional(),
 });
 

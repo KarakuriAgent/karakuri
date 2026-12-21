@@ -17,6 +17,7 @@ import type {
   PushTarget,
   ResolveContext,
   RunHooks,
+  RunOrigin,
   ServerEvent,
   ToolAssessment,
   ToolContext,
@@ -51,6 +52,7 @@ export type {
   PushTarget,
   ResolveContext,
   RunHooks,
+  RunOrigin,
   ServerEvent,
   ToolAssessment,
   ToolContext,
@@ -84,6 +86,8 @@ export const PLUGIN_CAPABILITIES = [
   "events:read",
   "bots:event",
   "bots:channel",
+  "bots:read",
+  "models",
   "http",
   "http:public",
   "ui",
@@ -199,10 +203,83 @@ export type ChannelMessageResult =
   | { accepted: true; inboxId: string; status: "started" | "queued"; runId?: string }
   | { accepted: false; reason: "duplicate" | "not_allowed" };
 
+/** 会話の 1 件の書き手。external は本人以外が書いた文（外のサーバー・プラグインの知らせ、外部チャット） */
+export type PluginMessageAuthor =
+  | { type: "user" }
+  | { type: "assistant" }
+  | { type: "bot"; id: string; name: string; reply: boolean }
+  | { type: "event"; name: string; pluginId?: string; scheduleId?: string; external: boolean }
+  | { type: "channel"; name: string; senderName?: string; external: true };
+
+/** Bot の会話の 1 件。本文の文字だけ（画像・思考・道具の呼び出しと結果は含めない） */
+export interface PluginMessage {
+  id: string;
+  author: PluginMessageAuthor;
+  text: string;
+  /** karakuri が受け取った日時 */
+  at: string;
+  /** 画像が付いていたか（中身は渡さない） */
+  hasImages?: boolean;
+  /** 道具を使った返信なら、その名前 */
+  tools?: string[];
+}
+
+export interface PluginHistoryQuery {
+  /** 返す件数の上限。1〜100、既定 20 */
+  limit?: number;
+  /** この ID より前を返す（新しい方から読み進めるとき） */
+  before?: string;
+}
+
+export interface PluginHistoryResult {
+  /** 古い順 */
+  messages: PluginMessage[];
+  /** さらに前があるか。次は messages[0].id を before に渡す */
+  hasMore: boolean;
+}
+
 export interface PluginBotsFacade {
   list(): Promise<PluginBotSummary[]>;
   deliverEvent(input: PluginEventInput): Promise<PluginEventResult>;
   sendChannelMessage(input: ChannelMessageInput): Promise<ChannelMessageResult>;
+  /** Bot の会話を読む。capabilities に "bots:read" が要り、allowedBots で許可した Bot だけ読める */
+  history(botId: string, query?: PluginHistoryQuery): Promise<PluginHistoryResult>;
+}
+
+/** karakuri に登録したモデル */
+export interface PluginModelSummary {
+  id: string;
+  name: string;
+  providerId: string;
+  contextWindow: number;
+  maxTokens: number;
+  input: ("text" | "image")[];
+}
+
+export interface PluginGenerateInput {
+  /** rt.models.list() の id */
+  modelId: string;
+  system?: string;
+  text: string;
+  /** 既定 2,000。モデルの上限を超えた分は切る */
+  maxTokens?: number;
+  signal?: AbortSignal;
+}
+
+export interface PluginGenerateResult {
+  text: string;
+  /** maxTokens で途中で切れた */
+  truncated: boolean;
+}
+
+export interface PluginModelsFacade {
+  /** 登録したモデルの一覧。capabilities に "models" が要る */
+  list(): Promise<PluginModelSummary[]>;
+  /**
+   * 会話とは別に、モデルを 1 回だけ使う（道具なし・思考なし）。同じプラグインの呼び出しは 1 つずつ順に動く。
+   * 長すぎて入らないときは invalid（details.reason が too_long）、モデルがなければ invalid（no_model）
+   */
+  generate(input: PluginGenerateInput): Promise<PluginGenerateResult>;
 }
 
 export interface PluginEventsFacade {
@@ -328,6 +405,7 @@ export interface PluginRuntime {
   readonly secrets: PluginSecrets;
   readonly bots: PluginBotsFacade;
   readonly events: PluginEventsFacade;
+  readonly models: PluginModelsFacade;
   /** ctx.pageChanged と同じ */
   pageChanged(pageId: string): void;
 }

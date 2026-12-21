@@ -1,4 +1,4 @@
-import type { MessageAuthor } from "./types.js";
+import type { MessageAuthor, RunOrigin } from "./types.js";
 
 /**
  * 本人以外が発端か。外部チャット窓口・プラグインのイベント（公開 Webhook など）・外のサーバーからの知らせは、
@@ -17,4 +17,20 @@ export function isOutsider(origin: MessageAuthor | undefined): boolean {
  */
 export function relayedFromUser(author: MessageAuthor | undefined, origin: MessageAuthor | undefined): boolean {
   return author?.type === "agent" && !author.reply && origin?.type === "user";
+}
+
+/** 連鎖のはじめの相手から、実行のきっかけの種類を決める */
+export function runOrigin(root: MessageAuthor): RunOrigin {
+  switch (root.type) {
+    case "user":
+      return "user";
+    case "agent":
+      return "bot";
+    case "channel":
+      return "channel";
+    case "event":
+      if (root.pluginId || root.instructionBy === "plugin") return "plugin";
+      if (root.scheduleId && !root.providerId && !root.subscriptionId) return "schedule";
+      return "event";
+  }
 }

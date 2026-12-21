@@ -57,7 +57,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 - `plugins.json` に書いた外部パスも、他のユーザーが書き換えられる権限なら警告または拒否し、起動時にすべて `protectedPaths` に足す（Bot のコマンド実行が開発リポジトリのソースを書き換えて次の起動で任意コードを実行するのを防ぐ）
 - `plugins.json` 自体のパーミッションが他ユーザーから読める／書ける場合は、`mcp.json` と同じく `chmod 600` を促して読み込まない
 - フォルダ配置と `plugins.json` の両方に同じ `id` がある場合は、`plugins.json` の設定（`enabled`・`path`・`denyCapabilities`・`allowedBots`）を優先する
-- `allowedBots` は、`bots:channel` で外部チャットのメッセージを送り込める Bot の ID の一覧。書いていなければどの Bot にも送れない
+- `allowedBots` は、`bots:channel` で外部チャットのメッセージを送り込め、`bots:read` で会話を読める Bot の ID の一覧。書いていなければ、どの Bot にも送れず、どの Bot の会話も読めない。設定の「プラグイン」タブで、どちらかの権限を持つプラグインに Bot を選べる
 - 画面から ZIP・Git で入れたものは `~/.karakuri/plugins/<id>/` に置き、由来（ZIP のファイル名、Git の URL・ブランチ・フォルダ・コミット）を `.karakuri-origin.json` に書く。Git から入れたものは画面から最新に更新できる
 - `~/.karakuri/plugins` の中で、`.` で始まるもの（`.staging-*`・`.backup-*`・`.runtime`）と `node_modules`（SDK の中継）は karakuri が使う。プラグインとしては読まない
 - 外部パス参照のプラグインは、自分で SDK を解決できるようにしておく（例：開発中のリポジトリで karakuri の `packages/plugin-sdk` を `pnpm link` する）。画面から有効・無効を切り替えたあとは、複製を `~/.karakuri/plugins/.runtime` に置いて読むので、中継の SDK も使える
@@ -121,6 +121,8 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 | `events:read` | `EventHub` のイベント購読 | 通常 |
 | `bots:event` | 外部イベントとして Bot を動かす | 要確認 |
 | `bots:channel` | 外部チャット窓口として Bot とやりとりする | 強 |
+| `bots:read` | `allowedBots` で許可した Bot の会話を読む | 強 |
+| `models` | 登録したモデルを、会話とは別に 1 回だけ使う | 通常 |
 | `http` | 認証付き API（`/v1/plugins/:id/api/*`）と WebSocket 中継（`/v1/plugins/:id/ws/*`）の追加 | 通常 |
 | `http:public` | 認証なし API（`/webhooks/plugins/:id/*`）の追加 | 強 |
 | `ui` | 独自 Web 画面（サイドバーページ・設定タブ）の追加 | 通常 |
@@ -183,6 +185,7 @@ export default definePlugin({
 - 既存の `ToolDriver`（[docs/tools.md](tools.md)・[docs/mcp.md の 12 章](mcp.md#12-core-と-api-の変更)）をそのまま登録できる。設定フォーム（`fields`）、秘密の暗号化保管（`SecretStore`）、OAuth ログイン（`login`）、引数検査と禁止（`assess`）、リソース変更の見張り（`watch`）、長い処理（`tasks`）、会話内画面（`apps`）、スキル同梱（`skills`）、ログ（`logs`）がすべてそのまま動く
 - `driver.kind` は `<pluginId>` または `<pluginId>:<name>` のみ許可する（例：`homeassistant`、`google:calendar`）。組み込みや他プラグインと衝突しない
 - `driver.system = true` はプラグインからは禁止する（削除できない組み込み道具専用）
+- 道具には `ctx.origin` で今の実行のきっかけが渡る（`user`・`schedule`・`plugin`・`event`・`channel`・`bot`。分からなければ `undefined`）。本人の発言から始まり、ほかの Bot に頼んだ先も `user`。ユーザーが始めた実行でだけ許したい操作（後で Bot を起こす登録など）は、`user` でなければ断る
 - 結果に `ui`（部品で作る画面と同じ形の `{ title?, blocks }`）を付けると、Web とアプリの道具のカードに部品で出す（9 章）
 - **OAuth コールバックの汎用化**：現在 `apps/server/src/app.ts` の `/oauth/callback` が `@karakuri/tools-mcp` の `LoginFailure` 型を直接 import している箇所を `@karakuri/core` に移す。これにより、`ToolDriver.login` を実装したプラグイン（#9 Google など）も同じ `/oauth/callback` をそのまま使える
 
@@ -255,8 +258,47 @@ interface ChannelMessageInput {
 
 ### Bot 一覧とサーバーイベント購読（`rt.bots.list()` / `rt.events.subscribe(...)`）
 
-- `rt.bots.list()`：`bots:event`・`bots:channel`・`events:read` のいずれかがあれば呼べる。返すのは `id`・`name`・`groupId` の要約だけ（システムプロンプトやモデル設定・秘密は返さない）
+- `rt.bots.list()`：`bots:event`・`bots:channel`・`bots:read`・`events:read` のいずれかがあれば呼べる。返すのは `id`・`name`・`groupId` の要約だけ（システムプロンプトやモデル設定・秘密は返さない）
 - `rt.events.subscribe(fn)`（`events:read`）：`EventHub` のイベントを非同期に受け取る。コールバックの例外はログに記録して握りつぶし、本体や他の購読者を止めない
+
+### Bot の会話を読む（`rt.bots.history(botId, query?)`、`bots:read`）
+
+会話を振り返って、後で要ることを拾うプラグイン（[docs/proactive.md](proactive.md)）のための口。
+
+```ts
+interface PluginHistoryQuery { limit?: number; before?: string }   // limit は 1〜100、既定 20
+interface PluginMessage {
+  id: string;
+  author:
+    | { type: "user" } | { type: "assistant" }
+    | { type: "bot"; id: string; name: string; reply: boolean }
+    | { type: "event"; name: string; pluginId?: string; scheduleId?: string; external: boolean }
+    | { type: "channel"; name: string; senderName?: string; external: true };
+  text: string;          // 本文の文字だけ
+  at: string;            // 受け取った日時
+  hasImages?: boolean;   // 画像の中身は渡さない
+  tools?: string[];      // 道具を使った返信なら、その名前
+}
+// 戻り値は { messages: PluginMessage[]（古い順）, hasMore }。続きは messages[0].id を before に渡す
+```
+
+- `allowedBots` で許可した Bot だけ。ほかは `invalid` を投げる
+- 思考・道具の呼び出しの引数と結果・通話の記録は返さない。返すのは、人が画面で読む本文に近いものだけ
+- `external` は本人以外が書いた文（外のサーバー・プラグインの知らせ、外部チャット）。ユーザーの指示や事実の根拠にしないこと
+- 話題ごとのチャットは読めない
+
+### モデルを 1 回使う（`rt.models.list()` / `rt.models.generate(input)`、`models`）
+
+```ts
+rt.models.list(): Promise<{ id; name; providerId; contextWindow; maxTokens; input }[]>
+rt.models.generate({ modelId, system?, text, maxTokens?, signal? }): Promise<{ text: string; truncated: boolean }>
+```
+
+- karakuri に登録したモデルを、会話とは別に 1 回だけ使う（長期記憶の整理と同じ `modelCaller`）。道具は渡さず、思考はオフ
+- どのモデルを使うかは、プラグインの設定でユーザーに選ばせる。クラウドのモデルを選べば料金がかかる
+- 同じプラグインの呼び出しは 1 つずつ順に動く。`maxTokens` は既定 2,000、最大 32,000（モデルの上限で切る）。10 分で止め、プラグインを止めると待っている分も止める
+- 長すぎて入らないときは `invalid`（`details.reason` が `too_long`）、モデルがなければ `invalid`（`no_model`）
+- 手元のモデルは、Bot の返信と取り合う。プラグインは、使われていないときに呼ぶこと
 
 ## 7. データの保存と秘密の保管
 

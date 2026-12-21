@@ -656,6 +656,12 @@ export type MessageAuthor =
   /** 外部チャット窓口（プラグイン）から届いたメッセージ */
   | { type: "channel"; pluginId: string; channelId: string; senderId: string; senderName?: string; name: string };
 
+/**
+ * 実行のきっかけ（連鎖のはじめの相手）の種類。道具が、ユーザーが始めた実行かを見分けるために使う。
+ * user：本人の発言（本人の発言から始まり、ほかの Bot に頼んだ先も含む）／schedule：本人の予定／plugin：プラグインの知らせ／event：外のサーバーからの知らせ／channel：外部チャット窓口／bot：ほかの Bot
+ */
+export type RunOrigin = "user" | "schedule" | "plugin" | "event" | "channel" | "bot";
+
 /** 音声通話の決まりの種類。irodori-v5 は Irodori-TTS v5 の表現タグ規約を足したもの */
 export type VoiceGuideKind = "basic" | "irodori-v5";
 

@@ -10,6 +10,7 @@ import type { AppView, AppViewData, UiPage,
   InboxItem,
   MemoryItem,
   MemoryRevision,
+  RunOrigin,
   ModelConfig,
   ModelReply,
   ModelRequest,
@@ -308,6 +309,8 @@ export interface ScriptResult {
 /** どの Bot が呼んだかと、その Bot だけの設定 */
 export interface AgentToolContext {
   agentId: string;
+  /** 今の実行のきっかけ。分からなければ undefined（ユーザーが始めたとはみなさない） */
+  origin?: RunOrigin;
   settings: Record<string, unknown>;
   agentSecret(name: string): Promise<string | undefined>;
   /** その Bot が選んだスキル。1 つもなければ undefined */

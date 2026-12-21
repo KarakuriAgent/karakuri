@@ -44,7 +44,7 @@ import {
   type UiActionRequest,
   type UiActionResult,
 } from "@karakuri/plugin-sdk";
-import { createPluginBotsFacade, createPluginEventsFacade, createPluginSecrets, createPluginStorage, PLUGIN_SECRET_INDEX_NS, pluginSecretNames, pluginSecretRef, type RuntimeServices } from "./facades.js";
+import { createPluginBotsFacade, createPluginEventsFacade, createPluginModelsFacade, createPluginSecrets, createPluginStorage, PLUGIN_SECRET_INDEX_NS, pluginSecretNames, pluginSecretRef, type RuntimeServices } from "./facades.js";
 import { discardBackup, discardStage, placeStaged, readOrigin, restoreBackup, stageGit, stageZip, type StagedPlugin, type StageOptions } from "./installer.js";
 import { clearRuntimeDir, ensureSdkShim, snapshotPluginDir } from "./runtime-files.js";
 import { PluginLogBuffer } from "./log-buffer.js";
@@ -452,6 +452,7 @@ export class PluginManager {
     const secrets = createPluginSecrets(item.id, granted, () => this.stores?.secrets, () => this.stores?.pluginKv, this.clock);
     const bots = createPluginBotsFacade(item.id, granted, item.allowedBots, () => this.runtimeServices);
     const events = createPluginEventsFacade(item.id, granted, () => this.runtimeServices, logger, item.eventAborts);
+    const models = createPluginModelsFacade(item.id, granted, () => this.runtimeServices, item.eventAborts);
 
     const ctx: PluginContext = {
       pluginId: item.id,
@@ -599,6 +600,7 @@ export class PluginManager {
         secrets,
         bots,
         events,
+        models,
         pageChanged,
       };
       logger.info("plugin loaded", {

@@ -18,6 +18,7 @@ import {
   BotService,
   ChatService,
   modelCaller,
+  runOrigin,
   ConfigService,
   consoleLogger,
   EventHub,
@@ -184,6 +185,12 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
       agent: async (id) => void (await Promise.all([subscriptions.agentChanged(id), remoteTasks.agentChanged(id), schedules.agentChanged(id)])),
       tools: (id) => subscriptions.toolsChanged(id),
     },
+    // bots は、この後で作る。話題ごとのチャットは、本人の発言でしか動かない
+    origin: async (agentId, sessionId) => {
+      const root = await bots.origin(agentId);
+      if (root) return runOrigin(root);
+      return (await stores.sessions.get(sessionId))?.kind === "chat" ? "user" : undefined;
+    },
   });
   const config = new ConfigService(stores, catalog, process.env, tools);
   const hub = new EventHub();
@@ -287,6 +294,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     {
       bots,
       hub,
+      models: { list: () => stores.models.list(), generate: modelCaller({ stores, engine, ids: randomIds }) },
       dedupe: stores.pluginDedupe,
       clock: o.clock ?? systemClock,
       tools,

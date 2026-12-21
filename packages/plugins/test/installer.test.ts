@@ -162,7 +162,7 @@ describe("plugin ZIP / Git installer & live management", () => {
       installDepsFn: async () => {},
     });
     pm.attachRuntime({
-      bots: { listBots: async () => [], deliverPluginEvent: async () => "i1", sendChannelMessage: async () => ({ inboxId: "i1", status: "queued" }) },
+      bots: { listBots: async () => [], deliverPluginEvent: async () => "i1", sendChannelMessage: async () => ({ inboxId: "i1", status: "queued" }), listMessages: async () => ({ messages: [], hasMore: false }) },
       hub: { subscribe: () => (async function* () {})() } as any,
       clock: { now: () => new Date("2026-12-17T00:00:00Z") },
       tools: {

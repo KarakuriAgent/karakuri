@@ -64,6 +64,7 @@
 - 画面から、フォルダごとの追加・新規作成・編集・削除ができます。最初は何も入っていません（[使い方](docs/setup.md#スキルを使う)）
 - 付属のスクリプトは、コマンド実行と同じ守りの中で動きます
 - 外部プラグインで、道具・通知先・外部イベント／チャット窓口・独自の API や画面（HTML か、Web とアプリが描く部品の画面）・WebSocket の中継を足せます。画面から ZIP か Git（リポジトリの中のフォルダも指定可）で入れると、その場で動きます（[使い方](docs/setup.md#外部プラグインを入れる)・[設計](docs/plugins.md)）
+- 選んだ Bot の会話を読み、登録したモデルを使うプラグインも作れます。会話を振り返って先回りする Bot のような仕組みを、本体を変えずに足したり外したりできます（[設計](docs/proactive.md)）
 
 ### 音声通話
 
@@ -167,4 +168,5 @@ pnpm start
 - [docs/mobile-app.md](docs/mobile-app.md) — スマホのアプリ（開発中。Expo）と、Web と共有するクライアントの設計
 - [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（道具・リソース・定型文・OAuth・途中の質問・変更の見張り・長い処理・スキルの取り込み・画面）
 - [docs/voice.md](docs/voice.md) — 音声通話（speech.cpp 連携・割り込み・自動終話・Irodori v5 の表現タグ）の設計
-- [docs/plugins.md](docs/plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・保存・HTTP API・WebSocket 中継・Web 画面・部品で作る画面）
+- [docs/plugins.md](docs/plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・会話の読み取り・モデルの利用・保存・HTTP API・WebSocket 中継・Web 画面・部品で作る画面）
+- [docs/proactive.md](docs/proactive.md) — 先回りして動く Bot の設計（プラグインで作る）

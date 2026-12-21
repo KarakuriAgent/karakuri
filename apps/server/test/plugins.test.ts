@@ -27,6 +27,7 @@ describe("plugins server integration", () => {
   let hookThrow = false;
   let promptThrow = false;
   let executedCalls: { tool: string; args: unknown }[] = [];
+  let executedOrigins: (string | undefined)[] = [];
   let pushedMessages: { target: unknown; title: string; body: string }[] = [];
   let receivedEvents: ServerEvent[] = [];
   let pageCount = 0;
@@ -66,6 +67,7 @@ describe("plugins server integration", () => {
     hookThrow = false;
     promptThrow = false;
     executedCalls = [];
+    executedOrigins = [];
     pushedMessages = [];
     receivedEvents = [];
     pageCount = 0;
@@ -99,7 +101,7 @@ describe("plugins server integration", () => {
             version: "1.0.0",
             apiVersion: 1,
             entry: "./index.mjs",
-            capabilities: ["tools", "prompts", "hooks", "push", "storage", "secrets", "http", "http:public", "bots:event", "bots:channel", "events:read", "ui"],
+            capabilities: ["tools", "prompts", "hooks", "push", "storage", "secrets", "http", "http:public", "bots:event", "bots:channel", "bots:read", "models", "events:read", "ui"],
             ui: {
               pages: [
                 { id: "board", label: "ボード", entry: "./ui/index.html", placement: "sidebar" },
@@ -134,8 +136,9 @@ describe("plugins server integration", () => {
                   }
                   return undefined;
                 },
-                execute: async (_p, tool, args) => {
+                execute: async (_p, tool, args, ctx) => {
                   executedCalls.push({ tool, args });
+                  executedOrigins.push(ctx.origin);
                   const ui = (args as { domain?: string }).domain === "sensor" ? { blocks: [{ type: "stats", items: [{ label: "温度", value: "22℃" }] }, { type: "buttons", buttons: [{ label: "x", action: "y" }] }] } : undefined;
                   return { content: [{ type: "text", text: `ok:${JSON.stringify(args)}` }], ...(ui ? { ui: ui as any } : {}) };
                 },
@@ -533,6 +536,81 @@ describe("plugins server integration", () => {
     const { messages } = (await call("GET", "/v1/bots/alice/chat/messages")).json;
     const chMsg = messages.find((m: any) => m.author?.type === "channel");
     expect(chMsg?.author).toMatchObject({ type: "channel", pluginId: "demo", name: "Telegram", senderName: "太郎" });
+  });
+
+  it("reads only allowed Bots' conversations as text, newest page first", async () => {
+    let turn = 0;
+    modelReply = () => {
+      turn++;
+      if (turn === 1) return fauxAssistantMessage([fauxToolCall("control", { domain: "light" })], { stopReason: "toolUse" });
+      return fauxAssistantMessage("つけました");
+    };
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "電気をつけて" });
+    await vi.waitFor(async () => {
+      const { messages } = await runtimeRef!.bots.history("alice");
+      expect(messages.at(-1)?.text).toBe("つけました");
+    });
+    const { messages, hasMore } = await runtimeRef!.bots.history("alice");
+    expect(hasMore).toBe(false);
+    // 道具の結果は返さず、道具を使った返信には名前だけを付ける
+    expect(messages.map((m) => [m.author.type, m.text, m.tools])).toEqual([
+      ["user", "電気をつけて", undefined],
+      ["assistant", "", ["control"]],
+      ["assistant", "つけました", undefined],
+    ]);
+
+    // 件数を絞ると新しい方から返し、続きは before で読める
+    const last = await runtimeRef!.bots.history("alice", { limit: 1 });
+    expect(last.messages.map((m) => m.text)).toEqual(["つけました"]);
+    expect(last.hasMore).toBe(true);
+    const prev = await runtimeRef!.bots.history("alice", { limit: 5, before: last.messages[0]!.id });
+    expect(prev.messages.map((m) => m.text)).toEqual(["電気をつけて", ""]);
+    expect(prev.hasMore).toBe(false);
+
+    // プラグインの知らせは、本人以外の文として印が付く
+    modelReply = () => fauxAssistantMessage("受け取りました");
+    await runtimeRef!.bots.deliverEvent({ botId: "alice", sourceName: "Tile", payload: "玄関に到着" });
+    await vi.waitFor(async () => {
+      const { messages: m } = await runtimeRef!.bots.history("alice", { limit: 2 });
+      expect(m[0]?.author).toEqual({ type: "event", name: "Tile", pluginId: "demo", external: true });
+    });
+
+    // allowedBots にない Bot は読めない
+    await expect(runtimeRef!.bots.history("bob")).rejects.toThrow(/allowedBots/);
+    await expect(runtimeRef!.bots.history("alice", { limit: 0 })).rejects.toThrow(/limit/);
+  });
+
+  it("lets plugins list registered models and call one once", async () => {
+    const models = await runtimeRef!.models.list();
+    expect(models).toEqual([expect.objectContaining({ id: "m1", providerId: "faux", contextWindow: 8000, maxTokens: 1000 })]);
+
+    modelReply = (ctx: any) => fauxAssistantMessage(`返答:${ctx.systemPrompt}`);
+    const r = await runtimeRef!.models.generate({ modelId: "m1", system: "短く", text: "要約して" });
+    expect(r).toEqual({ text: "返答:短く", truncated: false });
+    // 道具は渡さない
+    expect(lastModelCtx.tools ?? []).toHaveLength(0);
+
+    await expect(runtimeRef!.models.generate({ modelId: "nope", text: "x" })).rejects.toThrow(/見つかりません/);
+    await expect(runtimeRef!.models.generate({ modelId: "m1", text: "x", maxTokens: 0 })).rejects.toThrow(/maxTokens/);
+    await expect(runtimeRef!.models.generate({ modelId: "m1", text: "x".repeat(40_000) })).rejects.toThrow(/長く/);
+  });
+
+  it("tells a plugin tool whether the user started the run", async () => {
+    const toolTurn = () => {
+      let turn = 0;
+      return () => {
+        turn++;
+        if (turn === 1) return fauxAssistantMessage([fauxToolCall("control", { domain: "light" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage("済み");
+      };
+    };
+    modelReply = toolTurn();
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "電気" });
+    await vi.waitFor(() => expect(executedOrigins).toEqual(["user"]));
+
+    modelReply = toolTurn();
+    await runtimeRef!.bots.deliverEvent({ botId: "alice", sourceName: "Tile", payload: "到着" });
+    await vi.waitFor(() => expect(executedOrigins).toEqual(["user", "plugin"]));
   });
 
   it("registers and sends test notification via plugin PushSender", async () => {

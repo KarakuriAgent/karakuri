@@ -48,6 +48,8 @@ const CAP_LABEL: Record<string, { label: string; warn?: boolean }> = {
   "events:read": { label: "イベント購読" },
   "bots:event": { label: "外部イベント起動", warn: true },
   "bots:channel": { label: "外部チャット窓口", warn: true },
+  "bots:read": { label: "Bot の会話を読む", warn: true },
+  models: { label: "モデルを使う" },
   http: { label: "認証付き API" },
   "http:public": { label: "公開 URL（ログインなし）", warn: true },
   ui: { label: "独自画面" },
@@ -371,6 +373,46 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
   );
 }
 
+/** Bot の会話を読む・外部チャットを送り込むプラグインに、使ってよい Bot を選ばせる */
+const BOT_SCOPED_CAPS = ["bots:read", "bots:channel"];
+
+function AllowedBots({ p }: { p: PluginInfoView }) {
+  const { api } = useClient();
+  const { bots, reloadConfig, report } = useApp();
+  const t = useTheme();
+  const [busy, setBusy] = useState(false);
+  if (!p.capabilities.some((c) => BOT_SCOPED_CAPS.includes(c))) return null;
+  const allowed = new Set(p.allowedBots ?? []);
+  const toggle = async (id: string, on: boolean) => {
+    const next = new Set(allowed);
+    if (on) next.add(id);
+    else next.delete(id);
+    setBusy(true);
+    try {
+      await api.updatePluginConfig(p.id, { allowedBots: [...next] });
+      await reloadConfig();
+    } catch (e) {
+      report(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderColor: t.surface }}>
+      <Text style={{ fontSize: 12, fontWeight: "500", color: t.label }}>使ってよい Bot</Text>
+      <Hint small style={{ marginTop: 2 }}>
+        選んだ Bot の会話だけを読み、外部チャットを送り込めます。変えるとプラグインを読み込み直します。
+      </Hint>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 6, marginTop: 8 }}>
+        {bots.map((b) => (
+          <Checkbox key={b.id} label={b.name} checked={allowed.has(b.id)} disabled={busy} onChange={(v) => void toggle(b.id, v)} />
+        ))}
+        {!bots.length ? <Hint small>Bot がありません</Hint> : null}
+      </View>
+    </View>
+  );
+}
+
 function PluginCard({ p }: { p: PluginInfoView }) {
   const openSettingsTab = useOpenSettings();
   const { api } = useClient();
@@ -551,6 +593,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
           {regParts.join(" · ")}
         </Hint>
       )}
+      <AllowedBots p={p} />
       {p.settings && p.settings.fields.length > 0 && (
         <View style={[divider, { marginTop: 12, paddingTop: 10 }]}>
           <Toggle open={openSettings} onPress={() => setOpenSettings((v) => !v)} icon={SlidersHorizontal} strong>

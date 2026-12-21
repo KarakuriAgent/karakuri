@@ -3,7 +3,12 @@ import { join } from "node:path";
 import {
   externalText,
   invalid,
+  isOutsider,
+  KeyedLock,
   type BotService,
+  type CallModel,
+  type ChatMessage,
+  type ModelConfig,
   type Clock,
   type EventHub,
   type Logger,
@@ -22,7 +27,12 @@ import type {
   PluginEventInput,
   PluginEventResult,
   PluginEventsFacade,
+  PluginHistoryQuery,
+  PluginHistoryResult,
   PluginKv,
+  PluginMessage,
+  PluginModelsFacade,
+  PluginModelSummary,
   PluginSecrets,
   PluginStorage,
 } from "@karakuri/plugin-sdk";
@@ -32,6 +42,12 @@ const MAX_KV_VALUE_BYTES = 1024 * 1024;
 const DEDUPE_TTL_MS = 24 * 60 * 60_000;
 const EVENT_RATE_WINDOW_MS = 60 * 60_000;
 const MAX_EVENTS_PER_HOUR = 20;
+const HISTORY_PAGE = 100;
+/** 道具の結果ばかりが続いても、読みすぎないための上限 */
+const HISTORY_MAX_PAGES = 10;
+const GENERATE_DEFAULT_TOKENS = 2000;
+const GENERATE_MAX_TOKENS = 32_000;
+const GENERATE_TIMEOUT_MS = 10 * 60_000;
 
 export const pluginSecretRef = (pluginId: string, name: string) => `plugin:${pluginId}:${name}`;
 
@@ -157,7 +173,9 @@ export function createPluginSecrets(
 }
 
 export interface RuntimeServices {
-  bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "sendChannelMessage">;
+  bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "sendChannelMessage" | "listMessages">;
+  /** 登録したモデルと、それを 1 回だけ使う口 */
+  models?: { list(): Promise<ModelConfig[]>; generate: CallModel };
   hub: EventHub;
   dedupe?: PluginDedupeRepo;
   clock: Clock;
@@ -203,8 +221,36 @@ export function createPluginBotsFacade(
   };
 
   return {
+    async history(botId: string, query: PluginHistoryQuery = {}): Promise<PluginHistoryResult> {
+      requireCap(pluginId, granted, "bots:read");
+      if (!allowedBots || !allowedBots.has(botId)) throw invalid(`プラグイン '${pluginId}' には Bot '${botId}' の会話を読む許可がありません（allowedBots）`);
+      const limit = query.limit ?? 20;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw invalid("limit は 1〜100 の整数で指定してください");
+      const r = rt();
+      const out: PluginMessage[] = [];
+      let before = query.before;
+      let hasMore = true;
+      for (let i = 0; i < HISTORY_MAX_PAGES && out.length < limit && hasMore; i++) {
+        const page = await r.bots.listMessages(botId, { limit: HISTORY_PAGE, ...(before ? { before } : {}) });
+        hasMore = page.hasMore;
+        if (!page.messages.length) break;
+        before = page.messages[0]!.id;
+        // 新しい方から詰め、返すときは古い順にする
+        for (const m of [...page.messages].reverse()) {
+          const pm = toPluginMessage(m);
+          if (!pm) continue;
+          if (out.length >= limit) {
+            hasMore = true;
+            break;
+          }
+          out.unshift(pm);
+        }
+      }
+      return { messages: out, hasMore };
+    },
+
     async list(): Promise<PluginBotSummary[]> {
-      requireAnyCap(pluginId, granted, ["bots:event", "bots:channel", "events:read"]);
+      requireAnyCap(pluginId, granted, ["bots:event", "bots:channel", "bots:read", "events:read"]);
       const bots = await rt().bots.listBots();
       return bots.map((b) => ({ id: b.id, name: b.name, ...(b.groupId ? { groupId: b.groupId } : {}) }));
     },
@@ -271,6 +317,74 @@ export function createPluginBotsFacade(
         status: res.status === "started" ? "started" : "queued",
         ...(res.runId ? { runId: res.runId } : {}),
       };
+    },
+  };
+}
+
+/** プラグインに見せる形にする。道具の結果・通話の記録・中身のないものは返さない */
+function toPluginMessage(m: ChatMessage): PluginMessage | undefined {
+  if (m.role === "tool" || m.meta.call) return undefined;
+  const text = m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
+  const tools = m.parts.flatMap((p) => (p.type === "toolCall" ? [p.name] : []));
+  const hasImages = m.parts.some((p) => p.type === "image");
+  if (!text.trim() && !tools.length && !hasImages) return undefined;
+  const a = m.author;
+  const author: PluginMessage["author"] =
+    m.role === "assistant"
+      ? { type: "assistant" }
+      : !a || a.type === "user"
+        ? { type: "user" }
+        : a.type === "agent"
+          ? { type: "bot", id: a.agentId, name: a.name, reply: a.reply }
+          : a.type === "channel"
+            ? { type: "channel", name: a.name, ...(a.senderName ? { senderName: a.senderName } : {}), external: true }
+            : { type: "event", name: a.name, ...(a.pluginId ? { pluginId: a.pluginId } : {}), ...(a.scheduleId ? { scheduleId: a.scheduleId } : {}), external: isOutsider(a) };
+  return {
+    id: m.id,
+    author,
+    text,
+    at: m.receivedAt ?? m.createdAt,
+    ...(hasImages ? { hasImages: true } : {}),
+    ...(tools.length ? { tools } : {}),
+  };
+}
+
+export function createPluginModelsFacade(
+  pluginId: string,
+  granted: ReadonlySet<PluginCapability>,
+  getRuntime: () => RuntimeServices | undefined,
+  aborts: Set<AbortController>,
+): PluginModelsFacade {
+  const lock = new KeyedLock();
+  const models = () => {
+    const m = getRuntime()?.models;
+    if (!m) throw invalid("サーバーが起動完了する前にモデルは使えません");
+    return m;
+  };
+  return {
+    async list(): Promise<PluginModelSummary[]> {
+      requireCap(pluginId, granted, "models");
+      return (await models().list()).map((m) => ({ id: m.id, name: m.name ?? m.modelId, providerId: m.providerId, contextWindow: m.contextWindow, maxTokens: m.maxTokens, input: [...m.input] }));
+    },
+
+    async generate(input) {
+      requireCap(pluginId, granted, "models");
+      const m = models();
+      if (!input.modelId) throw invalid("modelId を指定してください");
+      if (!input.text?.trim()) throw invalid("text を指定してください");
+      const maxTokens = input.maxTokens ?? GENERATE_DEFAULT_TOKENS;
+      if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > GENERATE_MAX_TOKENS) throw invalid(`maxTokens は 1〜${GENERATE_MAX_TOKENS} の整数で指定してください`);
+      // プラグインを止めたら、待っている分も含めて止める
+      const ac = new AbortController();
+      aborts.add(ac);
+      const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(GENERATE_TIMEOUT_MS), ...(input.signal ? [input.signal] : [])]);
+      try {
+        return await lock.run("generate", () =>
+          m.generate({ modelId: input.modelId, purpose: `plugin-${pluginId}`, sessionId: `plugin:${pluginId}`, system: input.system ?? "", text: input.text, maxTokens, signal }),
+        );
+      } finally {
+        aborts.delete(ac);
+      }
     },
   };
 }
