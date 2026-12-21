@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, CircleAlert, Folder, Hand, Loader2, MoreHorizontal, OctagonX, Pencil, Puzzle, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, Eye, EyeOff, Folder, Hand, Loader2, MoreHorizontal, OctagonX, Pencil, Puzzle, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { api, type BotState, type BotView, type Session } from "../lib/api";
+import { visibleSessions } from "@karakuri/client";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
@@ -82,6 +83,20 @@ function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; o
               }}
             >
               <Pencil className="size-3.5" /> 名前を変更
+            </button>
+            <button
+              className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              onClick={async () => {
+                setMenu(false);
+                try {
+                  await api.updateSession(s.id, { nsfw: !s.nsfw });
+                  await reloadSessions();
+                } catch (e) {
+                  report(e);
+                }
+              }}
+            >
+              {s.nsfw ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />} {s.nsfw ? "NSFW を解除" : "NSFW にする"}
             </button>
             <button
               className="flex w-full items-center gap-2 px-3 py-1.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
@@ -170,7 +185,8 @@ export function Sidebar({
   onGroup(id: string | undefined): void;
   onClose(): void;
 }) {
-  const { sessions, groups, bots, plugins, settings, report, toast } = useApp();
+  const { sessions: allSessions, showNsfw, setShowNsfw, groups, bots, plugins, settings, report, toast } = useApp();
+  const sessions = visibleSessions(allSessions, showNsfw);
   const pluginPages = plugins.plugins.flatMap((p) =>
     (p.ui?.pages ?? [])
       .filter((pg) => pg.placement === "sidebar" && (pg.kind === "parts" || p.uiEntries?.pages?.[pg.id]))
@@ -305,7 +321,20 @@ export function Sidebar({
             </>
           )}
           <hr className={line} />
-          <div className={heading}>チャット</div>
+          <div className="flex items-center justify-between pr-1">
+            <div className={heading}>チャット</div>
+            <button
+              className={cx(
+                "-mt-1 flex items-center gap-1 rounded-full px-2 py-0.5 text-xs",
+                showNsfw ? "bg-amber-200 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200" : cx("text-zinc-500", hover),
+              )}
+              onClick={() => setShowNsfw(!showNsfw)}
+              aria-pressed={showNsfw}
+              title={showNsfw ? "NSFW のチャットを隠す" : "NSFW のチャットも表示する"}
+            >
+              {showNsfw ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />} NSFW
+            </button>
+          </div>
           {sessionList(sessions)}
           {sessions.length === 0 && <p className="px-3 py-1 text-sm text-zinc-500">まだチャットはありません</p>}
         </nav>

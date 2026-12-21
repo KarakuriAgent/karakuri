@@ -343,7 +343,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     sessions: () => json<Session[]>("GET", "/v1/sessions"),
     session: (id: string) => json<SessionDetail>("GET", `/v1/sessions/${enc(id)}`),
     createSession: (b: { title?: string; override?: ModelOverride } = {}) => json<Session>("POST", "/v1/sessions", b),
-    updateSession: (id: string, b: { title?: string; override?: ModelOverride | null }) => json<Session>("PATCH", `/v1/sessions/${enc(id)}`, b),
+    updateSession: (id: string, b: { title?: string; override?: ModelOverride | null; nsfw?: boolean }) => json<Session>("PATCH", `/v1/sessions/${enc(id)}`, b),
     deleteSession: (id: string) => json<void>("DELETE", `/v1/sessions/${enc(id)}`),
     messages: (id: string) => json<ChatMessage[]>("GET", `/v1/sessions/${enc(id)}/messages`),
     abort: (id: string) => json<{ aborted: boolean }>("POST", `/v1/sessions/${enc(id)}/abort`),

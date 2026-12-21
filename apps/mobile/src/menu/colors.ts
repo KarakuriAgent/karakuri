@@ -37,6 +37,9 @@ const light = {
   editBg: "#ffffff",
   editRing: "#d4d4d8",
   moreHover: "#d4d4d899",
+  /** NSFW のチャットを表示しているときの切り替え。bg-amber-200 text-amber-900 */
+  nsfwOnBg: "#fde68a",
+  nsfwOnText: "#78350f",
 };
 
 export type MenuColors = typeof light;
@@ -63,6 +66,9 @@ const dark: MenuColors = {
   editBg: "#27272a",
   editRing: "#52525b",
   moreHover: "#3f3f46",
+  /** bg-amber-900/60 text-amber-200 */
+  nsfwOnBg: "#78350f99",
+  nsfwOnText: "#fde68a",
 };
 
 export const useMenuColors = (): MenuColors => (useColorScheme() === "dark" ? dark : light);

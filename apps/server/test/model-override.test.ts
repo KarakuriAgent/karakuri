@@ -215,6 +215,23 @@ describe.each([
     expect((await call("PATCH", `/v1/sessions/${s1.id}`, { override: { modelId: "faux/missing" } })).status).toBe(404);
   });
 
+  it("marks a chat session as nsfw and back without bumping updatedAt", async () => {
+    const { call } = setup(makeStores());
+    await seedModels(call);
+    const s = (await call("POST", "/v1/sessions", {})).json;
+    await new Promise((r) => setTimeout(r, 15));
+
+    const marked = await call("PATCH", `/v1/sessions/${s.id}`, { nsfw: true });
+    expect(marked.status).toBe(200);
+    expect(marked.json.nsfw).toBe(true);
+    expect(marked.json.updatedAt).toBe(s.updatedAt);
+    expect((await call("GET", "/v1/sessions")).json.find((x: { id: string }) => x.id === s.id).nsfw).toBe(true);
+
+    const unmarked = await call("PATCH", `/v1/sessions/${s.id}`, { nsfw: false });
+    expect(unmarked.json.nsfw).toBeUndefined();
+    expect((await call("PATCH", `/v1/sessions/${s.id}`, { nsfw: "yes" })).status).toBe(400);
+  });
+
   it("falls back to agent default (and drops stale thinkingLevel) when session override model was deleted", async () => {
     const spy = spyEngine();
     const { call } = setup(makeStores(), { engine: spy.engine });

@@ -21,6 +21,9 @@ export interface AppState {
   skillsRoot: string;
   bots: BotView[];
   sessions: Session[];
+  /** NSFW の印が付いたチャットを左メニューに出すか。保存せず、開き直すと必ず false に戻る */
+  showNsfw: boolean;
+  setShowNsfw(show: boolean): void;
   /** 承認を待っている道具の呼び出し（すべての会話の分。古い順） */
   approvals: ToolApproval[];
   reloadApprovals(): Promise<void>;
@@ -76,6 +79,7 @@ export function AppProvider({ children }: { children?: ReactNode }) {
   const [skills, setSkills] = useState<{ root: string; skills: SkillView[] }>({ root: "", skills: [] });
   const [live, setLive] = useState<LiveState>({ bots: [], approvals: [], questions: [] });
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [showNsfw, setShowNsfw] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>();
   const [loaded, setLoaded] = useState(false);
   const [fresh, setFresh] = useState(false);
@@ -222,8 +226,8 @@ export function AppProvider({ children }: { children?: ReactNode }) {
   }, [fresh, platform, me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, voiceStatus]);
 
   const value = useMemo(
-    () => ({ me, settings, providers, models, agents, groups, toolProviders, plugins, skills: skills.skills, skillsRoot: skills.root, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, fresh, reloadConfig, reloadSessions, onEvent, toast, report }),
-    [me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, fresh, reloadConfig, reloadSessions, onEvent, toast, report],
+    () => ({ me, settings, providers, models, agents, groups, toolProviders, plugins, skills: skills.skills, skillsRoot: skills.root, bots, sessions, showNsfw, setShowNsfw, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, fresh, reloadConfig, reloadSessions, onEvent, toast, report }),
+    [me, settings, providers, models, agents, groups, toolProviders, plugins, skills, bots, sessions, showNsfw, approvals, reloadApprovals, questions, reloadQuestions, voiceStatus, reloadVoiceStatus, loaded, fresh, reloadConfig, reloadSessions, onEvent, toast, report],
   );
 
   return createElement(Ctx.Provider, { value }, children);

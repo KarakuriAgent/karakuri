@@ -4,6 +4,11 @@ import type { BotView, Session } from "./api";
 /** 名前のないチャットの表示 */
 export const UNTITLED_CHAT = "新しいチャット";
 
+/** 左メニューに出すチャット。NSFW の印が付いたものは、表示を切り替えたときだけ出す */
+export function visibleSessions(sessions: Session[], showNsfw: boolean): Session[] {
+  return showNsfw ? sessions : sessions.filter((s) => !s.nsfw);
+}
+
 /** Bot は名前と説明、チャットは題名で探す。空の検索なら null */
 export function searchSidebar(query: string, bots: BotView[], sessions: Session[]): { bots: BotView[]; sessions: Session[] } | null {
   const q = query.trim().toLowerCase();

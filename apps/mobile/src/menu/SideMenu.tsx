@@ -5,6 +5,8 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  Eye,
+  EyeOff,
   Folder,
   Hand,
   MoreHorizontal,
@@ -37,7 +39,7 @@ import {
 } from "react-native";
 import { router, usePathname } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { anyBotBusy, searchSidebar, sessionAsking, UNTITLED_CHAT, type BotView, type Session } from "@karakuri/client";
+import { anyBotBusy, searchSidebar, sessionAsking, UNTITLED_CHAT, visibleSessions, type BotView, type Session } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Avatar } from "../ui/Avatar";
 import { confirmAsk } from "../ui/kit";
@@ -188,6 +190,15 @@ function SessionPopover({ at, active, onClose, onRename }: { at: { session: Sess
   const { api } = useClient();
   const { reloadSessions, report } = useApp();
   const name = at.session.title || UNTITLED_CHAT;
+  const toggleNsfw = async () => {
+    onClose();
+    try {
+      await api.updateSession(at.session.id, { nsfw: !at.session.nsfw });
+      await reloadSessions();
+    } catch (e) {
+      report(e);
+    }
+  };
   const remove = async () => {
     onClose();
     if (!(await confirmAsk(`「${name}」を削除しますか？`, { ok: "削除", destructive: true }))) return;
@@ -213,6 +224,10 @@ function SessionPopover({ at, active, onClose, onRename }: { at: { session: Sess
           <Pencil size={14} color={t.text} />
           <Text style={[s.popText, { color: t.text }]}>名前を変更</Text>
         </Pressable>
+        <Pressable onPress={() => void toggleNsfw()} style={({ pressed }) => [s.popItem, pressed && { backgroundColor: c.popPress }]}>
+          {at.session.nsfw ? <Eye size={14} color={t.text} /> : <EyeOff size={14} color={t.text} />}
+          <Text style={[s.popText, { color: t.text }]}>{at.session.nsfw ? "NSFW を解除" : "NSFW にする"}</Text>
+        </Pressable>
         <Pressable onPress={() => void remove()} style={({ pressed }) => [s.popItem, pressed && { backgroundColor: c.popDangerPress }]}>
           <Trash2 size={14} color={c.popDanger} />
           <Text style={[s.popText, { color: c.popDanger }]}>削除</Text>
@@ -229,7 +244,8 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
   const insets = useSafeAreaInsets();
   const path = usePathname();
   const { api } = useClient();
-  const { bots, groups: unordered, sessions, settings, plugins, toast, report } = useApp();
+  const { bots, groups: unordered, sessions: allSessions, showNsfw, setShowNsfw, settings, plugins, toast, report } = useApp();
+  const sessions = visibleSessions(allSessions, showNsfw);
   const { botId, sessionId } = current(path);
   const pluginPages = plugins.plugins.flatMap((p) => (p.ui?.pages ?? []).filter((pg) => pg.placement === "sidebar" && (pg.kind === "parts" || p.uiEntries?.pages?.[pg.id])).map((pg) => ({ pluginId: p.id, ...pg })));
   const [query, setQuery] = useState("");
@@ -398,7 +414,20 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
             </>
           )}
           {line}
-          {heading("チャット")}
+          <View style={s.chatHeading}>
+            {heading("チャット")}
+            <Pressable
+              onPress={() => setShowNsfw(!showNsfw)}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: showNsfw }}
+              accessibilityLabel={showNsfw ? "NSFW のチャットを隠す" : "NSFW のチャットも表示する"}
+              hitSlop={8}
+              style={({ pressed }) => [s.nsfw, showNsfw ? { backgroundColor: c.nsfwOnBg } : pressed && { backgroundColor: c.pressButton }]}
+            >
+              {showNsfw ? <Eye size={14} color={c.nsfwOnText} /> : <EyeOff size={14} color={c.muted} />}
+              <Text style={[s.nsfwText, { color: showNsfw ? c.nsfwOnText : c.muted }]}>NSFW</Text>
+            </Pressable>
+          </View>
           {sessionList(sessions)}
           {sessions.length === 0 && <Text style={s.empty}>まだチャットはありません</Text>}
         </ScrollView>
@@ -582,6 +611,9 @@ const s = StyleSheet.create({
   pop: { position: "absolute", width: 144, borderRadius: 12, borderWidth: 1, paddingVertical: 4, overflow: "hidden", boxShadow: "0px 10px 15px -3px rgba(0, 0, 0, 0.1), 0px 4px 6px -4px rgba(0, 0, 0, 0.1)" },
   popItem: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 6 },
   popText: { fontSize: 14, lineHeight: 20 },
+  chatHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingRight: 4 },
+  nsfw: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: -4, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+  nsfwText: { fontSize: 12, lineHeight: 16 },
   heading: { paddingHorizontal: 12, paddingBottom: 4, fontSize: 12, lineHeight: 16, fontWeight: "500", color: "#71717a" },
   title: { paddingHorizontal: 12, paddingTop: 24, paddingBottom: 20, fontSize: 24, lineHeight: 32, fontWeight: "700" },
   backWrap: { paddingHorizontal: 12, paddingTop: 16 },

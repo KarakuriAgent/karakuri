@@ -50,7 +50,7 @@ export class ChatService {
     });
   }
 
-  async updateSession(id: string, patch: { agentId?: string; title?: string; override?: ModelOverride | null }): Promise<Session> {
+  async updateSession(id: string, patch: { agentId?: string; title?: string; override?: ModelOverride | null; nsfw?: boolean }): Promise<Session> {
     await this.getSession(id);
     if (patch.agentId) await this.chatAgent(patch.agentId);
     const nextPatch: Partial<Session> = {};
@@ -61,7 +61,8 @@ export class ChatService {
       if (override?.modelId && !(await this.d.stores.models.get(override.modelId))) throw notFound("model", override.modelId);
       nextPatch.override = override;
     }
-    // モデル設定だけの変更ではサイドバーの並び順を変えない
+    if (patch.nsfw !== undefined) nextPatch.nsfw = patch.nsfw || undefined;
+    // モデル設定や NSFW の印だけの変更ではサイドバーの並び順を変えない
     if (patch.agentId !== undefined || patch.title !== undefined) nextPatch.updatedAt = this.d.clock.now().toISOString();
     const updated = await this.d.stores.sessions.patch(id, nextPatch);
     if (!updated) throw notFound("session", id);

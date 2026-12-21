@@ -424,6 +424,8 @@ export interface Session {
   title?: string;
   /** 話題ごとのチャット（kind: "chat"）だけ。エージェントの既定を上書きするモデル設定 */
   override?: ModelOverride;
+  /** 話題ごとのチャットだけ。人に見られたくないチャットの印。左メニューでは、表示を切り替えたときだけ出す */
+  nsfw?: boolean;
   /**
    * モデルに渡す会話の先頭（それより前も DB には残る）。Bot Chat は切り詰め、チャットは compact で決める。
    * summary はチャットだけ。先頭より前を置き換えた要約

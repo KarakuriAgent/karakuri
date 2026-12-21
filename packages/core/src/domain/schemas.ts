@@ -317,6 +317,7 @@ export const sessionUpdateSchema = z.object({
   title: z.string().max(200).optional(),
   /** null でエージェントの既定に戻す */
   override: modelOverrideSchema.nullable().optional(),
+  nsfw: z.boolean().optional(),
 });
 
 const memoryText = z.string().trim().min(1).max(120);

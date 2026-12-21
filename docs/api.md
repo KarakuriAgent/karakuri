@@ -205,7 +205,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | メソッド | パス | 説明 |
 |---|---|---|
 | GET / POST | `/v1/sessions` | 話題ごとのチャット一覧・作成（`{"title"?,"override"?}`）。相手は常にチャット用エージェント |
-| GET / PATCH / DELETE | `/v1/sessions/:id` | 取得・更新（`{"title"?,"override"?}`、`override: null` で既定に戻す）・削除。GET は `activeRunId` を含む |
+| GET / PATCH / DELETE | `/v1/sessions/:id` | 取得・更新（`{"title"?,"override"?,"nsfw"?}`、`override: null` で既定に戻す。`nsfw` は印の付け外しで、並び順は変えない）・削除。GET は `activeRunId` を含む |
 | GET | `/v1/sessions/:id/messages` | 履歴 |
 | POST | `/v1/sessions/:id/messages` | `{"text","images"?}`。`Accept: text/event-stream`（または `?stream=1`）で SSE、それ以外は完了後に JSON |
 | POST | `/v1/sessions/:id/draft` | 入力中の下書き `{"text"}`（Bot の方と同じ） |
