@@ -1,5 +1,7 @@
 import { estimateTokens, invalid, type ToolDefinition, type ToolDriver, type ToolJob } from "@karakuri/core";
 import { assessCommand } from "./analyze.js";
+import { FILE_TOOL_NAMES } from "./catalog.js";
+import { describeFolders, executeFileTool, FILE_TOOLS } from "./files.js";
 import { JobStore, type Job } from "./jobs.js";
 import { OutputCapture } from "./output.js";
 import { applyChange, rememberOptions, type CommandChange } from "./remember.js";
@@ -124,8 +126,8 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
 
   return {
     kind: KIND,
-    label: "コマンド実行",
-    description: "この Mac でコマンドを実行する。触れる場所は Bot ごとに決めたフォルダだけ（macOS のみ）",
+    label: "コマンドとファイル",
+    description: "この Mac でコマンドを実行し、ファイルを読み書きする。触れる場所は Bot ごとに決めたフォルダだけ（macOS のみ）",
     multiple: false,
     // 登録のときに決めることがないので、使える OS なら最初から入れる。Bot ごとに選ぶまでは使えない
     system: process.platform === "darwin",
@@ -135,12 +137,12 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
     parseConfig: () => ({}),
     discover: async () => {
       await sandbox.check();
-      return [RUN, OUTPUT, STOP];
+      return [RUN, OUTPUT, STOP, ...FILE_TOOLS];
     },
     binding: {
       parse: async (raw, agentId) => ({ ...(await parseSettings(raw, agentId, settingsOptions())) }),
       secretNames: (s) => asSettings(s).env.flatMap((e) => (e.secret ? [e.name] : [])),
-      describe: (tool, s) => (tool === RUN.name ? describeSettings(asSettings(s)) : undefined),
+      describe: (tool, s) => (tool === RUN.name ? describeSettings(asSettings(s)) : FILE_TOOL_NAMES.includes(tool) ? describeFolders(asSettings(s)) : undefined),
     },
     assess: (tool, raw, settings) => {
       if (tool !== RUN.name) return undefined;
@@ -179,6 +181,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
         if (tool === STOP.name) await jobs.stop(ctx.agentId, jobId);
         return reply(readJob(jobs.get(ctx.agentId, jobId), Math.max(200, (ctx.maxResultTokens ?? DEFAULT_RESULT_TOKENS) - FRAME_TOKENS)));
       }
+      if (FILE_TOOL_NAMES.includes(tool)) return reply(await executeFileTool(tool, raw, asSettings(ctx.settings), ctx, { protectedPaths: protectedNow() }));
       if (tool !== RUN.name) throw invalid(`'${tool}' という道具はありません`);
       const settings = asSettings(ctx.settings);
       const args = parseRun(raw, settings, ctx.skills?.readPaths ?? []);
@@ -260,6 +263,7 @@ function describeSettings(s: CommandSettings): string {
     `- 作業フォルダ（読み書きできる）: ${s.workDir}`,
     ...(s.writePaths.length ? [`- ほかに読み書きできるフォルダ: ${s.writePaths.join("、")}`] : []),
     ...(s.readPaths.length ? [`- 読むだけのフォルダ: ${s.readPaths.join("、")}`] : []),
+    "- .env や鍵など、秘密が入っていそうなファイルは読めない",
     "- 一時ファイルは /tmp ではなく $TMPDIR に置く（実行ごとに消える）",
     `- ネットワーク: ${s.network ? "インターネットにつながる。localhost と LAN にはつながらない" : "つながらない"}`,
     ...(s.env.length ? [`- 設定済みの環境変数: ${s.env.map((e) => (e.secret ? `${e.name}（秘密。値を表示しない）` : e.name)).join("、")}`] : []),

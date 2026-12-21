@@ -36,7 +36,7 @@ describe("command execution", () => {
     await c.tools.registerSystem();
     // macOS のほかでは、自動では登録されない
     if (process.platform !== "darwin") {
-      await c.tools.create({ id: "command", kind: "command", name: "コマンド実行" });
+      await c.tools.create({ id: "command", kind: "command", name: "コマンドとファイル" });
       await c.tools.refresh("command");
     }
   };
@@ -55,7 +55,7 @@ describe("command execution", () => {
 
   it.runIf(process.platform === "darwin")("is registered at startup, and shows why when the sandbox does not work", async () => {
     await boot(fake());
-    expect(await c.tools.list()).toMatchObject([{ id: "command", name: "コマンド実行", system: true, enabled: true, tools: [{ name: "run_command" }, { name: "command_output" }, { name: "command_stop" }] }]);
+    expect(await c.tools.list()).toMatchObject([{ id: "command", name: "コマンドとファイル", system: true, enabled: true, tools: ["run_command", "command_output", "command_stop", "read_file", "write_file", "edit_file", "find_files", "search_files"].map((name) => ({ name })) }]);
     await boot({ ...fake(), check: async () => { throw new Error("囲えません"); } });
     expect(await c.tools.list()).toMatchObject([{ id: "command", tools: [], check: { error: expect.stringContaining("囲えません") } }]);
   });

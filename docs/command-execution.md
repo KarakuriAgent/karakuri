@@ -98,6 +98,7 @@ interface SandboxProcess {
 | `readPaths`、`/opt/homebrew` | ○ | × |
 | macOS の基本の場所（`/usr/bin`、`/System`、`/Library` など。MXC が常に許可する） | ○ | × |
 | **常に禁止**：karakuri のデータ（`cfg.dataDir`、`cfg.dbPath`）、karakuri のソースと `.env`、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.config/gh`、`~/Library/Keychains` | × | × |
+| 使えるフォルダの中の、秘密のファイルとフォルダ（`.env`、鍵など。[file-tools.md の 5 章](file-tools.md#5-秘密のファイル)） | × | × |
 | それ以外（ホームの残りなど） | × | × |
 
 - スキルを選んだ Bot では、そのスキルのフォルダだけを読める。`cfg.dataDir` の禁止は、`skills` を除く中身のすべてに分かれる（[skills.md の 6 章](skills.md#6-スクリプトを動かす)）。`cfg.dataDir` を含むフォルダは、設定に指定できない
@@ -204,6 +205,7 @@ assess?(tool: string, args: unknown, settings: Record<string, unknown>): { atLea
 
 ## 8. 守れないもの
 
+- **名前で分からない秘密。** 使えるフォルダの中の `.env` や鍵は禁止にするが、ほかの名前のファイルに書いた秘密は読める（[file-tools.md の 6 章](file-tools.md#6-守れないもの)）
 - **許可したフォルダの中。** 承認をすり抜けて作業フォルダを消すことはできる。大事なものは git などで戻せるようにしておく
 - **ネットがオンのときの持ち出し。** 読めるものと渡した秘密は、どこへでも送れる。オンにする Bot には、読めるフォルダと秘密を最小限にする
 - **ほかの道具からの持ち出し。** コマンドのネットがオフでも、結果は `web_fetch` の URL に載せられる。個人情報を扱う Bot では外すか承認にする
@@ -218,7 +220,6 @@ assess?(tool: string, args: unknown, settings: Record<string, unknown>): { atLea
 | 接続先ドメインの制限 | 手元に中継サーバーを置き、MXC の `networkProxy` でそこだけにつながせる。個人情報を読み、コマンドでネットも使う Bot を作るときに |
 | USB などの機器 | MXC には IOKit を許可する設定があるが、Node の API からは渡せない（1.2.0）。渡せるようになるのを待つか、`profileOverride` でルールを丸ごと書く。後者ではファイルとネットの制限も自分で書くことになる。つなぐ機器が決まってから |
 | 終わったときに Bot を起こす | #10・#11 の、外からのきっかけで Bot を動かす仕組みに載せる |
-| #13 ファイルの読み書き | `settings` のフォルダと「常に禁止」の一覧を共通にする |
 | #27 コードの実行 | `run_command` で足りるかを、使ってみて決める |
 
 ## 10. 実機で確かめたこと

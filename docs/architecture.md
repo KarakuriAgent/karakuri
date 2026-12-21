@@ -12,7 +12,7 @@ packages/
   tools-web/     Web 検索（SearXNG・Brave Search）とページの読み取り
   tools-image/   画像の生成（Antigravity CLI・Codex CLI・Gemini API・OpenAI API）
   tools-mcp/     MCP サーバーへの接続
-  tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行。macOS のみ）
+  tools-command/ コマンドの実行（MXC による囲い、危険なコマンドの判定、裏での実行）とファイルの道具。macOS のみ
   skills-fs/     スキル（手順書）をフォルダから読み書きする
   memory-longterm/ 長期記憶（過去の会話の索引と、それを探す道具。索引は memory.db）
   push-web/      端末への通知（Web Push）
@@ -67,6 +67,7 @@ apps/
 - [docs/tool-approval.md](tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
 - [docs/image-generation.md](image-generation.md) — 画像の生成の設計
 - [docs/command-execution.md](command-execution.md) — コマンド実行の設計
+- [docs/file-tools.md](file-tools.md) — ファイルの読み書きと検索の設計
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
 - [docs/mcp.md](mcp.md) — MCP 接続の設計
 - [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計

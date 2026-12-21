@@ -217,7 +217,7 @@ interface ToolField { name: string; label: string; type: "text" | "url" | "numbe
 | Issue | 使うところ |
 |---|---|
 | #2 承認と禁止 | 包み（`ToolRunner`）と `ToolSpec.origin`。待っている時間は、道具の制限時間に含まれない。設計は [docs/tool-approval.md](tool-approval.md) |
-| #3 コマンド・#13 ファイル | `ToolBinding.settings`（Bot ごとの設定）。#3 は実装済み。設計は [docs/command-execution.md](command-execution.md) |
+| コマンド・ファイル | `ToolBinding.settings`（Bot ごとの設定）。どちらも実装済み。設計は [docs/command-execution.md](command-execution.md) と [docs/file-tools.md](file-tools.md) |
 | #5 Web 検索 | 種類 `web`。結果の中の指示に従わせない対策も含む。設計は [docs/web-tools.md](web-tools.md) |
 | #24 画像の生成 | 種類 `image`。道具が作ったファイル（`ToolResult.files`）を、履歴とは別に保存して会話に出す。設計は [docs/image-generation.md](image-generation.md) |
 | #7 MCP | `ToolDriver` を 1 つ足す。`close` で接続を閉じる。OAuth のトークンも `tool:<ID>:` に置く。設計は [docs/mcp.md](mcp.md) |

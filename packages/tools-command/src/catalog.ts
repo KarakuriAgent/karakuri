@@ -25,3 +25,48 @@ export const SHELLS: readonly string[] = ["sh", "bash", "zsh", "dash", "ksh"];
 export const INTERPRETERS: readonly string[] = ["python", "python3", "node", "perl", "ruby", "php"];
 /** これより短い秘密の値は、無関係な文字まで消えるので、出力から消さない */
 export const MIN_SECRET_CHARS = 8;
+
+/** ファイルの道具。run_command と同じ「使えるフォルダ」の設定で動く */
+export const FILE_TOOL_NAMES: readonly string[] = ["read_file", "write_file", "edit_file", "find_files", "search_files"];
+
+/** 秘密が入っていそうなファイルとフォルダの名前。許可したフォルダの中にあっても、Bot は読み書きできない。* は何文字でも */
+export const SECRET_FILE_PATTERNS: readonly string[] = [
+  ".env",
+  ".env.*",
+  ".envrc",
+  "*.pem",
+  "*.key",
+  "*.p12",
+  "*.pfx",
+  "*.keystore",
+  "*.jks",
+  "id_rsa",
+  "id_dsa",
+  "id_ecdsa",
+  "id_ed25519",
+  ".netrc",
+  ".npmrc",
+  ".pypirc",
+  ".git-credentials",
+  ".htpasswd",
+  "credentials",
+  "credentials.json",
+  "secrets.json",
+  "secrets.yml",
+  "secrets.yaml",
+  "secrets.toml",
+  ".ssh",
+  ".gnupg",
+  ".aws",
+];
+/** 見本として置くもの。値は入っていない */
+export const SECRET_FILE_EXCEPTIONS: readonly string[] = [".env.example", ".env.sample", ".env.template", ".env.dist"];
+
+const toRegExp = (p: string) => new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`, "i");
+const SECRET_RES = SECRET_FILE_PATTERNS.map(toRegExp);
+
+/** 名前（パスの最後の部分）が秘密のファイルやフォルダのものか。macOS に合わせて、大文字と小文字は区別しない */
+export function isSecretName(name: string): boolean {
+  const n = name.normalize("NFC");
+  return !SECRET_FILE_EXCEPTIONS.some((x) => x.toLowerCase() === n.toLowerCase()) && SECRET_RES.some((r) => r.test(n));
+}

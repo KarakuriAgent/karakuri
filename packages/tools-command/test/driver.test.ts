@@ -48,7 +48,7 @@ describe("run_command", () => {
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   it("is not offered when the sandbox does not work", async () => {
-    expect((await tools.discover(none, new AbortController().signal)).map((t) => [t.name, t.defaultAction])).toEqual([["run_command", "auto"], ["command_output", "allow"], ["command_stop", "allow"]]);
+    expect((await tools.discover(none, new AbortController().signal)).slice(0, 3).map((t) => [t.name, t.defaultAction])).toEqual([["run_command", "auto"], ["command_output", "allow"], ["command_stop", "allow"]]);
     sandbox.check.mockRejectedValue(new Error("だめ"));
     await expect(tools.discover(none, new AbortController().signal)).rejects.toThrow("だめ");
   });

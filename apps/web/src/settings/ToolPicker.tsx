@@ -118,6 +118,7 @@ export function ToolPicker({
                 agentId={agentId}
                 secrets={secrets}
                 onSecrets={onSecrets}
+                tools={sel}
               />
             )}
           </div>

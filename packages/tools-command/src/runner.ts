@@ -7,6 +7,7 @@ import { invalid, type SkillAccess } from "@karakuri/core";
 import { OutputCapture, SecretMasker, type Secret } from "./output.js";
 import type { CommandSandbox, OutputStream } from "./sandbox.js";
 import { isInside, userSecretPaths, type CommandSettings } from "./settings.js";
+import { findSecretFiles } from "./walk.js";
 
 const HOMEBREW = "/opt/homebrew";
 /** 囲いの中では macOS の証明書の仕組みに届かず、一部のサイトで curl が失敗するため */
@@ -51,7 +52,7 @@ export function resolveCwd(raw: unknown, s: CommandSettings, skillPaths: string[
 }
 
 /** 保存した後にリンクへ置き換えられていたら、許可していない場所を開いてしまう */
-async function unchanged(paths: string[]): Promise<string[]> {
+export async function unchanged(paths: string[]): Promise<string[]> {
   for (const p of paths) {
     const real = await realpath(p).catch(() => undefined);
     if (real !== p) throw invalid(`設定したフォルダが${real ? "別の場所を指しています" : "見つかりません"}: ${p}`);
@@ -96,7 +97,9 @@ export async function startCommand(r: RunRequest, o: RunnerOptions): Promise<Run
     if (e.secret) secrets.push({ name: e.name, value });
   }
   const protectedPaths = skillsDir ? await exceptSkills(o.protectedPaths, skillsDir) : o.protectedPaths;
-  const denyPaths = await bothForms([...protectedPaths, ...userSecretPaths()]);
+  const always = await bothForms([...protectedPaths, ...userSecretPaths()]);
+  // 許可したフォルダの中の .env や鍵。スキルは karakuri が置いたものなので探さない
+  const denyPaths = [...always, ...(await findSecretFiles([...writePaths, ...readPaths], always))];
 
   const temp = await realpath(await mkdtemp(join(tmpdir(), "karakuri-run-")));
   const cleanup = () => rm(temp, { recursive: true, force: true }).catch(() => {});

@@ -57,6 +57,16 @@ describe.skipIf(process.platform !== "darwin")("MxcSandbox", () => {
     expect(readFileSync(join(root, "docs/f"), "utf8")).toBe("CANARY");
   });
 
+  it("blocks the secret files found inside an allowed folder", async () => {
+    writeFileSync(join(work, ".env"), "TOKEN=CANARY");
+    writeFileSync(join(work, "notes.txt"), "hello");
+    const deny = { denyPaths: [join(root, "data"), join(work, ".env")] };
+    symlinkSync(join(work, ".env"), join(work, "plain"));
+    for (const c of ["cat .env", "cat plain", "cp .env x && cat x", "echo x > .env"]) expect(await ok(c, deny), c).toBe(false);
+    expect((await run("ls -a; cat notes.txt", deny)).out).toMatch(/\.env\n[\s\S]*hello$/);
+    expect(readFileSync(join(work, ".env"), "utf8")).toBe("TOKEN=CANARY");
+  });
+
   it("hides the parent environment", async () => {
     process.env.KARAKURI_TEST_PARENT = "parent";
     expect((await run("env")).out).not.toContain("KARAKURI_TEST_PARENT");
