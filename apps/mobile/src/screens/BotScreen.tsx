@@ -1,13 +1,14 @@
 // Bot の会話。送信はすぐ終わり、進み具合は全体のイベントで受け取る
 import { useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
-import { Brain, CalendarClock, Eye, Pencil, RotateCcw, SquareTerminal } from "lucide-react-native";
-import { resolveEffectiveModel, thinkingLabel, type ModelOverride } from "@karakuri/client";
+import { Brain, CalendarClock, Eye, FolderOpen, Pencil, RotateCcw, SquareTerminal } from "lucide-react-native";
+import { hasWorkspace, resolveEffectiveModel, thinkingLabel, type ModelOverride } from "@karakuri/client";
 import { useApp, useBotChat, useClient, useVisible } from "@karakuri/client/react";
 import { Conversation } from "../chat/Conversation";
 import { useCall } from "../voice/VoiceCall";
 import { ModelPicker } from "../chat/ModelPicker";
 import type { ConversationAction } from "../chat/Conversation";
+import { FilesPanel } from "../bots/FilesPanel";
 import { JobsPanel, useJobs } from "../bots/JobsPanel";
 import { MemoryPanel } from "../bots/MemoryPanel";
 import { canSchedule, SchedulesPanel } from "../bots/SchedulesPanel";
@@ -45,7 +46,7 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
     if (unread) api.readBot(botId).catch(() => {}); // 失敗しても、次に開いたときに既読になる
   }, [unread, botId, api]);
 
-  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | "schedules" | null>(null);
+  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | "schedules" | "files" | null>(null);
   const jobs = useJobs(bot, visible);
   const runningJobs = jobs.list.filter((j) => j.status === "running").length;
   // 予定の道具を外しても、残った予定は見られるようにする
@@ -65,6 +66,7 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
     ? [
         { label: "今やっていること", icon: Brain, onPress: () => setPanel("memory") },
         ...(scheduling || leftover ? [{ label: "予定", icon: CalendarClock, onPress: () => setPanel("schedules") }] : []),
+        ...(bot && hasWorkspace(bot, toolProviders) ? [{ label: "作業フォルダ", icon: FolderOpen, onPress: () => setPanel("files") }] : []),
         ...(jobs.list.length ? [{ label: "裏の処理", icon: SquareTerminal, onPress: () => setPanel("jobs") }] : []),
         ...(toolProviders.some((p) => p.tools.some((x) => x.name === WATCH_TOOL)) ? [{ label: "変更の見張り", icon: Eye, onPress: () => setPanel("watch") }] : []),
         { label: "Bot を編集", icon: Pencil, onPress: () => setPanel("edit") },
@@ -115,6 +117,7 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
       composerExtra={<ModelPicker agent={bot} override={override} scope="temporary" onChange={setOverride} />}
     />
       {bot && panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}
+      {bot && panel === "files" && <FilesPanel bot={bot} onClose={() => setPanel(null)} />}
       {bot && panel === "jobs" && <JobsPanel bot={bot} jobs={jobs.list} reload={jobs.reload} onClose={() => setPanel(null)} />}
       {bot && panel === "schedules" && <SchedulesPanel bot={bot} onClose={() => setPanel(null)} />}
       {bot && panel === "watch" && <SubscriptionsPanel bot={bot} onClose={() => setPanel(null)} />}

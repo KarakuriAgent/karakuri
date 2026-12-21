@@ -143,6 +143,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
       parse: async (raw, agentId) => ({ ...(await parseSettings(raw, agentId, settingsOptions())) }),
       secretNames: (s) => asSettings(s).env.flatMap((e) => (e.secret ? [e.name] : [])),
       describe: (tool, s) => (tool === RUN.name ? describeSettings(asSettings(s)) : FILE_TOOL_NAMES.includes(tool) ? describeFolders(asSettings(s)) : undefined),
+      workDir: (s) => (typeof s.workDir === "string" ? s.workDir : undefined),
     },
     assess: (tool, raw, settings) => {
       if (tool !== RUN.name) return undefined;

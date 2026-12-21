@@ -6,3 +6,4 @@ export { MxcSandbox, type CommandSandbox, type OutputStream, type SandboxProcess
 export * from "./remember.js";
 export * from "./settings.js";
 export { findSecretFiles, SKIPPED_DIRS } from "./walk.js";
+export * from "./workspace.js";

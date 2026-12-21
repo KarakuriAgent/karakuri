@@ -1,6 +1,7 @@
 import { CLIENT_METADATA_PATH, clientMetadata } from "@karakuri/tools-mcp";
 import { PLUGIN_CAPABILITIES } from "@karakuri/plugin-sdk";
 import { MAX_ZIP_BYTES, type PluginManager } from "@karakuri/plugins";
+import { MAX_WORKSPACE_FILE_BYTES, Workspace } from "@karakuri/tools-command";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
@@ -115,6 +116,10 @@ export interface AppDeps {
 }
 
 const OAUTH_CALLBACK = "/oauth/callback";
+
+const workspacePath = z.string().max(4096);
+const workspaceFolderSchema = z.strictObject({ path: workspacePath.min(1) });
+const workspaceMoveSchema = z.strictObject({ from: workspacePath.min(1), to: workspacePath.min(1) });
 
 /** 1 つのスキルの上限（20 MB）に、multipart の区切りの分を足したもの */
 const MAX_SKILL_REQUEST_BYTES = 22 * 1024 * 1024;
@@ -610,6 +615,50 @@ export function createApp(d: AppDeps) {
   app.get("/v1/bots/:id/jobs", async (c) => c.json(await d.tools.jobs((await d.bots.getBot(c.req.param("id"))).id)));
   app.get("/v1/bots/:id/jobs/:jobId", async (c) => c.json(await d.tools.job((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
   app.post("/v1/bots/:id/jobs/:jobId/stop", async (c) => c.json(await d.tools.stopJob((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
+  // 作業フォルダ（画面のファイラー）。パスは作業フォルダからの相対
+  const workspace = async (c: Context) => {
+    const dir = await d.tools.workDir(await botId(c));
+    if (!dir) throw new KarakuriError("not_found", "この Bot には作業フォルダがありません。「コマンドとファイル」の道具を選ぶと作られます");
+    return new Workspace(dir);
+  };
+  const filePath = (c: Context) => c.req.query("path") ?? "";
+  app.use(
+    "/v1/bots/:id/files/*",
+    bodyLimit({ maxSize: MAX_WORKSPACE_FILE_BYTES, onError: () => { throw new KarakuriError("invalid", `ファイルが大きすぎます。${MAX_WORKSPACE_FILE_BYTES / 1024 / 1024} MB までです`); } }),
+  );
+  app.get("/v1/bots/:id/files", async (c) => c.json(await (await workspace(c)).list(filePath(c))));
+  app.delete("/v1/bots/:id/files", async (c) => {
+    await (await workspace(c)).remove(filePath(c));
+    return c.body(null, 204);
+  });
+  /** 中身はそのまま。画像だけをその場で見せ、文字は text/plain、ほかは保存させる（HTML や SVG が karakuri の中で動かないように） */
+  app.get("/v1/bots/:id/files/content", async (c) => {
+    const path = filePath(c);
+    const f = await (await workspace(c)).read(path);
+    const download = c.req.query("download") !== undefined;
+    const inline = !download && (INLINE_IMAGES.has(f.mimeType) || f.text);
+    const name = encodeURIComponent(path.split("/").pop() || "file");
+    return c.body(Buffer.from(f.data), 200, {
+      "content-type": download ? "application/octet-stream" : f.mimeType,
+      "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+      "content-security-policy": "default-src 'none'; sandbox",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+      etag: `"${f.revision}"`,
+    });
+  });
+  /** 中身をそのまま送る。If-Match で、開いた後にほかが変えていれば 409。If-None-Match: * で、すでにあれば 409 */
+  app.put("/v1/bots/:id/files/content", async (c) => {
+    const revision = c.req.header("if-match")?.replace(/^(W\/)?"(.*)"$/, "$2");
+    const create = c.req.header("if-none-match") === "*";
+    const r = await (await workspace(c)).write(filePath(c), new Uint8Array(await c.req.arrayBuffer()), { ...(revision ? { revision } : {}), create });
+    return c.json(r, 200, { etag: `"${r.revision}"` });
+  });
+  app.post("/v1/bots/:id/files/folder", async (c) => c.json(await (await workspace(c)).mkdir((await body(c, workspaceFolderSchema)).path), 201));
+  app.post("/v1/bots/:id/files/move", async (c) => {
+    const b = await body(c, workspaceMoveSchema);
+    return c.json(await (await workspace(c)).move(b.from, b.to));
+  });
   app.post("/v1/bots/:id/chat/reset", async (c) => {
     await d.bots.reset(c.req.param("id"));
     return c.body(null, 204);

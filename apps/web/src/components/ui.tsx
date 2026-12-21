@@ -109,6 +109,7 @@ export function Modal({
   children,
   footer,
   wide,
+  full,
 }: {
   open: boolean;
   onClose(): void;
@@ -116,6 +117,8 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** 広い画面いっぱいに近く使う（ファイラーなど） */
+  full?: boolean;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -129,7 +132,7 @@ export function Modal({
       <div
         className={cx(
           "flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl dark:bg-zinc-900",
-          wide ? "sm:max-w-3xl" : "sm:max-w-lg",
+          full ? "h-[92vh] sm:h-[88vh] sm:max-w-6xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg",
         )}
       >
         <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">

@@ -556,6 +556,19 @@ export class ToolService {
     return found.jobs!;
   }
 
+  // ── 作業フォルダ ───────────────────────────────────────
+
+  /** その Bot の作業フォルダ。作業フォルダを持つ道具を選んでいなければ undefined */
+  async workDir(agentId: string): Promise<string | undefined> {
+    const agent = await this.agent(agentId);
+    for (const b of agent.tools) {
+      const p = b.settings && (await this.d.stores.toolProviders.get(b.providerId));
+      const dir = p && this.drivers.get(p.kind)?.binding?.workDir?.(b.settings!);
+      if (dir) return dir;
+    }
+    return undefined;
+  }
+
   // ── Bot ごとの設定 ─────────────────────────────────────
 
   /** 決まりの判断に使う。例外は呼び出し側が禁止として扱う */

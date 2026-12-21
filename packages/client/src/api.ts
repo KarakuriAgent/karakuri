@@ -37,6 +37,10 @@ export type ConversationHit = {
 };
 export type TestResult = { modelId: string; ok: boolean; latencyMs: number; text?: string; error?: string };
 
+/** 作業フォルダの中身（packages/tools-command の WorkspaceListing と同じ形） */
+export type WorkspaceEntry = { name: string; kind: "dir" | "file" | "link" | "other"; size: number; modifiedAt: string };
+export type WorkspaceListing = { root: string; path: string; entries: WorkspaceEntry[]; truncated?: true };
+
 export type SkillView = { name: string; description: string; tokens: number; error?: string; usedBy: string[]; scripts: boolean; from?: string };
 export type RemoteSkillView = { uri: string; name: string; description: string; files: number; size: number; problem?: string; local?: string; changed?: boolean };
 export type AppViewInfo = { id: string; title: string; from: string; args: unknown; result: unknown; definition: unknown; blocked: string[] };
@@ -345,6 +349,26 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     job: (bot: string, id: string) => json<ToolJob>("GET", `/v1/bots/${enc(bot)}/jobs/${enc(id)}`),
     stopJob: (bot: string, id: string) => json<ToolJob>("POST", `/v1/bots/${enc(bot)}/jobs/${enc(id)}/stop`),
 
+    /** 作業フォルダ（ファイラー）。path は作業フォルダからの相対で、根は "" */
+    files: (bot: string, path = "") => json<WorkspaceListing>("GET", `${workspaceRoute(bot)}?path=${enc(path)}`),
+    /** text は、文字のファイルでなければ undefined */
+    fileContent: async (bot: string, path: string) => {
+      const r = await raw("GET", workspaceFileUrl(bot, path));
+      const mimeType = r.headers.get("content-type") ?? "application/octet-stream";
+      return { mimeType, text: mimeType.startsWith("text/") ? await r.text() : undefined, etag: r.headers.get("etag") ?? undefined };
+    },
+    /** 文字はそのまま中身にする。etag を渡すと、開いた後にほかが変えていれば 409。create なら、すでにあるときに 409 */
+    putFile: async (bot: string, path: string, data: Blob | Uint8Array<ArrayBuffer> | string, o: { etag?: string; create?: boolean } = {}) => {
+      const r = await raw("PUT", workspaceFileUrl(bot, path), typeof data === "string" ? new TextEncoder().encode(data) : data, {
+        ...(o.etag ? { "if-match": o.etag } : {}),
+        ...(o.create ? { "if-none-match": "*" } : {}),
+      });
+      return { ...((await r.json()) as { path: string; revision: string }), etag: r.headers.get("etag") ?? undefined };
+    },
+    makeFolder: (bot: string, path: string) => json<{ path: string }>("POST", `${workspaceRoute(bot)}/folder`, { path }),
+    moveFile: (bot: string, from: string, to: string) => json<{ path: string }>("POST", `${workspaceRoute(bot)}/move`, { from, to }),
+    deleteFile: (bot: string, path: string) => json<void>("DELETE", `${workspaceRoute(bot)}?path=${enc(path)}`),
+
     memory: (bot: string) => json<MemoryItem[]>("GET", `/v1/bots/${enc(bot)}/memory`),
     addMemory: (bot: string, b: { text: string; due?: string }) => json<MemoryItem>("POST", `/v1/bots/${enc(bot)}/memory`, b),
     updateMemory: (bot: string, id: string, b: { text?: string; due?: string | null }) => json<MemoryItem>("PATCH", `/v1/bots/${enc(bot)}/memory/${enc(id)}`, b),
@@ -379,4 +403,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
 export type Api = ReturnType<typeof createApi>;
 
 const enc = encodeURIComponent;
+const workspaceRoute = (bot: string) => `/v1/bots/${enc(bot)}/files`;
+/** 作業フォルダのファイルの中身の場所（サーバーからの相対）。画像の表示や保存に使う */
+export const workspaceFileUrl = (bot: string, path: string, download = false) => `${workspaceRoute(bot)}/content?path=${enc(path)}${download ? "&download" : ""}`;
 const skillFile = (name: string, path: string) => `/v1/skills/${enc(name)}/files/${path.split("/").map(enc).join("/")}`;
