@@ -1,10 +1,11 @@
 // 道具の呼び出しと結果を 1 枚のカードに。承認と質問もカードの中で答える（Web の ToolCard）
-import { Ban, Check, ChevronRight, CircleSlash, Hand, X } from "lucide-react-native";
+import { Ban, Check, ChevronRight, CircleSlash, FolderOpen, Hand, X } from "lucide-react-native";
 import { AppFrame } from "../plugins/AppFrame";
 import { PartsBlocks } from "../plugins/PartsView";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { argsSummary, commandOf, showArgs, skillOf, textOfParts, type ToolCallView } from "@karakuri/client";
+import { argsSummary, commandOf, showArgs, skillOf, textOfParts, workspaceFileOf, type ToolCallView } from "@karakuri/client";
+import { WorkspaceContext } from "../bots/FilesPanel";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Button, mono } from "../ui/kit";
 import { ApprovalSummary, Decision } from "./ApprovalCard";
@@ -57,6 +58,9 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
   const args = pending ? pending.args : call.args; // 承認するのは、実際に実行する値
   const hasArgs = !!args && typeof args === "object" && Object.keys(args).length > 0;
   const command = commandOf(call.name, args);
+  const workspace = useContext(WorkspaceContext);
+  // 書き終わる前や、断ったものは開かない（まだないことがある）
+  const file = !waiting && status !== "running" && workspaceFileOf(call.name, args, workspace?.workDir);
   const refused = status === "error" && !!approval && approval.status !== "approved" && approval.status !== "auto-approved";
   const summary = refused ? approval!.note : status === "error" ? text.trim().split("\n")[0] : status === "missing" ? "結果がありません" : (skillOf(call.name, args) ?? argsSummary(args));
 
@@ -74,7 +78,8 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
   return (
     <>
       <View style={[s.card, { borderColor: waiting ? l.amberBorder : l.line }]}>
-        <Pressable onPress={() => setOpen(!open)} style={s.head} accessibilityState={{ expanded: open }}>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Pressable onPress={() => setOpen(!open)} style={[s.head, { flex: 1, minWidth: 0 }]} accessibilityState={{ expanded: open }}>
           {waiting ? (
             <Hand size={14} color={l.amberIcon} accessibilityLabel={pending ? "承認待ち" : "答え待ち"} />
           ) : refused ? (
@@ -99,6 +104,12 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
           ) : null}
           <ChevronRight size={14} color={l.sub} style={[!waiting && !approval && { marginLeft: "auto" }, { transform: [{ rotate: open ? "90deg" : "0deg" }] }]} />
         </Pressable>
+        {file && workspace ? (
+          <Pressable onPress={() => workspace.open(file)} hitSlop={6} style={{ paddingHorizontal: 8, paddingVertical: 6, marginRight: 4 }} accessibilityLabel={`${file} を作業フォルダで開く`}>
+            <FolderOpen size={16} color={l.sub} />
+          </Pressable>
+        ) : null}
+        </View>
         {open && (
           <View style={[s.body, { borderColor: l.line }]}>
             {pending && <ApprovalSummary approval={pending} />}

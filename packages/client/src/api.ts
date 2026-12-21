@@ -349,7 +349,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     job: (bot: string, id: string) => json<ToolJob>("GET", `/v1/bots/${enc(bot)}/jobs/${enc(id)}`),
     stopJob: (bot: string, id: string) => json<ToolJob>("POST", `/v1/bots/${enc(bot)}/jobs/${enc(id)}/stop`),
 
-    /** 作業フォルダ（ファイラー）。path は作業フォルダからの相対で、根は "" */
+    /** 作業フォルダ（ファイラー）。Bot とチャット用エージェントの両方。path は作業フォルダからの相対で、根は "" */
     files: (bot: string, path = "") => json<WorkspaceListing>("GET", `${workspaceRoute(bot)}?path=${enc(path)}`),
     /** text は、文字のファイルでなければ undefined */
     fileContent: async (bot: string, path: string) => {
@@ -403,7 +403,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
 export type Api = ReturnType<typeof createApi>;
 
 const enc = encodeURIComponent;
-const workspaceRoute = (bot: string) => `/v1/bots/${enc(bot)}/files`;
+const workspaceRoute = (agent: string) => `/v1/agents/${enc(agent)}/files`;
 /** 作業フォルダのファイルの中身の場所（サーバーからの相対）。画像の表示や保存に使う */
-export const workspaceFileUrl = (bot: string, path: string, download = false) => `${workspaceRoute(bot)}/content?path=${enc(path)}${download ? "&download" : ""}`;
+export const workspaceFileUrl = (agent: string, path: string, download = false) => `${workspaceRoute(agent)}/content?path=${enc(path)}${download ? "&download" : ""}`;
 const skillFile = (name: string, path: string) => `/v1/skills/${enc(name)}/files/${path.split("/").map(enc).join("/")}`;

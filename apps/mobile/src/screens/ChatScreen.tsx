@@ -1,10 +1,11 @@
 // 話題ごとのチャット。sessionId がなければ、最初の送信で作る
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
-import { Bot, Pencil, SquarePen } from "lucide-react-native";
-import { resolveEffectiveModel, thinkingLabel, type ModelOverride, type UserInput } from "@karakuri/client";
+import { Bot, FolderOpen, Pencil, SquarePen } from "lucide-react-native";
+import { resolveEffectiveModel, thinkingLabel, workDirOf, type ModelOverride, type UserInput } from "@karakuri/client";
 import { pendingSends, useApp, useChat, useClient } from "@karakuri/client/react";
+import { FilesPanel, WorkspaceContext } from "../bots/FilesPanel";
 import { Conversation } from "../chat/Conversation";
 import { ModelPicker } from "../chat/ModelPicker";
 import { useCall } from "../voice/VoiceCall";
@@ -14,9 +15,13 @@ import { useTheme } from "../ui/theme";
 export function ChatScreen({ sessionId }: { sessionId?: string }) {
   const { api } = useClient();
   const t = useTheme();
-  const { sessions, agents, models, settings, fresh, reloadSessions, report } = useApp();
+  const { sessions, agents, models, settings, fresh, reloadSessions, toolProviders, report } = useApp();
   const session = sessions.find((s) => s.id === sessionId);
   const agent = agents.find((a) => a.id === (session?.agentId ?? settings.defaultAgentId));
+  // 作業フォルダはチャット用エージェントに 1 つで、どのチャットからも同じものを開く。file は最初に開くファイル
+  const [files, setFiles] = useState<{ file?: string } | null>(null);
+  const workDir = agent && workDirOf(agent, toolProviders);
+  const workspace = useMemo(() => (workDir ? { workDir, open: (file: string) => setFiles({ file }) } : undefined), [workDir]);
   const chat = useChat(sessionId, () => void reloadSessions().catch(() => {}));
   const [draftOverride, setDraftOverride] = useState<ModelOverride>();
   const override = sessionId ? session?.override : draftOverride;
@@ -70,11 +75,13 @@ export function ChatScreen({ sessionId }: { sessionId?: string }) {
   };
 
   return (
+    <WorkspaceContext.Provider value={workspace}>
     <Conversation
       call={call}
       info={model && agent ? `${model.name ?? model.modelId} · 思考 ${thinkingLabel(model, effective.thinkingLevel)}${effective.isOverridden ? "（このチャットで変更中）" : ""}` : undefined}
       actions={[
         { label: "新しいチャット", icon: SquarePen, onPress: () => router.push("/new") },
+        ...(workDir ? [{ label: "作業フォルダ", icon: FolderOpen, onPress: () => setFiles({}) }] : []),
         { label: "エージェントの設定", icon: Pencil, onPress: () => router.push("/settings/agents" as never) },
       ]}
       onAgent={() => router.push("/settings/agents" as never)}
@@ -112,6 +119,8 @@ export function ChatScreen({ sessionId }: { sessionId?: string }) {
       onDraft={sessionId ? (text) => void api.draftSession(sessionId, text).catch(() => undefined) : undefined}
       composerExtra={<ModelPicker agent={agent} override={override} scope="session" onChange={(o) => void changeOverride(o)} />}
     />
+    {files && agent ? <FilesPanel agent={agent} {...(files.file ? { file: files.file } : {})} onClose={() => setFiles(null)} /> : null}
+    </WorkspaceContext.Provider>
   );
 }
 

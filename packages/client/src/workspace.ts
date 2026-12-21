@@ -1,9 +1,43 @@
 // 作業フォルダ（ファイラー）の、画面に依らない部分
-import type { BotView, ToolProviderView } from "./api";
+import type { AgentProfile, ToolProviderView } from "./api";
 
-/** 作業フォルダを持つ道具（コマンドとファイル）を選んでいる Bot か */
-export const hasWorkspace = (bot: BotView, providers: Pick<ToolProviderView, "id" | "kind">[]) =>
-  bot.tools.some((b) => providers.find((p) => p.id === b.providerId)?.kind === "command" && typeof b.settings?.workDir === "string");
+type Providers = Pick<ToolProviderView, "id" | "kind">[];
+
+/** 作業フォルダ。持つ道具（コマンドとファイル）を選んでいなければ undefined。Bot とチャット用エージェントの両方 */
+export function workDirOf(agent: Pick<AgentProfile, "tools">, providers: Providers): string | undefined {
+  for (const b of agent.tools) {
+    const dir = b.settings?.workDir;
+    if (typeof dir === "string" && providers.find((p) => p.id === b.providerId)?.kind === "command") return dir;
+  }
+  return undefined;
+}
+
+export const hasWorkspace = (agent: Pick<AgentProfile, "tools">, providers: Providers) => workDirOf(agent, providers) !== undefined;
+
+/** ファイルを扱う道具。カードから、そのファイルを作業フォルダで開く */
+const FILE_TOOLS = new Set(["read_file", "write_file", "edit_file"]);
+
+/**
+ * 道具のカードの引数から、作業フォルダの中のファイルの相対パスを得る。
+ * 作業フォルダの外（writePaths など）なら undefined。リンクなどの最終の確かめはサーバーがする
+ */
+export function workspaceFileOf(toolName: string, args: unknown, workDir: string | undefined): string | undefined {
+  if (!workDir || !FILE_TOOLS.has(toolName) || !args || typeof args !== "object") return undefined;
+  const raw = (args as { path?: unknown }).path;
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  const root = workDir.replace(/\/+$/, "");
+  const abs = raw.startsWith("/") ? raw : `${root}/${raw}`;
+  const parts: string[] = [];
+  for (const x of abs.split("/")) {
+    if (!x || x === ".") continue;
+    if (x === "..") parts.pop();
+    else parts.push(x);
+  }
+  const norm = `/${parts.join("/")}`;
+  // macOS のファイル名は、大文字と小文字を区別しない
+  if (!norm.toLowerCase().startsWith(`${root.toLowerCase()}/`)) return undefined;
+  return norm.slice(root.length + 1);
+}
 
 /** 相対パスをつなぐ。根は "" */
 export const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);

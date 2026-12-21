@@ -1,10 +1,11 @@
 import { createContext, Fragment, lazy, Suspense, useContext, useEffect, useId, useRef, useState } from "react";
-import { Ban, Check, ChevronRight, CircleSlash, Hand, Loader2, MessageCircleQuestion, X } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleSlash, FolderOpen, Hand, Loader2, MessageCircleQuestion, X } from "lucide-react";
 import { api, ApiError, type ChatMessage, type ToolApproval } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, cx, Input } from "../components/ui";
 import { QuestionCard } from "./QuestionCard";
-import { argsSummary, commandOf, showArgs, skillOf, type ToolCallView } from "@karakuri/client";
+import { argsSummary, commandOf, showArgs, skillOf, workspaceFileOf, type ToolCallView } from "@karakuri/client";
+import { WorkspaceContext } from "../bots/FilesPanel";
 
 const textOf = (parts: ChatMessage["parts"] = []) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 const pre = "max-h-80 overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere] dark:bg-zinc-900";
@@ -192,6 +193,9 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
   const args = pending ? pending.args : call.args; // 承認するのは、実際に実行する値
   const hasArgs = !!args && typeof args === "object" && Object.keys(args).length > 0;
   const command = commandOf(call.name, args);
+  const workspace = useContext(WorkspaceContext);
+  // 書き終わる前や、断ったものは開かない（まだないことがある）
+  const file = !waiting && status !== "running" && workspaceFileOf(call.name, args, workspace?.workDir);
   const refused = status === "error" && !!approval && approval.status !== "approved" && approval.status !== "auto-approved";
   const summary = refused ? approval!.note : status === "error" ? text.trim().split("\n")[0] : status === "missing" ? "結果がありません" : (skillOf(call.name, args) ?? argsSummary(args));
 
@@ -208,6 +212,7 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
 
   return (
     <div data-waiting={pending?.id ?? question?.id} className={cx("mt-2 w-fit max-w-full rounded-xl border text-[13px] sm:max-w-[85%]", waiting ? "border-amber-400 dark:border-amber-600" : "border-zinc-200 dark:border-zinc-800")}>
+      <div className="flex min-w-0 items-center">
       <button className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-zinc-600 dark:text-zinc-400" onClick={() => setOpen(!open)} aria-expanded={open}>
         {waiting ? (
           <Hand className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label={pending ? "承認待ち" : "答え待ち"} />
@@ -227,6 +232,18 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
         {(waiting || approval) && <span className={cx("ml-auto shrink-0 pl-2 text-xs", waiting || refused ? "text-amber-700 dark:text-amber-400" : "text-zinc-400")}>{pending ? "承認待ち" : question ? "答え待ち" : MARKS[approval!.status]}</span>}
         <ChevronRight className={cx(!waiting && !approval && "ml-auto", "size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
       </button>
+      {file && workspace && (
+        <button
+          type="button"
+          className="mr-1.5 shrink-0 rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+          onClick={() => workspace.open(file)}
+          aria-label={`${file} を作業フォルダで開く`}
+          title="作業フォルダで開く"
+        >
+          <FolderOpen className="size-3.5" />
+        </button>
+      )}
+      </div>
       {open && (
         <div className="space-y-2 border-t border-zinc-200 p-3 dark:border-zinc-800">
           {pending && <Summary approval={pending} />}

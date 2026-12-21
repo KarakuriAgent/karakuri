@@ -134,27 +134,27 @@ describe("per-bot tool settings", () => {
     try {
       const put = (tools?: any) => c.config.putAgent({ id: "a", ...bot(tools), thinkingLevel: "off", systemPrompt: "", skills: [] } as never, { kind: "bot" });
       await put([]);
-      expect((await call("GET", "/v1/bots/a/files")).status).toBe(404);
+      expect((await call("GET", "/v1/agents/a/files")).status).toBe(404);
       await put(binding({ workDir: join(dir, "w") }));
       // 作業フォルダがまだなければ 404
-      expect((await call("GET", "/v1/bots/a/files")).status).toBe(404);
+      expect((await call("GET", "/v1/agents/a/files")).status).toBe(404);
       mkdirSync(join(dir, "w"));
       writeFileSync(join(dir, "secret.txt"), "outside");
       writeFileSync(join(dir, "w", ".env"), "TOKEN=x");
-      expect((await call("GET", "/v1/bots/a/files")).json).toMatchObject({ root: join(dir, "w"), path: "", entries: [{ name: ".env", kind: "file", size: 7 }] });
-      const got = await call("GET", "/v1/bots/a/files/content?path=.env");
+      expect((await call("GET", "/v1/agents/a/files")).json).toMatchObject({ root: join(dir, "w"), path: "", entries: [{ name: ".env", kind: "file", size: 7 }] });
+      const got = await call("GET", "/v1/agents/a/files/content?path=.env");
       expect(got.text).toBe("TOKEN=x");
-      expect((await call("GET", "/v1/bots/a/files/content?path=../secret.txt")).status).toBe(400);
+      expect((await call("GET", "/v1/agents/a/files/content?path=../secret.txt")).status).toBe(400);
 
-      expect((await call("POST", "/v1/bots/a/files/folder", { path: "docs" })).status).toBe(201);
+      expect((await call("POST", "/v1/agents/a/files/folder", { path: "docs" })).status).toBe(201);
       // 本文はそのまま保存する（ここでは JSON の文字列として送っている）
-      expect((await call("PUT", "/v1/bots/a/files/content?path=docs/a.md", "# hi")).status).toBe(200);
+      expect((await call("PUT", "/v1/agents/a/files/content?path=docs/a.md", "# hi")).status).toBe(200);
       expect(readFileSync(join(dir, "w", "docs", "a.md"), "utf8")).toBe('"# hi"');
-      expect((await call("POST", "/v1/bots/a/files/move", { from: "docs/a.md", to: "b.md" })).json).toEqual({ path: "b.md" });
-      expect((await call("DELETE", "/v1/bots/a/files?path=docs")).status).toBe(204);
-      expect((await call("GET", "/v1/bots/a/files")).json.entries.map((e: any) => e.name)).toEqual([".env", "b.md"]);
-      expect((await call("DELETE", "/v1/bots/a/files?path=")).status).toBe(400);
-      expect((await call("GET", "/v1/bots/none/files")).status).toBe(404);
+      expect((await call("POST", "/v1/agents/a/files/move", { from: "docs/a.md", to: "b.md" })).json).toEqual({ path: "b.md" });
+      expect((await call("DELETE", "/v1/agents/a/files?path=docs")).status).toBe(204);
+      expect((await call("GET", "/v1/agents/a/files")).json.entries.map((e: any) => e.name)).toEqual([".env", "b.md"]);
+      expect((await call("DELETE", "/v1/agents/a/files?path=")).status).toBe(400);
+      expect((await call("GET", "/v1/agents/none/files")).status).toBe(404);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1,14 +1,14 @@
 // Bot の会話。送信はすぐ終わり、進み具合は全体のイベントで受け取る
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { router } from "expo-router";
 import { Brain, CalendarClock, Eye, FolderOpen, Pencil, RotateCcw, SquareTerminal } from "lucide-react-native";
-import { hasWorkspace, resolveEffectiveModel, thinkingLabel, type ModelOverride } from "@karakuri/client";
+import { resolveEffectiveModel, workDirOf, thinkingLabel, type ModelOverride } from "@karakuri/client";
 import { useApp, useBotChat, useClient, useVisible } from "@karakuri/client/react";
 import { Conversation } from "../chat/Conversation";
 import { useCall } from "../voice/VoiceCall";
 import { ModelPicker } from "../chat/ModelPicker";
 import type { ConversationAction } from "../chat/Conversation";
-import { FilesPanel } from "../bots/FilesPanel";
+import { FilesPanel, WorkspaceContext } from "../bots/FilesPanel";
 import { JobsPanel, useJobs } from "../bots/JobsPanel";
 import { MemoryPanel } from "../bots/MemoryPanel";
 import { canSchedule, SchedulesPanel } from "../bots/SchedulesPanel";
@@ -48,6 +48,10 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
 
   const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | "schedules" | "files" | null>(null);
   const jobs = useJobs(bot, visible);
+  /** 作業フォルダで最初に開くファイル（道具のカードから） */
+  const [file, setFile] = useState<string>();
+  const workDir = bot && workDirOf(bot, toolProviders);
+  const workspace = useMemo(() => (workDir ? { workDir, open: (path: string) => (setFile(path), setPanel("files")) } : undefined), [workDir]);
   const runningJobs = jobs.list.filter((j) => j.status === "running").length;
   // 予定の道具を外しても、残った予定は見られるようにする
   const scheduling = !!bot && canSchedule(bot);
@@ -66,7 +70,7 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
     ? [
         { label: "今やっていること", icon: Brain, onPress: () => setPanel("memory") },
         ...(scheduling || leftover ? [{ label: "予定", icon: CalendarClock, onPress: () => setPanel("schedules") }] : []),
-        ...(bot && hasWorkspace(bot, toolProviders) ? [{ label: "作業フォルダ", icon: FolderOpen, onPress: () => setPanel("files") }] : []),
+        ...(workDir ? [{ label: "作業フォルダ", icon: FolderOpen, onPress: () => (setFile(undefined), setPanel("files")) }] : []),
         ...(jobs.list.length ? [{ label: "裏の処理", icon: SquareTerminal, onPress: () => setPanel("jobs") }] : []),
         ...(toolProviders.some((p) => p.tools.some((x) => x.name === WATCH_TOOL)) ? [{ label: "変更の見張り", icon: Eye, onPress: () => setPanel("watch") }] : []),
         { label: "Bot を編集", icon: Pencil, onPress: () => setPanel("edit") },
@@ -80,7 +84,7 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
   );
 
   return (
-    <>
+    <WorkspaceContext.Provider value={workspace}>
     <Conversation
       call={call}
       focusKey={focusKey}
@@ -117,11 +121,11 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
       composerExtra={<ModelPicker agent={bot} override={override} scope="temporary" onChange={setOverride} />}
     />
       {bot && panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}
-      {bot && panel === "files" && <FilesPanel bot={bot} onClose={() => setPanel(null)} />}
+      {bot && panel === "files" && <FilesPanel agent={bot} {...(file ? { file } : {})} onClose={() => setPanel(null)} />}
       {bot && panel === "jobs" && <JobsPanel bot={bot} jobs={jobs.list} reload={jobs.reload} onClose={() => setPanel(null)} />}
       {bot && panel === "schedules" && <SchedulesPanel bot={bot} onClose={() => setPanel(null)} />}
       {bot && panel === "watch" && <SubscriptionsPanel bot={bot} onClose={() => setPanel(null)} />}
       {bot && panel === "memory" && <MemoryPanel bot={bot} onClose={() => setPanel(null)} />}
-    </>
+    </WorkspaceContext.Provider>
   );
 }

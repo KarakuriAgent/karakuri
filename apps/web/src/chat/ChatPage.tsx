@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Menu, Pencil, SquarePen } from "lucide-react";
+import { Bot, FolderOpen, Menu, Pencil, SquarePen } from "lucide-react";
 import { api, type ModelOverride, type UserInput } from "../lib/api";
-import { resolveEffectiveModel } from "@karakuri/client";
+import { resolveEffectiveModel, workDirOf } from "@karakuri/client";
 import { navigate, type Route } from "../lib/router";
 import { useClearNotifications } from "../lib/push";
 import { useApp } from "../lib/store";
@@ -10,6 +10,7 @@ import { PartsView } from "../components/PartsView";
 import { PluginFrame } from "../components/PluginFrame";
 import { Button, Modal, cx } from "../components/ui";
 import { BotChatView } from "../bots/BotChatView";
+import { FilesPanel, WorkspaceContext } from "../bots/FilesPanel";
 import { MainBotSetup } from "../bots/MainBotSetup";
 import { Conversation } from "./Conversation";
 import { ModelOverridePicker } from "./ModelOverridePicker";
@@ -152,9 +153,13 @@ function ChatView({
   onOpenSidebar(): void;
   voice: VoiceCallController;
 }) {
-  const { agents, models, settings, voiceStatus, sessions, loaded, reloadSessions, report } = useApp();
+  const { agents, models, settings, voiceStatus, sessions, loaded, reloadSessions, toolProviders, report } = useApp();
   // チャットの相手は、チャット用エージェント 1 体で固定
   const agent = agents.find((a) => a.id === settings.defaultAgentId);
+  // 作業フォルダはチャット用エージェントに 1 つで、どのチャットからも同じものを開く。file は最初に開くファイル
+  const [files, setFiles] = useState<{ file?: string } | null>(null);
+  const workDir = agent && workDirOf(agent, toolProviders);
+  const workspace = useMemo(() => (workDir ? { workDir, open: (file: string) => setFiles({ file }) } : undefined), [workDir]);
   const session = sessionId ? sessions.find((s) => s.id === sessionId) : undefined;
   const [override, setOverride] = useState<ModelOverride | undefined>(() => session?.override);
   const confirmedRef = useRef<ModelOverride | undefined>(session?.override);
@@ -247,6 +252,7 @@ function ChatView({
   };
 
   return (
+    <WorkspaceContext.Provider value={workspace}>
     <Conversation
       {...chat}
       onOpenSidebar={onOpenSidebar}
@@ -276,6 +282,7 @@ function ChatView({
       }
       menu={[
         { label: "新しいチャット", icon: SquarePen, onClick: () => navigate("/new") },
+        ...(workDir ? [{ label: "作業フォルダ", icon: FolderOpen, onClick: () => setFiles({}) }] : []),
         { label: "エージェントの設定", icon: Pencil, onClick: () => navigate("/settings/agents") },
       ]}
       noComposer={!agent}
@@ -306,5 +313,7 @@ function ChatView({
         ...(sessionId ? { onDraft: (text: string) => void api.draftSession(sessionId, text).catch(() => undefined) } : {}),
       }}
     />
+    {files && agent && <FilesPanel agent={agent} {...(files.file ? { file: files.file } : {})} onClose={() => setFiles(null)} />}
+    </WorkspaceContext.Provider>
   );
 }

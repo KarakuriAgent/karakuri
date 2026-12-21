@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, Download, File as FileIcon, FilePlus, Folder, FolderPlus, Link2, Pencil, RefreshCw, Save, Trash2, Upload } from "lucide-react";
 import { badFileName, baseName, fileSize, isImageName, joinPath, MAX_TEXT_VIEW_BYTES, parentPath, pathCrumbs, workspaceFileUrl, type WorkspaceEntry, type WorkspaceListing } from "@karakuri/client";
-import { api, ApiError, type BotView } from "../lib/api";
+import { api, ApiError, type AgentProfile } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, cx, Modal, Textarea } from "../components/ui";
 
@@ -9,10 +9,18 @@ type Opened = { path: string; size: number; kind: "image" | "text" | "binary" | 
 
 const when = (iso: string) => new Date(iso).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
-/** Bot の作業フォルダを見て、読み書きする。PC では一覧と中身を並べ、狭い画面では切り替える */
-export function FilesPanel({ bot, onClose }: { bot: BotView; onClose(): void }) {
+/** 会話の画面が渡す。道具のカードから、そのファイルを作業フォルダで開く */
+export const WorkspaceContext = createContext<{ workDir: string; open(path: string): void } | undefined>(undefined);
+
+/**
+ * Bot やチャット用エージェントの作業フォルダを見て、読み書きする。PC では一覧と中身を並べ、狭い画面では切り替える。
+ * file を渡すと、そのファイルを開いた状態で始める
+ */
+export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile; file?: string; onClose(): void }) {
   const { report, toast } = useApp();
-  const [dir, setDir] = useState("");
+  const [dir, setDir] = useState(() => (file ? parentPath(file) : ""));
+  /** 最初に開くファイル。一覧を読んだ後に開く */
+  const [pending, setPending] = useState(file);
   const [listing, setListing] = useState<WorkspaceListing>();
   const [error, setError] = useState<string>();
   const [opened, setOpened] = useState<Opened>();
@@ -35,6 +43,16 @@ export function FilesPanel({ bot, onClose }: { bot: BotView; onClose(): void }) 
     [bot.id, report],
   );
   useEffect(() => void load(dir), [dir, load]);
+
+  useEffect(() => {
+    if (!pending || !listing || listing.path !== parentPath(pending)) return;
+    setPending(undefined);
+    const e = listing.entries.find((x) => x.name === baseName(pending));
+    if (e) void open(e);
+    else toast(`見つかりません: ${pending}`, "error");
+    // open は毎回作り直すので、一覧を読んだときだけ動かす
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listing, pending]);
 
   const go = (path: string) => {
     if (!leave()) return;
@@ -234,7 +252,7 @@ export function FilesPanel({ bot, onClose }: { bot: BotView; onClose(): void }) 
   );
 }
 
-function Viewer({ bot, opened, busy, onChange, onSave, onBack }: { bot: BotView; opened: Opened; busy: boolean; onChange(draft: string): void; onSave(): void; onBack(): void }) {
+function Viewer({ bot, opened, busy, onChange, onSave, onBack }: { bot: AgentProfile; opened: Opened; busy: boolean; onChange(draft: string): void; onSave(): void; onBack(): void }) {
   const dirty = opened.draft !== undefined && opened.draft !== opened.text;
   return (
     <>

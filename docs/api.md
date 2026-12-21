@@ -39,6 +39,9 @@
 | GET / POST | `/v1/agents` | チャット用と Bot の両方。最初の 1 体がチャット用（`kind: "chat"`）、以後は Bot になる |
 | GET / PUT / DELETE | `/v1/agents/:id` | 取得・更新・削除。チャット用エージェントは削除不可（409） |
 | GET / PUT / DELETE | `/v1/agents/:id/avatar` | アイコン（Bot も同じ）。JPEG・PNG・WebP をそのまま送る（512KB まで。色は `?color=%23rrggbb`、省略時は画面側で画像から決定）、または JSON `{"image": data URL, "color"?}` |
+| GET / DELETE | `/v1/agents/:id/files?path=` | 作業フォルダの中の一覧 `{root, path, entries: [{name, kind, size, modifiedAt}], truncated?}`（`kind` は `dir`・`file`・`link`・`other`）／削除（フォルダは中身ごと、リンクはリンクだけ）。`path` は作業フォルダからの相対で、省くと根。Bot とチャット用エージェントの両方。作業フォルダを持つ道具を選んでいなければ 404 |
+| GET / PUT | `/v1/agents/:id/files/content?path=` | ファイルの中身（50 MB まで）。画像と文字はその場で見せ、ほかと `&download` 付きは保存になる。版は `ETag`。PUT は中身をそのまま送り、親のフォルダがなければ作る。`If-Match` で違う版なら 409、`If-None-Match: *` ですでにあれば 409 |
+| POST | `/v1/agents/:id/files/folder`、`/v1/agents/:id/files/move` | フォルダを作る `{"path"}`／名前の変更と移動 `{"from","to"}`。行き先にすでにあれば 409 |
 | GET / POST | `/v1/groups` | Bot のグループ一覧・作成。やりとりできるのは同じグループの中だけ |
 | PATCH / DELETE | `/v1/groups/:id` | `{"name"?,"order"?}` で更新。メイングループ（`main`）と、Bot が残っているグループは削除不可（409） |
 
@@ -172,9 +175,6 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | POST | `/v1/bots/:id/memory/revisions/:revisionId/restore` | その更新の前の状態に戻す |
 | GET | `/v1/bots/:id/jobs`、`/v1/bots/:id/jobs/:jobId` | 裏で動かしたコマンドと、MCP サーバーで続いている処理（`remote: true`）の一覧と、出力も含む詳細。コマンドはメモリーの中だけにあり、再起動で消える |
 | POST | `/v1/bots/:id/jobs/:jobId/stop` | 裏の処理を止める。MCP サーバーの処理は、止めるよう頼むだけ |
-| GET / DELETE | `/v1/bots/:id/files?path=` | 作業フォルダの中の一覧 `{root, path, entries: [{name, kind, size, modifiedAt}], truncated?}`（`kind` は `dir`・`file`・`link`・`other`）／削除（フォルダは中身ごと、リンクはリンクだけ）。`path` は作業フォルダからの相対で、省くと根。作業フォルダを持つ道具を選んでいない Bot は 404 |
-| GET / PUT | `/v1/bots/:id/files/content?path=` | ファイルの中身（50 MB まで）。画像と文字はその場で見せ、ほかと `&download` 付きは保存になる。版は `ETag`。PUT は中身をそのまま送り、親のフォルダがなければ作る。`If-Match` で違う版なら 409、`If-None-Match: *` ですでにあれば 409 |
-| POST | `/v1/bots/:id/files/folder`、`/v1/bots/:id/files/move` | フォルダを作る `{"path"}`／名前の変更と移動 `{"from","to"}`。行き先にすでにあれば 409 |
 
 ### 長期記憶
 

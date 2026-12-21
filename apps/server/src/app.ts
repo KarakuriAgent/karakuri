@@ -615,24 +615,24 @@ export function createApp(d: AppDeps) {
   app.get("/v1/bots/:id/jobs", async (c) => c.json(await d.tools.jobs((await d.bots.getBot(c.req.param("id"))).id)));
   app.get("/v1/bots/:id/jobs/:jobId", async (c) => c.json(await d.tools.job((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
   app.post("/v1/bots/:id/jobs/:jobId/stop", async (c) => c.json(await d.tools.stopJob((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
-  // 作業フォルダ（画面のファイラー）。パスは作業フォルダからの相対
+  // 作業フォルダ（画面のファイラー）。Bot とチャット用エージェントの両方。パスは作業フォルダからの相対
   const workspace = async (c: Context) => {
-    const dir = await d.tools.workDir(await botId(c));
-    if (!dir) throw new KarakuriError("not_found", "この Bot には作業フォルダがありません。「コマンドとファイル」の道具を選ぶと作られます");
+    const dir = await d.tools.workDir(c.req.param("id")!);
+    if (!dir) throw new KarakuriError("not_found", "作業フォルダがありません。「コマンドとファイル」の道具を選ぶと作られます");
     return new Workspace(dir);
   };
   const filePath = (c: Context) => c.req.query("path") ?? "";
   app.use(
-    "/v1/bots/:id/files/*",
+    "/v1/agents/:id/files/*",
     bodyLimit({ maxSize: MAX_WORKSPACE_FILE_BYTES, onError: () => { throw new KarakuriError("invalid", `ファイルが大きすぎます。${MAX_WORKSPACE_FILE_BYTES / 1024 / 1024} MB までです`); } }),
   );
-  app.get("/v1/bots/:id/files", async (c) => c.json(await (await workspace(c)).list(filePath(c))));
-  app.delete("/v1/bots/:id/files", async (c) => {
+  app.get("/v1/agents/:id/files", async (c) => c.json(await (await workspace(c)).list(filePath(c))));
+  app.delete("/v1/agents/:id/files", async (c) => {
     await (await workspace(c)).remove(filePath(c));
     return c.body(null, 204);
   });
   /** 中身はそのまま。画像だけをその場で見せ、文字は text/plain、ほかは保存させる（HTML や SVG が karakuri の中で動かないように） */
-  app.get("/v1/bots/:id/files/content", async (c) => {
+  app.get("/v1/agents/:id/files/content", async (c) => {
     const path = filePath(c);
     const f = await (await workspace(c)).read(path);
     const download = c.req.query("download") !== undefined;
@@ -648,14 +648,14 @@ export function createApp(d: AppDeps) {
     });
   });
   /** 中身をそのまま送る。If-Match で、開いた後にほかが変えていれば 409。If-None-Match: * で、すでにあれば 409 */
-  app.put("/v1/bots/:id/files/content", async (c) => {
+  app.put("/v1/agents/:id/files/content", async (c) => {
     const revision = c.req.header("if-match")?.replace(/^(W\/)?"(.*)"$/, "$2");
     const create = c.req.header("if-none-match") === "*";
     const r = await (await workspace(c)).write(filePath(c), new Uint8Array(await c.req.arrayBuffer()), { ...(revision ? { revision } : {}), create });
     return c.json(r, 200, { etag: `"${r.revision}"` });
   });
-  app.post("/v1/bots/:id/files/folder", async (c) => c.json(await (await workspace(c)).mkdir((await body(c, workspaceFolderSchema)).path), 201));
-  app.post("/v1/bots/:id/files/move", async (c) => {
+  app.post("/v1/agents/:id/files/folder", async (c) => c.json(await (await workspace(c)).mkdir((await body(c, workspaceFolderSchema)).path), 201));
+  app.post("/v1/agents/:id/files/move", async (c) => {
     const b = await body(c, workspaceMoveSchema);
     return c.json(await (await workspace(c)).move(b.from, b.to));
   });
