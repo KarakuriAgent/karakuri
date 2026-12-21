@@ -23,6 +23,18 @@ export type BotView = AgentProfile & { state: BotState };
 export type BotChat = Session & { activeRunId: string | null; pending: InboxItem[] };
 export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
 export type BotSendInput = UserInput & { override?: ModelOverride };
+/** 会話の検索の 1 件（core の ConversationHit と同じ形） */
+export type ConversationHit = {
+  sessionId: string;
+  kind: "chat" | "bot";
+  agentId: string;
+  title: string;
+  messageId: string;
+  role: "user" | "assistant";
+  author?: ChatMessage["author"];
+  snippet: string;
+  createdAt: string;
+};
 export type TestResult = { modelId: string; ok: boolean; latencyMs: number; text?: string; error?: string };
 
 export type SkillView = { name: string; description: string; tokens: number; error?: string; usedBy: string[]; scripts: boolean; from?: string };
@@ -313,7 +325,14 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     updateBot: (id: string, a: AgentBody) => json<AgentProfile>("PUT", `/v1/bots/${enc(id)}`, a),
     abortAllBots: () => json<{ aborted: number; cancelled: number }>("POST", "/v1/bots/abort-all"),
     botChat: (id: string) => json<BotChat>("GET", `/v1/bots/${enc(id)}/chat`),
-    botMessages: (id: string, before?: string) => json<{ messages: ChatMessage[]; hasMore: boolean }>("GET", `/v1/bots/${enc(id)}/chat/messages${before ? `?before=${enc(before)}` : ""}`),
+    /** before はそれより前の 1 ページ、through はそのメッセージから最新まで */
+    botMessages: (id: string, o: { before?: string; through?: string } = {}) =>
+      json<{ messages: ChatMessage[]; hasMore: boolean }>(
+        "GET",
+        `/v1/bots/${enc(id)}/chat/messages${o.before ? `?before=${enc(o.before)}` : o.through ? `?through=${enc(o.through)}` : ""}`,
+      ),
+    /** 会話の中身を言葉で探す。nsfw は NSFW の印が付いたチャットも探すか */
+    search: (q: string, nsfw: boolean) => json<{ hits: ConversationHit[] }>("GET", `/v1/search?q=${enc(q)}${nsfw ? "&nsfw=1" : ""}`),
     /** 入力中の下書き。長期記憶を先に探しておく。失敗しても気にしない */
     draftBot: (id: string, text: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/draft`, { text }),
     draftSession: (id: string, text: string) => json<void>("POST", `/v1/sessions/${enc(id)}/draft`, { text }),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { parseRoute, type Route } from "@karakuri/client";
+import { MESSAGE_PARAM, parseRoute, type Route } from "@karakuri/client";
 
 export { parseRoute };
 
@@ -36,4 +36,20 @@ export function useRoute(): Route {
     };
   }, []);
   return route;
+}
+
+/** URL の ?m=（会話の中の 1 つの発言へ飛ぶ）。clear で URL から外す */
+export function useMessageFocus(): { messageId?: string; clear(): void } {
+  const read = () => new URLSearchParams(location.search).get(MESSAGE_PARAM) ?? undefined;
+  const [messageId, setMessageId] = useState(read);
+  useEffect(() => {
+    const on = () => setMessageId(read());
+    window.addEventListener("popstate", on);
+    window.addEventListener(EVENT, on);
+    return () => {
+      window.removeEventListener("popstate", on);
+      window.removeEventListener(EVENT, on);
+    };
+  }, []);
+  return { messageId, clear: () => read() && navigate(location.pathname, { replace: true }) };
 }

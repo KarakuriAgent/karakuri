@@ -181,7 +181,7 @@ export function useBotChat(botId: string) {
     if (!before || loadingOlder) return;
     setLoadingOlder(true);
     try {
-      const page = await api.botMessages(botId, before);
+      const page = await api.botMessages(botId, { before });
       setMessages((cur) => (cur[0]?.id === before ? [...page.messages, ...cur] : cur));
       setHasMore(page.hasMore);
     } catch (e) {
@@ -191,7 +191,26 @@ export function useBotChat(botId: string) {
     }
   };
 
+  /** そのメッセージまで読み込む（検索の結果から飛ぶとき）。この会話に無ければ false */
+  const reveal = useCallback(
+    async (messageId: string): Promise<boolean> => {
+      if (ids.current.has(messageId)) return true;
+      try {
+        const page = await api.botMessages(botId, { through: messageId });
+        const got = new Set(page.messages.map((m) => m.id));
+        // 読み込んでいたものは、すべてこのページの中にある。間に届いたものと、送信中のものだけを後ろに残す
+        setMessages((cur) => [...page.messages, ...cur.filter((m) => !got.has(m.id))]);
+        setHasMore(page.hasMore);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [api, botId, setMessages],
+  );
+
   return {
+    reveal,
     messages,
     draft: view.draft,
     tools: view.tools,

@@ -328,6 +328,15 @@ export const memoryQuerySchema = z.object({ status: z.enum(["active", "archived"
 export const messagePageSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   before: z.string().min(1).optional(),
+  /** このメッセージから最新までを返す（検索の結果から飛ぶとき）。before とは一緒に使えない */
+  through: z.string().min(1).optional(),
+});
+
+export const searchQuerySchema = z.object({
+  q: z.string().max(200),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  /** NSFW の印が付いたチャットも探すか */
+  nsfw: z.enum(["0", "1"]).default("0").transform((v) => v === "1"),
 });
 
 export const draftSchema = z.object({ text: z.string().max(4000) });

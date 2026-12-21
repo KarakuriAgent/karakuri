@@ -557,6 +557,18 @@ export interface MessageRepo {
   listBySession(sessionId: string): Promise<ChatMessage[]>;
   /** 新しい方から limit 件（返す並びは古い順）。before はその ID より前。before が無ければ null */
   page(sessionId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean } | null>;
+  /**
+   * through のメッセージから最新まで（その前の context 件も含める。最新の limit 件より少なくはしない）。古い順。
+   * through が無ければ null
+   */
+  pageThrough(sessionId: string, q: { through: string; limit: number; context: number }): Promise<{ messages: ChatMessage[]; hasMore: boolean } | null>;
+  /** id のメッセージと、その前後。古い順。id が無ければ null */
+  around(sessionId: string, id: string, q: { before: number; after: number }): Promise<ChatMessage[] | null>;
+  /**
+   * 本文（ユーザーと Bot の発言の文字）に、terms がすべて含まれるメッセージ。新しい順。
+   * sessionIds の会話だけを探す。大文字と小文字は区別しない
+   */
+  search(q: { terms: string[]; sessionIds: string[]; limit: number }): Promise<ChatMessage[]>;
   /** 切り詰めた結果の全文（ToolOutput）・道具が作ったファイル・承認の記録も一緒に消す */
   deleteBySession(sessionId: string): Promise<void>;
 }

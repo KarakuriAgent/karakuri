@@ -36,6 +36,7 @@ export * from "./application/memory-rules.js";
 export * from "./application/memory-service.js";
 export * from "./application/run-executor.js";
 export * from "./application/chat-service.js";
+export * from "./application/conversation-search.js";
 export * from "./application/bot-service.js";
 export * from "./application/event-hub.js";
 export * from "./application/notification-service.js";

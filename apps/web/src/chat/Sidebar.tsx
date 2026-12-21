@@ -2,12 +2,38 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, Eye, EyeOff, Folder, Hand, Loader2, MoreHorizontal, OctagonX, Pencil, Puzzle, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { api, type BotState, type BotView, type Session } from "../lib/api";
-import { visibleSessions } from "@karakuri/client";
+import { hitPath, hitSpeaker, hitTime, visibleSessions, type ConversationHit } from "@karakuri/client";
+import { useConversationSearch } from "@karakuri/client/react";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cx } from "../components/ui";
 import { GroupForm } from "../bots/GroupForm";
 import { AgentForm } from "../settings/AgentForm";
+
+/** 会話の中身の検索結果。押すと、その発言の位置まで飛ぶ */
+function HitItem({ h, onNavigate }: { h: ConversationHit; onNavigate(): void }) {
+  const path = hitPath(h);
+  return (
+    <a
+      href={path}
+      onClick={(e) => {
+        e.preventDefault();
+        navigate(path);
+        onNavigate();
+      }}
+      className="block rounded-xl px-3 py-2 text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/60"
+    >
+      <div className="flex items-baseline gap-2 text-xs text-zinc-500">
+        <span className="min-w-0 truncate">{h.title}</span>
+        <span className="ml-auto shrink-0">{hitTime(h)}</span>
+      </div>
+      <div className="mt-0.5 line-clamp-2 text-[13px] leading-snug [overflow-wrap:anywhere]">
+        <span className="text-zinc-500">{hitSpeaker(h)}：</span>
+        {h.snippet}
+      </div>
+    </a>
+  );
+}
 
 function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; onNavigate(): void }) {
   const { reloadSessions, report, approvals, questions } = useApp();
@@ -215,6 +241,7 @@ export function Sidebar({
   );
   const foundBots = q ? bots.filter((b) => hit(b.name) || hit(b.description)) : [];
   const foundSessions = q ? sessions.filter((s) => hit(s.title || "新しいチャット")) : [];
+  const found = useConversationSearch(query, showNsfw);
 
   return (
     <div className="flex h-full flex-col bg-zinc-200 pt-[env(safe-area-inset-top)] md:bg-zinc-100 dark:bg-black md:dark:bg-[#0f0f0f]">
@@ -234,7 +261,21 @@ export function Sidebar({
               {sessionList(foundSessions)}
             </div>
           )}
-          {!foundBots.length && !foundSessions.length && <p className="px-3 text-sm text-zinc-500">見つかりませんでした</p>}
+          {found.hits.length > 0 && (
+            <div className="space-y-0.5">
+              <div className={heading}>会話の中身</div>
+              {found.hits.map((h) => (
+                <HitItem key={h.messageId} h={h} onNavigate={onClose} />
+              ))}
+            </div>
+          )}
+          {found.loading && !found.hits.length && (
+            <p className="flex items-center gap-2 px-3 text-sm text-zinc-500">
+              <Loader2 className="size-3.5 animate-spin" /> 会話の中身を探しています
+            </p>
+          )}
+          {found.error && <p className="px-3 text-sm text-red-600 dark:text-red-400">{found.error}</p>}
+          {!foundBots.length && !foundSessions.length && !found.hits.length && !found.loading && !found.error && <p className="px-3 text-sm text-zinc-500">見つかりませんでした</p>}
         </nav>
       ) : group ? (
         <>

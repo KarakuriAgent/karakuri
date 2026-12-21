@@ -3,11 +3,11 @@
 import { AlertTriangle, ArrowDown, Clock, Hand, Menu, MoreHorizontal, Phone, SquareTerminal, X } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import * as Crypto from "expo-crypto";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { BlurTargetView } from "expo-blur";
 import { ActivityIndicator, Animated, Easing, FlatList, Keyboard, Modal as RNModal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { accentOf, timeLabel, toolCallViews, withAttached, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
+import { accentOf, MESSAGE_PARAM, timeLabel, toolCallViews, withAttached, type AgentProfile, type ChatMessage, type Draft, type InboxItem, type ToolActivity, type ToolApproval, type ToolQuestion, type UserInput } from "@karakuri/client";
 import { useApp, useClient, useSeen } from "@karakuri/client/react";
 import { AppHostContext, AskContext, type AppHost } from "./host";
 import { Avatar } from "../ui/Avatar";
@@ -49,6 +49,8 @@ export interface ConversationProps {
   rejected: UserInput | null;
   pending?: InboxItem[];
   older?: { hasMore: boolean; loading: boolean; load(): void };
+  /** 検索の結果から飛ぶとき、そのメッセージまで読み込む（Bot の会話）。無ければ false */
+  reveal?(messageId: string): Promise<boolean>;
   /** ほかの会話の承認と質問も、ここで決められるようにする（メインの Bot） */
   showOthers?: boolean;
   onSend(input: UserInput): void;
@@ -233,6 +235,38 @@ export function Conversation(p: ConversationProps) {
   const list = useRef<FlatList<Item>>(null);
   const retried = useRef(false);
   const [away, setAway] = useState(false);
+  // 検索の結果から開いたとき（?m=）、その発言の位置まで飛ぶ。読み込んでいなければ、先に読み込む
+  const params = useLocalSearchParams<Record<typeof MESSAGE_PARAM, string>>();
+  const focusId = typeof params[MESSAGE_PARAM] === "string" ? params[MESSAGE_PARAM] : undefined;
+  const clearFocus = () => router.setParams({ [MESSAGE_PARAM]: undefined });
+  const [marked, setMarked] = useState<string>();
+  const revealing = useRef<string>(undefined);
+  useEffect(() => {
+    const id = focusId;
+    if (!id || p.loading) return;
+    if (!p.messages.some((m) => m.id === id)) {
+      if (!p.reveal || revealing.current === id) return; // チャットは全部を読み込むので、届くのを待つ
+      revealing.current = id;
+      void p.reveal(id).then((ok) => !ok && clearFocus());
+      return;
+    }
+    const index = data.findIndex((x) => x.kind === "message" && x.message.id === id);
+    if (index < 0) return;
+    const t = setTimeout(() => {
+      retried.current = false;
+      list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      setMarked(id);
+      revealing.current = undefined;
+      clearFocus();
+    }, 50);
+    return () => clearTimeout(t);
+  }, [focusId, p.loading, p.messages]);
+  useEffect(() => {
+    if (!marked) return;
+    const t = setTimeout(() => setMarked(undefined), 2500);
+    return () => clearTimeout(t);
+  }, [marked]);
+
   const scrollToTarget = () => {
     const index = data.findIndex((x, i) => key(x, i) === target);
     if (index < 0) return;
@@ -272,7 +306,7 @@ export function Conversation(p: ConversationProps) {
     switch (item.kind) {
       case "message":
         return (
-          <View style={{ gap: 16 }}>
+          <View style={[{ gap: 16 }, marked === item.message.id && { backgroundColor: l.amberBox, borderRadius: 16, marginHorizontal: -8, paddingHorizontal: 8 }]}>
             {p.compaction?.startMessageId === item.message.id ? <CompactionDivider summary={p.compaction.summary} /> : null}
             {item.time ? <Text style={[s.time, { color: l.muted }]}>{item.time}</Text> : null}
             <MessageView message={item.message} calls={calls.get(item.message.id)} accent={accent} />
@@ -468,6 +502,7 @@ export function Conversation(p: ConversationProps) {
             data={data}
             keyExtractor={key}
             renderItem={render}
+            extraData={marked}
             contentContainerStyle={[s.list, { paddingTop: 32 }]}
             keyboardShouldPersistTaps="handled"
             onEndReached={() => p.older?.hasMore && !p.older.loading && p.older.load()}

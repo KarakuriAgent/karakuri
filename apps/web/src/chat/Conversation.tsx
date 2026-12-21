@@ -14,6 +14,7 @@ import { AskContext } from "./ToolCard";
 import { AppHostContext, withAttached, type AppHost } from "./appContext";
 import { canInnerScroll, createScrollFollow, handleScroll, jumpToBottom, onUserScrollIntent, syncLayout, syncResize } from "./scrollFollow";
 import { timeLabel, toolCallViews } from "@karakuri/client";
+import { useMessageFocus } from "../lib/router";
 import type { Draft, ToolActivity } from "@karakuri/client";
 
 export interface ConversationVoiceProps {
@@ -67,6 +68,8 @@ export interface ConversationProps {
   /** tail に出している、ほかの Bot の確認待ち */
   elsewhere?: { id: string; label: string };
   older?: { hasMore: boolean; loading: boolean; load(): void };
+  /** 検索の結果から飛ぶとき、そのメッセージまで読み込む（Bot の会話）。無ければ false */
+  reveal?(messageId: string): Promise<boolean>;
   /** 入力欄の直上に出すモデル設定ピッカーなど（承認質問モード中は非表示にする） */
   modelControl?: ReactNode;
   composer: {
@@ -118,6 +121,10 @@ export function Conversation(p: ConversationProps) {
   const [insertion, setInsertion] = useState<{ text: string }>();
   const [attached, setAttached] = useState<{ id: string; name: string; text: string }[]>([]);
   const scroll = useRef(createScrollFollow());
+  const focus = useMessageFocus();
+  /** 飛んだ先の発言。しばらく色を付ける */
+  const [marked, setMarked] = useState<string>();
+  const revealing = useRef<string>(undefined);
   const touchY = useRef<number | null>(null);
   const applyScrollTop = (el: HTMLDivElement, top: number) => {
     el.scrollTop = top;
@@ -182,6 +189,38 @@ export function Conversation(p: ConversationProps) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // 検索の結果から開いたとき、その発言の位置まで飛ぶ。読み込んでいなければ、先に読み込む
+  useEffect(() => {
+    const id = focus.messageId;
+    if (!id || p.loading) return;
+    if (!p.messages.some((m) => m.id === id)) {
+      if (!p.reveal || revealing.current === id) return; // チャットは全部を読み込むので、届くのを待つ
+      revealing.current = id;
+      void p.reveal(id).then((ok) => !ok && focus.clear());
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const box = scroller.current;
+      const el = box?.querySelector(`[data-message="${CSS.escape(id)}"]`);
+      if (!box || !el) return;
+      el.scrollIntoView({ block: "center" });
+      scroll.current.following = false;
+      scroll.current.lastScrollTop = box.scrollTop;
+      scroll.current.fromBottom = box.scrollHeight - box.scrollTop;
+      setAtBottom(false);
+      setMarked(id);
+      revealing.current = undefined;
+      focus.clear();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focus.messageId, p.loading, p.messages]);
+
+  useEffect(() => {
+    if (!marked) return;
+    const t = setTimeout(() => setMarked(undefined), 2500);
+    return () => clearTimeout(t);
+  }, [marked]);
 
   const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running, approvals, questions), [p.messages, p.tools, p.running, approvals, questions]);
   const toolRunning = [...calls.values()].some((cs) => cs.some((c) => c.status === "running"));
@@ -457,7 +496,9 @@ export function Conversation(p: ConversationProps) {
                 <Fragment key={m.id}>
                   {p.compaction?.startMessageId === m.id && <CompactionDivider summary={p.compaction.summary} />}
                   {time && <div className="py-2 text-center text-xs text-zinc-500">{time}</div>}
-                  <MessageView m={m} calls={calls.get(m.id)} model={m.meta.modelId ? modelsById.get(m.meta.modelId) : undefined} />
+                  <div data-message={m.id} className={cx("-mx-2 rounded-2xl px-2 transition-colors duration-700 empty:hidden", marked === m.id && "bg-amber-100/70 dark:bg-amber-500/15")}>
+                    <MessageView m={m} calls={calls.get(m.id)} model={m.meta.modelId ? modelsById.get(m.meta.modelId) : undefined} />
+                  </div>
                 </Fragment>
               );
             })}

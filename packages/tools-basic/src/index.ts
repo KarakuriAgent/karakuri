@@ -1,6 +1,7 @@
 import { defaultTimezone, formatTimestamp, invalid, systemClock, type Clock, type ToolDriver } from "@karakuri/core";
 
 export { scheduleTools } from "./schedule.js";
+export { conversationTools } from "./conversations.js";
 
 /** 設定のいらない、害のない道具 */
 export function basicTools(opts: { clock?: Clock; timezone?: () => Promise<string | undefined> } = {}): ToolDriver {

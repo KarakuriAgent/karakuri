@@ -1,5 +1,6 @@
 // 左メニューの検索と、Bot の印（実行中・返事待ち・失敗・新着）。Web とアプリで同じにする
-import type { BotView, Session } from "./api";
+import type { BotView, ConversationHit, Session } from "./api";
+import { timeLabel } from "./time";
 
 /** 名前のないチャットの表示 */
 export const UNTITLED_CHAT = "新しいチャット";
@@ -19,6 +20,26 @@ export function searchSidebar(query: string, bots: BotView[], sessions: Session[
     sessions: sessions.filter((s) => hit(s.title || UNTITLED_CHAT)),
   };
 }
+
+/** 会話の中の 1 つの発言へ飛ぶ URL の、発言の ID を入れる項目（?m=） */
+export const MESSAGE_PARAM = "m";
+
+/** 検索の結果を開く URL。その発言の位置まで飛ぶ */
+export const hitPath = (h: Pick<ConversationHit, "kind" | "sessionId" | "agentId" | "messageId">) =>
+  `${h.kind === "bot" ? `/b/${encodeURIComponent(h.agentId)}` : `/c/${encodeURIComponent(h.sessionId)}`}?${MESSAGE_PARAM}=${encodeURIComponent(h.messageId)}`;
+
+/** 検索の結果の発言者 */
+export function hitSpeaker(h: Pick<ConversationHit, "role" | "kind" | "title" | "author">): string {
+  if (h.role === "assistant") return h.kind === "bot" ? h.title : "アシスタント";
+  const a = h.author;
+  if (!a || a.type === "user") return "あなた";
+  if (a.type === "agent") return a.name;
+  if (a.type === "channel") return a.senderName ?? a.name;
+  return a.name;
+}
+
+/** 検索の結果の日時。今日なら時刻だけ */
+export const hitTime = (h: Pick<ConversationHit, "createdAt">, now = new Date()) => timeLabel({ createdAt: h.createdAt, meta: {} }, undefined, now) ?? "";
 
 /** 承認と質問。返事を待っているもの */
 type Asking = { agentId?: string; sessionId?: string };

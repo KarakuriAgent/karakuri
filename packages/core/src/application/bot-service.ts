@@ -206,9 +206,15 @@ export class BotService {
     if (chat) this.d.executor.draft(bot.id, chat.id, text);
   }
 
-  async listMessages(botId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+  async listMessages(botId: string, q: { limit: number; before?: string; through?: string }): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
     await this.getBot(botId);
     const chat = await this.findChat(botId);
+    if (q.through) {
+      if (q.before) throw invalid("before と through は一緒に指定できません");
+      const page = chat ? await this.d.stores.messages.pageThrough(chat.id, { through: q.through, limit: q.limit, context: 10 }) : null;
+      if (!page) throw invalid(`through のメッセージ '${q.through}' はこの会話にありません`);
+      return page;
+    }
     const page = chat ? await this.d.stores.messages.page(chat.id, q) : q.before ? null : { messages: [], hasMore: false };
     if (!page) throw invalid(`before のメッセージ '${q.before}' はこの会話にありません`);
     return page;

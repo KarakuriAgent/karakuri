@@ -28,6 +28,7 @@ import {
   RunExecutor,
   RunRegistry,
   systemClock,
+  ConversationSearch,
   type AgentEngine,
   type Clock,
   type HookProvider,
@@ -49,7 +50,7 @@ import { webPush } from "@karakuri/push-web";
 import { fcmPush } from "@karakuri/push-fcm";
 import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
-import { basicTools, scheduleTools } from "@karakuri/tools-basic";
+import { basicTools, conversationTools, scheduleTools } from "@karakuri/tools-basic";
 import { commandTools } from "@karakuri/tools-command";
 import { imageTools } from "@karakuri/tools-image";
 import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
@@ -69,6 +70,8 @@ export interface Container {
   chat: ChatService;
   bots: BotService;
   memory: MemoryService;
+  /** 会話の検索（左メニューと、道具「会話の検索」） */
+  search: ConversationSearch;
   /** 長期記憶（過去の会話の索引と、それを探す道具） */
   longTerm: LongTermMemory;
   tools: ToolService;
@@ -156,9 +159,11 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     subscribe: (signal) => hub.subscribe(signal),
     callModel: modelCaller({ stores, engine, ids: randomIds }),
   });
+  const search = new ConversationSearch({ stores });
   const baseDrivers = o.toolDrivers ?? [
     basicTools({ timezone: async () => (await stores.settings.get()).timezone }),
     scheduleTools({ service: () => schedules }),
+    conversationTools({ search, origin: (id) => bots.origin(id), timezone: async () => (await stores.settings.get()).timezone }),
     webTools(),
     imageTools(),
     mcpHttpTools(),
@@ -302,5 +307,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     stores,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, longTerm, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, voice, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, search, longTerm, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, voice, auth };
 }

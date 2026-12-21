@@ -165,6 +165,30 @@ class MemoryMessageRepo implements MessageRepo {
     }
     return { messages: all.slice(-q.limit), hasMore: all.length > q.limit };
   }
+  async pageThrough(sessionId: string, q: { through: string; limit: number; context: number }) {
+    const all = await this.listBySession(sessionId);
+    const i = all.findIndex((m) => m.id === q.through);
+    if (i < 0) return null;
+    const from = Math.max(0, Math.min(i - q.context, all.length - q.limit));
+    return { messages: all.slice(from), hasMore: from > 0 };
+  }
+  async around(sessionId: string, id: string, q: { before: number; after: number }) {
+    const all = await this.listBySession(sessionId);
+    const i = all.findIndex((m) => m.id === id);
+    return i < 0 ? null : all.slice(Math.max(0, i - q.before), i + q.after + 1);
+  }
+  async search(q: { terms: string[]; sessionIds: string[]; limit: number }) {
+    const terms = q.terms.map((t) => t.trim().toLowerCase()).filter(Boolean);
+    if (!terms.length) return [];
+    const sessions = new Set(q.sessionIds);
+    const text = (m: ChatMessage) =>
+      m.role === "tool" ? "" : m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").toLowerCase();
+    return this.items
+      .filter((m) => sessions.has(m.sessionId) && terms.every((t) => text(m).includes(t)))
+      .reverse()
+      .slice(0, q.limit)
+      .map(clone);
+  }
   async deleteBySession(sessionId: string) {
     for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i]!.sessionId === sessionId) this.items.splice(i, 1);
     this.outputs.deleteBySession(sessionId);

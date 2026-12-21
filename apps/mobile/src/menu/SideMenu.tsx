@@ -39,8 +39,8 @@ import {
 } from "react-native";
 import { router, usePathname } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { anyBotBusy, searchSidebar, sessionAsking, UNTITLED_CHAT, visibleSessions, type BotView, type Session } from "@karakuri/client";
-import { useApp, useClient } from "@karakuri/client/react";
+import { anyBotBusy, hitPath, hitSpeaker, hitTime, searchSidebar, sessionAsking, UNTITLED_CHAT, visibleSessions, type BotView, type ConversationHit, type Session } from "@karakuri/client";
+import { useApp, useClient, useConversationSearch } from "@karakuri/client/react";
 import { Avatar } from "../ui/Avatar";
 import { confirmAsk } from "../ui/kit";
 import { useTheme } from "../ui/theme";
@@ -100,6 +100,26 @@ function BotRow({ bot, active, star, label, onGo }: { bot: BotView; active: bool
       </Text>
       {star && <Star size={14} color={MARK.star} fill={MARK.star} accessibilityLabel="メイン" />}
       <StateMark bots={[bot]} hideUnread={active} />
+    </Pressable>
+  );
+}
+
+/** 会話の中身の検索結果。押すと、その発言の位置まで飛ぶ */
+function HitRow({ hit, onGo }: { hit: ConversationHit; onGo(path: string): void }) {
+  const c = useMenuColors();
+  const bg = useRowBg();
+  return (
+    <Pressable onPress={() => onGo(hitPath(hit))} style={({ pressed }) => [s.hit, bg(false, pressed)]} accessibilityRole="link" accessibilityLabel={`${hit.title}、${hitSpeaker(hit)}：${hit.snippet}`}>
+      <View style={s.hitHead}>
+        <Text numberOfLines={1} style={[s.hitMeta, { flexShrink: 1, color: c.muted }]}>
+          {hit.title}
+        </Text>
+        <Text style={[s.hitMeta, { color: c.muted }]}>{hitTime(hit)}</Text>
+      </View>
+      <Text numberOfLines={2} style={[s.hitText, { color: c.item }]}>
+        <Text style={{ color: c.muted }}>{hitSpeaker(hit)}：</Text>
+        {hit.snippet}
+      </Text>
     </Pressable>
   );
 }
@@ -261,6 +281,7 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
   const marked = (list: BotView[]) => list.map((b) => (b.id === botId ? { ...b, state: { ...b.state, unread: false } } : b));
   const busy = anyBotBusy(bots);
   const found = searchSidebar(query, bots, sessions);
+  const content = useConversationSearch(query, showNsfw);
   // 閉じたら、チャットの小さなメニューと名前の入力も閉じる
   useEffect(() => {
     if (open) return;
@@ -327,7 +348,24 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
               {sessionList(found.sessions)}
             </View>
           )}
-          {!found.bots.length && !found.sessions.length && <Text style={[s.empty, { paddingVertical: 0 }]}>見つかりませんでした</Text>}
+          {content.hits.length > 0 && (
+            <View style={s.list}>
+              {heading("会話の中身")}
+              {content.hits.map((h) => (
+                <HitRow key={h.messageId} hit={h} onGo={go} />
+              ))}
+            </View>
+          )}
+          {content.loading && !content.hits.length && (
+            <View style={[s.row, { paddingVertical: 0 }]}>
+              <ActivityIndicator size={14} color={c.faint} />
+              <Text style={[s.empty, { paddingHorizontal: 0, paddingVertical: 0 }]}>会話の中身を探しています</Text>
+            </View>
+          )}
+          {content.error && <Text style={[s.empty, { paddingVertical: 0, color: c.stop }]}>{content.error}</Text>}
+          {!found.bots.length && !found.sessions.length && !content.hits.length && !content.loading && !content.error && (
+            <Text style={[s.empty, { paddingVertical: 0 }]}>見つかりませんでした</Text>
+          )}
         </ScrollView>
       ) : group ? (
         <>
@@ -451,7 +489,7 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
             onChangeText={setQuery}
             placeholder="検索"
             placeholderTextColor={t.muted}
-            accessibilityLabel="Bot とチャットを検索"
+            accessibilityLabel="Bot・チャット・会話の中身を検索"
             returnKeyType="search"
             style={[s.searchInput, { color: t.text }]}
           />
@@ -627,4 +665,9 @@ const s = StyleSheet.create({
   round: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   search: { flex: 1, minWidth: 0, height: 44, borderRadius: 22, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16 },
   searchInput: { flex: 1, minWidth: 0, fontSize: 16, paddingVertical: 0 },
+  // block rounded-xl px-3 py-2
+  hit: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, gap: 2 },
+  hitHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 },
+  hitMeta: { fontSize: 12, lineHeight: 16 },
+  hitText: { fontSize: 13, lineHeight: 18 },
 });

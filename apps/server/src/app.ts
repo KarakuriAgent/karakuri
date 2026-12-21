@@ -35,6 +35,7 @@ import {
   memoryQuerySchema,
   memoryUpdateSchema,
   messagePageSchema,
+  searchQuerySchema,
   modelInputSchema,
   providerFromCatalogSchema,
   providerInputSchema,
@@ -65,6 +66,7 @@ import {
   type SubscriptionService,
   type BotService,
   type ChatService,
+  type ConversationSearch,
   type ConfigService,
   type EventHub,
   type Logger,
@@ -88,6 +90,8 @@ export interface AppDeps {
   chat: ChatService;
   bots: BotService;
   memory: MemoryService;
+  /** 会話の検索（左メニュー） */
+  search?: ConversationSearch;
   /** 長期記憶の確認と修正（設定の「長期記憶」） */
   longTerm?: { admin: MemoryAdmin };
   tools: ToolService;
@@ -654,6 +658,12 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
   app.get("/v1/sessions/:id/messages", async (c) => c.json(await d.chat.listMessages(c.req.param("id"))));
+  // 会話の中身を言葉で探す（左メニュー）。新しい順
+  app.get("/v1/search", async (c) => {
+    if (!d.search) return c.json({ hits: [] });
+    const q = searchQuerySchema.parse(c.req.query());
+    return c.json({ hits: await d.search.search(q.q, { kinds: ["chat", "bot"], nsfw: q.nsfw }, q.limit) });
+  });
 
   /** 送信。Accept: text/event-stream（または ?stream=1）なら SSE、そうでなければ完了まで待って JSON */
   app.post("/v1/sessions/:id/draft", async (c) => {

@@ -41,6 +41,11 @@ import type {
 } from "@karakuri/core";
 import { MAX_MEMORY_REVISIONS, MAX_SCHEDULE_RUNS } from "@karakuri/core";
 
+/** 検索に入れる文字。ユーザーと Bot の発言の text だけ（思考・道具の結果は入れない）。1 列 t を返す */
+const SEARCH_TEXT = (doc: string) =>
+  `SELECT group_concat(json_extract(p.value, '$.text'), char(10)) AS t FROM json_each(${doc}, '$.parts') p
+   WHERE json_extract(p.value, '$.type') = 'text' AND json_extract(${doc}, '$.role') IN ('user', 'assistant')`;
+
 const MIGRATIONS: string[] = [
   `
   CREATE TABLE providers (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
@@ -130,6 +135,21 @@ const MIGRATIONS: string[] = [
   CREATE TABLE plugin_kv (plugin_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (plugin_id, key));
   CREATE TABLE plugin_dedupe (plugin_id TEXT NOT NULL, bot_id TEXT NOT NULL, dedupe_key TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (plugin_id, bot_id, dedupe_key));
   CREATE INDEX plugin_dedupe_expires ON plugin_dedupe(expires_at);
+  `,
+  // 会話の検索。ユーザーと Bot の発言の文字だけを、メッセージの保存と一緒に索引へ入れる
+  `
+  CREATE VIRTUAL TABLE message_search USING fts5(text, tokenize = 'trigram');
+  CREATE TRIGGER message_search_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO message_search(rowid, text) SELECT new.seq, t FROM (${SEARCH_TEXT("new.doc")}) WHERE t IS NOT NULL AND t != '';
+  END;
+  CREATE TRIGGER message_search_update AFTER UPDATE OF doc ON messages BEGIN
+    DELETE FROM message_search WHERE rowid = old.seq;
+    INSERT INTO message_search(rowid, text) SELECT new.seq, t FROM (${SEARCH_TEXT("new.doc")}) WHERE t IS NOT NULL AND t != '';
+  END;
+  CREATE TRIGGER message_search_delete AFTER DELETE ON messages BEGIN
+    DELETE FROM message_search WHERE rowid = old.seq;
+  END;
+  INSERT INTO message_search(rowid, text) SELECT seq, t FROM (SELECT m.seq, (${SEARCH_TEXT("m.doc")}) AS t FROM messages m) WHERE t IS NOT NULL AND t != '';
   `,
 ];
 
@@ -282,6 +302,48 @@ class SqliteMessageRepo implements MessageRepo {
       .prepare("SELECT doc FROM messages WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?")
       .all(sessionId, before, q.limit + 1) as { doc: string }[];
     return { messages: rows.slice(0, q.limit).reverse().map((r) => JSON.parse(r.doc) as ChatMessage), hasMore: rows.length > q.limit };
+  }
+  private seqOf(sessionId: string, id: string): number | undefined {
+    return (this.db.prepare("SELECT seq FROM messages WHERE id = ? AND session_id = ?").get(id, sessionId) as { seq: number } | undefined)?.seq;
+  }
+  async pageThrough(sessionId: string, q: { through: string; limit: number; context: number }) {
+    const seq = this.seqOf(sessionId, q.through);
+    if (seq === undefined) return null;
+    const nth = (before: number, offset: number) =>
+      (this.db.prepare("SELECT seq FROM messages WHERE session_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 1 OFFSET ?").get(sessionId, before, offset) as { seq: number } | undefined)?.seq ?? 0;
+    const from = Math.min(nth(seq, q.context), nth(Number.MAX_SAFE_INTEGER, q.limit - 1));
+    const rows = this.db.prepare("SELECT doc FROM messages WHERE session_id = ? AND seq >= ? ORDER BY seq").all(sessionId, from) as { doc: string }[];
+    const older = this.db.prepare("SELECT 1 FROM messages WHERE session_id = ? AND seq < ? LIMIT 1").get(sessionId, from);
+    return { messages: rows.map((r) => JSON.parse(r.doc) as ChatMessage), hasMore: !!older };
+  }
+  async around(sessionId: string, id: string, q: { before: number; after: number }) {
+    const seq = this.seqOf(sessionId, id);
+    if (seq === undefined) return null;
+    const before = this.db.prepare("SELECT doc FROM messages WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?").all(sessionId, seq, q.before) as { doc: string }[];
+    const after = this.db.prepare("SELECT doc FROM messages WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT ?").all(sessionId, seq, q.after + 1) as { doc: string }[];
+    return [...before.reverse(), ...after].map((r) => JSON.parse(r.doc) as ChatMessage);
+  }
+  async search(q: { terms: string[]; sessionIds: string[]; limit: number }) {
+    const terms = q.terms.map((t) => t.trim()).filter(Boolean);
+    if (!terms.length || !q.sessionIds.length) return [];
+    // 3 文字以上は trigram の索引で探す。短い語は索引を使えないので、文字を順に見る
+    const long = terms.filter((t) => [...t].length >= 3);
+    const short = terms.filter((t) => [...t].length < 3);
+    const where = ["m.session_id IN (SELECT value FROM json_each(?))"];
+    const args: (string | number)[] = [JSON.stringify(q.sessionIds)];
+    if (long.length) {
+      where.push("s.text MATCH ?");
+      args.push(long.map((t) => `"${t.replaceAll('"', '""')}"`).join(" AND "));
+    }
+    for (const t of short) {
+      where.push("instr(lower(s.text), lower(?)) > 0");
+      args.push(t);
+    }
+    args.push(q.limit);
+    const rows = this.db
+      .prepare(`SELECT m.doc FROM message_search s JOIN messages m ON m.seq = s.rowid WHERE ${where.join(" AND ")} ORDER BY m.seq DESC LIMIT ?`)
+      .all(...args) as { doc: string }[];
+    return rows.map((r) => JSON.parse(r.doc) as ChatMessage);
   }
   async deleteBySession(sessionId: string): Promise<void> {
     this.db.exec("BEGIN");

@@ -60,6 +60,7 @@ apps/
 - [docs/bot-memory.md](bot-memory.md) — 構造化メッセージ・思考の設定・会話の切り詰めと中期記憶
 - [docs/chat-compaction.md](chat-compaction.md) — チャットの compact（入らなくなるときだけ要約する）
 - [docs/long-term-memory.md](long-term-memory.md) — 長期記憶（過去の会話の索引・検索・今後の取り込みと整理）
+- [docs/conversation-search.md](conversation-search.md) — 会話の検索（左メニューと、言葉で探す道具）
 - [docs/bot-ui.md](bot-ui.md) — メインの Bot・グループ・画面の設計
 - [docs/model-override.md](model-override.md) — チャット画面からの動的なモデル・思考レベル変更の設計
 - [docs/tools.md](tools.md) — 道具（ツール）の設計

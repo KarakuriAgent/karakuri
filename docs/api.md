@@ -159,7 +159,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | POST | `/v1/bots/abort-all` | すべての Bot の実行を止め、順番待ちも取り消す |
 | GET / PUT / DELETE | `/v1/bots/:id` | 取得・更新・削除。削除すると会話・受信箱・中期記憶も消える |
 | GET | `/v1/bots/:id/chat` | Bot の会話（なければ作る）。`activeRunId` と順番待ちの `pending` を含む |
-| GET | `/v1/bots/:id/chat/messages?limit=&before=` | 履歴 `{messages, hasMore}`。`before` はメッセージ ID（`limit` は 1〜200、既定 50） |
+| GET | `/v1/bots/:id/chat/messages?limit=&before=&through=` | 履歴 `{messages, hasMore}`。`before` はメッセージ ID（`limit` は 1〜200、既定 50）。`through` を付けると、そのメッセージの 10 件前から最新までを返す（検索の結果から飛ぶとき。`before` とは一緒に使えない） |
 | POST | `/v1/bots/:id/chat/messages` | `{"text","images"?,"override"?}`。`override`（`{"modelId"?,"thinkingLevel"?}`）でその送信だけモデル・思考レベルを上書きできる。すぐ `202` で `{inboxId, status, runId?}` を返す |
 | POST | `/v1/bots/:id/chat/draft` | 入力中の下書き `{"text"}`。長期記憶を先に探しておく。応答は 204 で、結果は返さない |
 | POST | `/v1/bots/:id/chat/abort` | 今の実行だけを止める。順番待ちは続けて実行される |
@@ -207,6 +207,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | GET / POST | `/v1/sessions` | 話題ごとのチャット一覧・作成（`{"title"?,"override"?}`）。相手は常にチャット用エージェント |
 | GET / PATCH / DELETE | `/v1/sessions/:id` | 取得・更新（`{"title"?,"override"?,"nsfw"?}`、`override: null` で既定に戻す。`nsfw` は印の付け外しで、並び順は変えない）・削除。GET は `activeRunId` を含む |
 | GET | `/v1/sessions/:id/messages` | 履歴 |
+| GET | `/v1/search?q=&limit=&nsfw=` | 会話の中身を言葉で探す（チャットと Bot の会話）。`{hits: [{sessionId, kind, agentId, title, messageId, role, author?, snippet, createdAt}]}` を新しい順に返す。空白で区切った語をすべて含む発言。`limit` は 1〜100（既定 30）、`nsfw=1` で NSFW のチャットも含める（[設計](conversation-search.md)） |
 | POST | `/v1/sessions/:id/messages` | `{"text","images"?}`。`Accept: text/event-stream`（または `?stream=1`）で SSE、それ以外は完了後に JSON |
 | POST | `/v1/sessions/:id/draft` | 入力中の下書き `{"text"}`（Bot の方と同じ） |
 | POST | `/v1/sessions/:id/abort` | 中断 |

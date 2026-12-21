@@ -103,6 +103,7 @@ export function BotScreen({ botId, focusKey }: { botId: string; focusKey?: strin
       rejected={chat.rejected}
       pending={chat.pending}
       older={chat.older}
+      reveal={chat.reveal}
       showOthers={botId === settings.mainBotId}
       notice={chat.organizing ? "記憶を整理しています…" : undefined}
       onSend={(input) => {
