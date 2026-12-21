@@ -169,13 +169,14 @@ export function AppProvider({ children }: { children?: ReactNode }) {
         if (!freshRef.current) void loadAll().catch(() => {});
         const bots = await colored(await api.bots());
         setLive((cur) => ({ ...cur, bots }));
-        await Promise.all([reloadApprovals(), reloadQuestions()]);
+        // 切れている間にほかの端末で変えたチャットの題名や設定も取り直す
+        await Promise.all([reloadApprovals(), reloadQuestions(), reloadSessions()]);
       } else {
         setLive((cur) => applyEvent(cur, e));
       }
       for (const fn of [...listeners.current]) fn(e);
     });
-  }, [loaded, signedIn, api, platform, colored, reloadApprovals, reloadQuestions, loadAll]);
+  }, [loaded, signedIn, api, platform, colored, reloadApprovals, reloadQuestions, reloadSessions, loadAll]);
 
   useEffect(() => {
     // 写しがあれば先に出す。サーバーの方が先に届いたら使わない

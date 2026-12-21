@@ -265,7 +265,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 - 思考の深さはエージェントの `thinkingLevel`（`off` / `minimal` / `low` / `medium` / `high` / `xhigh`）で指定します。モデルにない深さは、近いものに置き換わります
 - `discover` は、どのプロバイダーでも API から一覧を取ります。API が返さない項目（料金など）は、登録済みの値、`pi-ai` の組み込みカタログ、既定値の順に補います。コンテキスト長が分からず既定値を入れた候補には `contextGuessed: true` が付きます。画像・音声・埋め込みなど、会話に使えないモデルは除きます
 - API から取れないときは、組み込みカタログの一覧を返し、`warning` に理由を入れます。カタログにないプロバイダーではエラーになります。一覧の API を使えないのは `google-vertex` と `openai-codex` です。`amazon-bedrock` は Bedrock の API キーが必要で、IAM の鍵では取れません。`azure-openai-responses` は、デプロイ済みのものではなく、リソースで使えるモデルを返します
-- Claude 4.7 以降には、思考の深さを `effort` で送ります（`adaptive`）。`temperature` は受け付けないので送りません。思考を止められないモデル（Opus 5.5、Sonnet 5.5、Fable など）で `off` を選ぶと、いちばん浅い `low` になります
+- Claude 4.7 以降には、思考の深さを `effort` で送ります（`adaptive`）。`temperature` は受け付けないので送りません。思考を止められないモデル（Opus 5.5、Sonnet 5.5、Fable など）では `off` を選べません（画面にも出しません）。保存済みの `off` は `minimal` に寄せ、いちばん浅い `low` で送ります
 - `discover` の `register` は、プロバイダーが返した項目（omlx ならコンテキスト長・最大出力・画像対応・思考の深さ）をすべて上書きします。**手動で変更した値も上書きされます。** 返ってこない項目（料金など）は現在値を残します。起動時の自動登録は新しいモデルを足すだけで、登録済みのモデルは変更しません
 - 道具の結果は、1 件につき 8,000 トークンかコンテキスト長の 1 割の小さい方まで、1 回の実行の合計で 4 割までに切り詰めます。道具は 120 秒で打ち切ります（詳細は [docs/tools.md](tools.md)）
 - 同じツール呼び出しが 3 回失敗するか、応答がエージェントの上限（`maxTurns`。既定 50 回）に達した実行は止めて `run.failed` にします。自動判定の拒否が続けて 3 回か合計 20 回になったときも同じです

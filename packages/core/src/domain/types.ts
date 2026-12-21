@@ -928,16 +928,43 @@ export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low
 
 const isOnOffThinking = (m: Pick<ModelConfig, "thinking">) => m.thinking?.control === "toggle" || m.thinking?.control === "template";
 
+/** "claude-opus-5-5"、"anthropic/claude-opus-5.5"、"claude-sonnet-5-20260101" などから系列と版（5.5 なら 505）を読む */
+export function claudeVersion(id: string): { family: string; version: number } | undefined {
+  const m = /claude-(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/.exec(id);
+  return m ? { family: m[1]!, version: Number(m[2]) * 100 + Number(m[3] ?? 0) } : undefined;
+}
+
+type ThinkingModel = Pick<ModelConfig, "modelId" | "reasoning" | "thinking" | "compat">;
+
+/** 思考の長さを数で指定できない（適応思考だけの）モデルか。一覧の API の答えがあればそれに従い、なければ名前で決める */
+export function adaptiveThinkingOnly(model: Pick<ModelConfig, "modelId" | "compat">): boolean {
+  const reported = model.compat?.adaptiveThinkingOnly;
+  if (typeof reported === "boolean") return reported;
+  const c = claudeVersion(model.modelId);
+  return !!c && c.version >= 407;
+}
+
+/** 適応思考だけのモデルのうち、思考を止められるもの。止められないものは、いちばん浅くして代える */
+export function canDisableAdaptiveThinking(modelId: string): boolean {
+  const c = claudeVersion(modelId);
+  if (!c) return false;
+  return c.version < 500 || (c.version === 500 && (c.family === "opus" || c.family === "sonnet")) || c.family === "haiku";
+}
+
+/** 思考を止められないモデルか（Claude 5 系の多く） */
+const thinkingAlwaysOn = (m: Pick<ModelConfig, "modelId" | "compat">) => adaptiveThinkingOnly(m) && !canDisableAdaptiveThinking(m.modelId);
+
 /** そのモデルで選べる思考の深さ。オン・オフだけのモデルでは high を「オン」とする */
-export function allowedThinkingLevels(model: Pick<ModelConfig, "reasoning" | "thinking"> | undefined): ThinkingLevel[] {
+export function allowedThinkingLevels(model: ThinkingModel | undefined): ThinkingLevel[] {
   if (!model?.reasoning) return ["off"];
   if (isOnOffThinking(model)) return ["off", "high"];
   const levels = model.thinking?.levels;
-  return THINKING_LEVELS.filter((l) => levels?.[l] !== null);
+  const alwaysOn = thinkingAlwaysOn(model);
+  return THINKING_LEVELS.filter((l) => levels?.[l] !== null && !(alwaysOn && l === "off"));
 }
 
 /** 選べない深さなら、近いもの（まず深いほう、なければ浅いほう）に寄せる */
-export function closestThinkingLevel(model: Pick<ModelConfig, "reasoning" | "thinking"> | undefined, level: ThinkingLevel): ThinkingLevel {
+export function closestThinkingLevel(model: ThinkingModel | undefined, level: ThinkingLevel): ThinkingLevel {
   const values = allowedThinkingLevels(model);
   if (values.includes(level)) return level;
   const i = THINKING_LEVELS.indexOf(level);
