@@ -41,6 +41,7 @@ export * from "./application/bot-service.js";
 export * from "./application/event-hub.js";
 export * from "./application/notification-service.js";
 export * from "./application/local-seeder.js";
+export * from "./application/voice-settings.js";
 export * from "./application/voice-service.js";
 
 import type { Clock, IdGenerator, Logger } from "./ports/index.js";

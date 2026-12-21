@@ -58,8 +58,16 @@ import {
   draftSchema,
   notificationsSeenSchema,
   pushDeviceInputSchema,
+  voiceConfigPatchSchema,
+  voiceModelImportUrlSchema,
+  voiceModelUpdateSchema,
+  voiceProviderConfigSchema,
+  voiceProviderProbeSchema,
+  voiceProviderUpdateSchema,
   voiceTestSchema,
   voiceTtsSchema,
+  type VoiceModelTask,
+  type VoiceProviderConfig,
   type NotificationService,
   type ApprovalService,
   type QuestionService,
@@ -124,6 +132,7 @@ const workspaceMoveSchema = z.strictObject({ from: workspacePath.min(1), to: wor
 /** 1 つのスキルの上限（20 MB）に、multipart の区切りの分を足したもの */
 const MAX_SKILL_REQUEST_BYTES = 22 * 1024 * 1024;
 const MAX_PLUGIN_UPLOAD_BYTES = MAX_ZIP_BYTES + 2 * 1024 * 1024;
+const MAX_VOICE_MODEL_UPLOAD_BYTES = 102 * 1024 * 1024;
 
 const longTermFactsQuerySchema = z.object({ state: z.enum(["current", "past"]).optional() });
 const longTermFactUpdateSchema = z.object({ text: z.string().trim().min(1).max(150) });
@@ -240,12 +249,119 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
 
-  // ── voice (speech.cpp) ───────────────────────────────
+  // ── voice (speech.cpp / chibi / multi-provider) ──────
   const requireVoice = () => {
     if (!d.voice) throw new KarakuriError("invalid", "音声機能が初期化されていません");
     return d.voice;
   };
   app.get("/v1/voice/status", async (c) => c.json(await requireVoice().status()));
+  app.put("/v1/voice/config", async (c) => {
+    const input = await body(c, voiceConfigPatchSchema);
+    return c.json(await requireVoice().updateConfig(input));
+  });
+
+  app.get("/v1/voice/providers", async (c) => c.json(await requireVoice().listProviders()));
+  app.post("/v1/voice/providers", async (c) => {
+    const input = await body(c, voiceProviderConfigSchema);
+    return c.json(await requireVoice().createProvider(input), 201);
+  });
+  app.post("/v1/voice/providers/probe", async (c) => {
+    const input = await body(c, voiceProviderProbeSchema);
+    const cfg: VoiceProviderConfig =
+      input.kind === "speech.cpp"
+        ? { id: input.id ?? "probe", name: input.name ?? "speech.cpp", kind: "speech.cpp", baseUrl: input.baseUrl }
+        : {
+            id: input.id ?? "probe",
+            name: input.name ?? "chibi",
+            kind: "chibi",
+            ...(input.defaultQuant ? { defaultQuant: input.defaultQuant } : {}),
+            ...(input.yomiModelId ? { yomiModelId: input.yomiModelId } : {}),
+          };
+    return c.json(await requireVoice().probeProviderConfig(cfg));
+  });
+  app.put("/v1/voice/providers/:id", async (c) => {
+    const input = await body(c, voiceProviderUpdateSchema);
+    return c.json(await requireVoice().updateProvider(c.req.param("id"), input));
+  });
+  app.delete("/v1/voice/providers/:id", async (c) => {
+    const force = c.req.query("force") === "true" || c.req.query("force") === "1";
+    await requireVoice().deleteProvider(c.req.param("id"), { force });
+    return c.body(null, 204);
+  });
+  app.post("/v1/voice/providers/:id/probe", async (c) => c.json(await requireVoice().probeProvider(c.req.param("id"))));
+
+  app.get("/v1/voice/models", async (c) => {
+    const rawTask = c.req.query("task");
+    const task =
+      rawTask === "asr" || rawTask === "vad" || rawTask === "tts" || rawTask === "yomi"
+        ? (rawTask as VoiceModelTask)
+        : undefined;
+    const providerId = c.req.query("providerId") || undefined;
+    return c.json(await requireVoice().listModels({ ...(task ? { task } : {}), ...(providerId ? { providerId } : {}) }));
+  });
+  app.post("/v1/voice/providers/:id/models/upload", async (c) => {
+    const len = Number(c.req.header("content-length"));
+    if (Number.isFinite(len) && len > MAX_VOICE_MODEL_UPLOAD_BYTES) {
+      throw new KarakuriError("invalid", "アップロードサイズが上限（100 MB）を超えています");
+    }
+    if (!c.req.header("content-type")?.startsWith("multipart/form-data")) {
+      throw new KarakuriError("invalid", "multipart/form-data で .gguf ファイルを送信してください");
+    }
+    const form = await c.req.formData().catch(() => {
+      throw new KarakuriError("invalid", "multipart/form-data として解釈できません");
+    });
+    const fileEntry = form.get("file");
+    if (!(fileEntry instanceof File)) {
+      throw new KarakuriError("invalid", "file フィールドに .gguf ファイルを指定してください");
+    }
+    const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+    const rawId = typeof form.get("id") === "string" ? String(form.get("id")).trim() || undefined : undefined;
+    const rawName = typeof form.get("name") === "string" ? String(form.get("name")).trim() : "";
+    const rawTask = typeof form.get("task") === "string" ? String(form.get("task")).trim() : "tts";
+    const task = rawTask === "yomi" || rawTask === "asr" ? rawTask : "tts";
+    const rawYomi = typeof form.get("yomiModelId") === "string" ? String(form.get("yomiModelId")).trim() || undefined : undefined;
+    let voices: string[] | undefined;
+    const rawVoices = form.get("voices");
+    if (typeof rawVoices === "string" && rawVoices.trim()) {
+      const trimmed = rawVoices.trim();
+      if (trimmed.startsWith("[")) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            voices = parsed.map((v) => String(v).trim()).filter(Boolean);
+          }
+        } catch {
+          throw new KarakuriError("invalid", "voices は JSON 配列またはカンマ区切り文字列にしてください");
+        }
+      } else {
+        voices = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+      }
+    }
+    const created = await requireVoice().uploadProviderModel(c.req.param("id"), {
+      ...(rawId ? { id: rawId } : {}),
+      name: rawName || fileEntry.name.replace(/\.gguf$/i, ""),
+      task,
+      filename: fileEntry.name || "model.gguf",
+      bytes,
+      ...(voices && voices.length > 0 ? { voices } : {}),
+      ...(rawYomi ? { yomiModelId: rawYomi } : {}),
+    });
+    return c.json(created, 201);
+  });
+  app.post("/v1/voice/providers/:id/models/import-url", async (c) => {
+    const input = await body(c, voiceModelImportUrlSchema);
+    const created = await requireVoice().importProviderModelFromUrl(c.req.param("id"), input);
+    return c.json(created, 201);
+  });
+  app.patch("/v1/voice/providers/:id/models/:modelId", async (c) => {
+    const input = await body(c, voiceModelUpdateSchema);
+    return c.json(await requireVoice().updateProviderModel(c.req.param("id"), c.req.param("modelId"), input));
+  });
+  app.delete("/v1/voice/providers/:id/models/:modelId", async (c) => {
+    await requireVoice().deleteProviderModel(c.req.param("id"), c.req.param("modelId"));
+    return c.body(null, 204);
+  });
+
   app.post("/v1/voice/test", async (c) => {
     const input = await body(c, voiceTestSchema);
     return c.json(await requireVoice().status(input.baseUrl));
@@ -255,6 +371,8 @@ export function createApp(d: AppDeps) {
     const stream = await requireVoice().synthesizePreview({
       text: input.text,
       agentId: input.agentId,
+      providerIdOverride: input.providerId,
+      modelIdOverride: input.modelId,
       baseUrlOverride: input.baseUrl,
       ttsOverride: input.tts,
       responseFormat: input.responseFormat,

@@ -6,6 +6,7 @@ import { randomIds } from "../util/ids.js";
 import { defaultTimezone } from "./message-format.js";
 import { makeApiKeyResolver, providerSecretRef } from "./spec-builder.js";
 import type { ToolService } from "./tool-service.js";
+import { normalizeVoiceSettings } from "./voice-settings.js";
 
 /** contextGuessed は、コンテキスト長がどこからも分からず共通の既定値を入れたもの（保存しない） */
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -336,7 +337,14 @@ export class ConfigService {
 
   async getSettings(): Promise<Settings> {
     const chat = await this.getChatAgent();
-    return { timezone: defaultTimezone(), ...(await this.stores.settings.get()), ...(chat ? { defaultAgentId: chat.id } : {}) };
+    const raw = await this.stores.settings.get();
+    const voice = normalizeVoiceSettings(raw.voice);
+    return {
+      timezone: defaultTimezone(),
+      ...raw,
+      ...(voice ? { voice } : {}),
+      ...(chat ? { defaultAgentId: chat.id } : {}),
+    };
   }
 
   async updateSettings(
@@ -361,7 +369,7 @@ export class ConfigService {
       ...(patch.mainBotId !== undefined ? { mainBotId: patch.mainBotId ?? undefined } : {}),
       ...(patch.voice !== undefined
         ? {
-            voice: patch.voice ? { ...patch.voice, baseUrl: patch.voice.baseUrl.replace(/\/+$/, "") } : undefined,
+            voice: patch.voice ? normalizeVoiceSettings(patch.voice) : undefined,
             seededVoice: true,
           }
         : {}),

@@ -351,3 +351,30 @@ type VoiceServerEvent =
 - AI が道具を実行中に追加の発言が確定すると、`steer` で進行中の実行に合流する。考え中・回答中の実行への発言は、その実行を止めて終わるのを待ってから新しい実行になる（前の答えは読み上げない）。止める語（「ストップ」など）を特別扱いはしない。発言せずに止めたいときはクライアントの `input.interrupt` を使う
 - 通話中の発言と応答が通常の `ChatMessage` として保存され、エージェントの `systemPrompt` と過去履歴が書き換わらない
 - 1 つの通話が動いている間の 2 本目の接続が `409` で断られ、切断するとすぐに次の通話が開ける
+
+## 11. 複数音声プロバイダーと内蔵 `chibi-runtime`（2026-12-22 拡張）
+
+音声エンジンを単一 `speech.cpp` 固定から **音声プロバイダー（`VoiceProviderConfig[]`）＋役割別 2 軸割り当て（ASR［VAD 込み］／TTS）** へ拡張した。LLM の `/v1/providers` とは引き続き分離し、既存の `WS /v1/voice` プロトコルと旧形式 `Settings.voice` との後方互換を保つ。
+
+### 音声プロバイダー種別
+- **`speech.cpp`**（`@karakuri/voice-speechcpp`）：外部 `speech serve` サーバー。ASR + VAD のみ起動して TTS は別プロバイダーに任せるハイブリッド構成に対応。
+- **`chibi`**（`@karakuri/voice-chibi`）：`chibi-runtime`（Rust/WASM）を Node.js `worker_threads` 上で内蔵実行。公式プリセット（`chibi-tts:int8` / `chibi-tts:int4`、共有 `chibi-yomi`）に加え、FT 済みカスタム `.gguf` のアップロード・URL 取り込み・手動配置（`<KARAKURI_DATA_DIR>/voice-models/chibi/custom/`）を統一モデル一覧として扱う。アップロード・URL 取り込み時は GGUF ヘッダー検証と `chibi-runtime` 実ロード検証を行い、話者一覧（`voices`）と `sampleRate` を自動抽出する。
+
+### 追加 HTTP API
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| PUT | `/v1/voice/config` | `enabled` および `asr` / `tts` のプロバイダー・モデル割り当てを更新 |
+| GET | `/v1/voice/providers` | 登録済み音声プロバイダー一覧と各接続・モデル状態 |
+| POST | `/v1/voice/providers` | 音声プロバイダーを追加（`speech.cpp` / `chibi`） |
+| PUT | `/v1/voice/providers/:id` | 音声プロバイダー設定を更新 |
+| DELETE | `/v1/voice/providers/:id` | 音声プロバイダーを削除（使用中は `409`、`?force=true` で参照解除） |
+| POST | `/v1/voice/providers/probe` | 未保存の音声プロバイダー設定で接続確認・モデル一覧取得 |
+| POST | `/v1/voice/providers/:id/probe` | 登録済みプロバイダーの接続確認・モデル一覧再取得 |
+| GET | `/v1/voice/models` | 全プロバイダー横断の音声モデル一覧（`?task=asr\|vad\|tts\|yomi`、`?providerId=...`） |
+| POST | `/v1/voice/providers/:id/models/upload` | `multipart/form-data` で FT `.gguf` モデルをアップロード（上限 100 MB、話者自動抽出） |
+| POST | `/v1/voice/providers/:id/models/import-url` | 外部 URL から `.gguf` モデルを取得して登録 |
+| PATCH | `/v1/voice/providers/:id/models/:modelId` | カスタムモデルの名前・話者・`yomiModelId` を更新 |
+| DELETE | `/v1/voice/providers/:id/models/:modelId` | カスタムモデル（`.gguf` ファイルと Worker キャッシュ）を削除 |
+
+Bot ごとの声設定（`AgentProfile.voice`）でも `providerId` / `modelId` の上書きに対応し、Web（`apps/web`）とモバイル（`apps/mobile`）の両方の「音声」タブおよびエージェント編集画面から操作できる。

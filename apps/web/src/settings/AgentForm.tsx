@@ -5,7 +5,7 @@ import { readAvatar } from "../lib/avatar";
 import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
-import { cleanCommandSettings, DEFAULT_MAX_TURNS, type CommandSettings } from "@karakuri/client";
+import { cleanCommandSettings, DEFAULT_MAX_TURNS, modelsForTask, providersForTask, resolveTtsSelectionMeta, type CommandSettings } from "@karakuri/client";
 import { cleanPolicies } from "@karakuri/client";
 import { closestLevel, thinkingOptions } from "@karakuri/client";
 import { AgentJudge } from "./JudgeCard";
@@ -63,11 +63,16 @@ export function AgentForm({
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [judge, setJudge] = useState(initial?.approvalJudge ?? {});
   const [customVoice, setCustomVoice] = useState(Boolean(initial?.voice));
+  const [voiceProviderId, setVoiceProviderId] = useState(initial?.voice?.providerId ?? settings.voice?.tts.providerId ?? voiceStatus?.ttsProviderId ?? "");
+  const [voiceModelId, setVoiceModelId] = useState(initial?.voice?.modelId ?? settings.voice?.tts.modelId ?? voiceStatus?.models?.tts?.id ?? "");
   const [voiceName, setVoiceName] = useState(initial?.voice?.voice ?? settings.voice?.tts.voice ?? voiceStatus?.voices[0] ?? "none");
   const [voiceCaption, setVoiceCaption] = useState(initial?.voice?.voiceCaption ?? "");
   const [voiceInstructions, setVoiceInstructions] = useState(initial?.voice?.instructions ?? "");
   const [voiceSpeed, setVoiceSpeed] = useState(String(initial?.voice?.speed ?? ""));
   const [previewingVoice, setPreviewingVoice] = useState(false);
+  const ttsProviders = providersForTask(voiceStatus?.providers, "tts");
+  const ttsModels = modelsForTask(voiceStatus?.availableModels, "tts", voiceProviderId || undefined);
+  const ttsMeta = resolveTtsSelectionMeta(voiceStatus, voiceProviderId || undefined, voiceModelId || undefined, voiceName);
   const [busy, setBusy] = useState(false);
   const model = models.find((m) => m.id === modelId);
 
@@ -108,6 +113,8 @@ export function AgentForm({
         approvalJudge: judge.modelId !== undefined || judge.guide?.trim() ? judge : null,
         voice: customVoice
           ? {
+              ...(voiceProviderId.trim() ? { providerId: voiceProviderId.trim() } : {}),
+              ...(voiceModelId.trim() ? { modelId: voiceModelId.trim() } : {}),
               ...(voiceName.trim() ? { voice: voiceName.trim() } : {}),
               ...(voiceCaption.trim() ? { voiceCaption: voiceCaption.trim() } : {}),
               ...(voiceInstructions.trim() ? { instructions: voiceInstructions.trim() } : {}),
@@ -275,10 +282,52 @@ export function AgentForm({
           </div>
           {customVoice && (
             <div className="space-y-3 pt-1">
+              {ttsProviders.length > 0 && (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="TTS プロバイダー">
+                    <Select
+                      value={voiceProviderId}
+                      onChange={(e) => {
+                        const nextPid = e.target.value;
+                        setVoiceProviderId(nextPid);
+                        const nextModels = modelsForTask(voiceStatus?.availableModels, "tts", nextPid || undefined);
+                        const firstModel = nextModels[0];
+                        setVoiceModelId(firstModel?.modelId ?? "");
+                        setVoiceName(firstModel?.voices?.[0] ?? "none");
+                      }}
+                    >
+                      <option value="">全体設定を使う</option>
+                      {ttsProviders.map((p) => (
+                        <option key={p.provider.id} value={p.provider.id}>
+                          {p.provider.name} ({p.provider.kind})
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="TTS モデル（FT 含む）">
+                    <Select
+                      value={voiceModelId}
+                      onChange={(e) => {
+                        const nextMid = e.target.value;
+                        setVoiceModelId(nextMid);
+                        const found = ttsModels.find((m) => m.modelId === nextMid);
+                        if (found?.voices?.length) setVoiceName(found.voices[0]!);
+                      }}
+                    >
+                      <option value="">プロバイダー既定</option>
+                      {ttsModels.map((m) => (
+                        <option key={m.id} value={m.modelId}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <Field label="声（voice）">
                   <Select value={voiceName} onChange={(e) => setVoiceName(e.target.value)}>
-                    {[...new Set([...(voiceStatus?.voices ?? []), ...(voiceName ? [voiceName] : []), "none"])].map((v) => (
+                    {ttsMeta.voices.map((v) => (
                       <option key={v} value={v}>
                         {v === "none" ? "none（モデル既定／キャプション指定）" : v}
                       </option>
@@ -289,12 +338,12 @@ export function AgentForm({
                   <Input inputMode="decimal" value={voiceSpeed} onChange={(e) => setVoiceSpeed(e.target.value)} placeholder="1.0" />
                 </Field>
               </div>
-              {(voiceStatus?.capabilities.voiceCaption || voiceCaption.trim().length > 0) && (
+              {(ttsMeta.supportsVoiceCaption || voiceCaption.trim().length > 0) && (
                 <Field label="声質の説明（voice_caption・任意）">
                   <Input value={voiceCaption} onChange={(e) => setVoiceCaption(e.target.value)} placeholder="落ち着いた穏やかな声" />
                 </Field>
               )}
-              {(voiceStatus?.capabilities.instructions || voiceInstructions.trim().length > 0) && (
+              {(ttsMeta.supportsInstructions || voiceInstructions.trim().length > 0) && (
                 <Field label="話し方の指示（instructions・任意）">
                   <Input value={voiceInstructions} onChange={(e) => setVoiceInstructions(e.target.value)} placeholder="親しみやすい会話調で" />
                 </Field>
@@ -309,7 +358,11 @@ export function AgentForm({
                     try {
                       const blob = await api.previewVoiceTts({
                         text: `こんにちは、${name.trim() || "アシスタント"}です。よろしくお願いします。`,
+                        ...(voiceProviderId.trim() ? { providerId: voiceProviderId.trim() } : {}),
+                        ...(voiceModelId.trim() ? { modelId: voiceModelId.trim() } : {}),
                         tts: {
+                          ...(voiceProviderId.trim() ? { providerId: voiceProviderId.trim() } : {}),
+                          ...(voiceModelId.trim() ? { modelId: voiceModelId.trim() } : {}),
                           ...(voiceName.trim() ? { voice: voiceName.trim() } : {}),
                           ...(voiceCaption.trim() ? { voiceCaption: voiceCaption.trim() } : {}),
                           ...(voiceInstructions.trim() ? { instructions: voiceInstructions.trim() } : {}),

@@ -40,7 +40,7 @@ export function SettingsScreen({ tab: initialTab, pluginId: initialPlugin }: Whe
   const pluginProblem = !!plugins.configError || plugins.plugins.some((p) => p.status === "failed" || p.status === "degraded");
   const voiceProblem = !!voiceStatus?.enabled && !voiceStatus.connected;
   const warn: Partial<Record<string, string>> = {
-    voice: voiceProblem ? "speech.cpp に接続できません" : undefined,
+    voice: voiceProblem ? "音声プロバイダーに接続できません" : undefined,
     tools: loginNeeded ? "ログインが必要なものがあります" : undefined,
     plugins: pluginProblem ? "エラーのあるプラグインがあります" : undefined,
   };

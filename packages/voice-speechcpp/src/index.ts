@@ -1,4 +1,5 @@
 import {
+  emptyVoiceCapabilities,
   isIrodoriV5Model,
   type RealtimeTranscriptionEvents,
   type RealtimeTranscriptionSession,
@@ -6,7 +7,10 @@ import {
   type SpeechProbeResult,
   type SynthesizeRequest,
   type SynthesizedStream,
+  type VoiceModelDescriptor,
   type VoiceModelSummary,
+  type VoiceProviderAdapter,
+  type VoiceProviderProbeResult,
   type VoiceSettings,
 } from "@karakuri/core";
 import { StreamingPcmResampler, buildMonoS16Wav } from "./resample.js";
@@ -384,14 +388,15 @@ export function createSpeechCppBackend(deps?: {
           if (caps.keywords && cleanKeywords.length > 0) {
             transcription.keywords = cleanKeywords;
           }
-          const turnDetection = caps.serverVad
-            ? {
-                type: "server_vad",
-                threshold: opts.asr.threshold ?? 0.5,
-                prefix_padding_ms: 300,
-                silence_duration_ms: opts.asr.silenceDurationMs ?? 500,
-              }
-            : null;
+          const turnDetection =
+            caps.serverVad && opts.asr.vadEnabled !== false
+              ? {
+                  type: "server_vad",
+                  threshold: opts.asr.threshold ?? 0.5,
+                  prefix_padding_ms: 300,
+                  silence_duration_ms: opts.asr.silenceDurationMs ?? 500,
+                }
+              : null;
 
           sendJson({
             type: "session.update",
@@ -603,5 +608,161 @@ export function createSpeechCppBackend(deps?: {
     probe,
     openTranscription,
     synthesize,
+  };
+}
+
+/** 複数音声プロバイダー対応の speech.cpp アダプター */
+export function createSpeechCppVoiceAdapter(deps?: {
+  fetch?: typeof globalThis.fetch;
+  createWebSocket?: (url: string) => WebSocketLike;
+}): VoiceProviderAdapter {
+  const fetchFn = deps?.fetch ?? globalThis.fetch;
+  const backend = createSpeechCppBackend(deps);
+
+  async function probe(
+    provider: Parameters<VoiceProviderAdapter["probe"]>[0],
+    signal?: AbortSignal,
+  ): Promise<VoiceProviderProbeResult> {
+    if (provider.kind !== "speech.cpp") {
+      return {
+        connected: false,
+        models: [],
+        capabilities: emptyVoiceCapabilities(),
+        error: "speech.cpp 以外のプロバイダー設定です",
+      };
+    }
+    const baseUrl = normalizeBaseUrl(provider.baseUrl);
+    if (!baseUrl) {
+      return {
+        connected: false,
+        models: [],
+        capabilities: emptyVoiceCapabilities(),
+        error: "speech.cpp の URL が未設定です",
+      };
+    }
+
+    const timeout = AbortSignal.timeout(3_500);
+    const mergedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    try {
+      const res = await fetchFn(`${baseUrl}/v1/models`, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal: mergedSignal,
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        return {
+          connected: false,
+          models: [],
+          capabilities: emptyVoiceCapabilities(),
+          error: `HTTP ${res.status}${body ? `: ${body.slice(0, 160)}` : ""}`,
+        };
+      }
+
+      const json = (await res.json()) as { data?: SpeechCppModelItem[] };
+      const list = Array.isArray(json.data) ? json.data : [];
+      const models: VoiceModelDescriptor[] = [];
+      let hasVad = false;
+      const asrOpts = new Set<string>();
+      const ttsOpts = new Set<string>();
+      let hasIrodoriV5 = false;
+
+      for (const item of list) {
+        if (!item?.id) continue;
+        const rawTask = item.speech?.task;
+        const task =
+          rawTask === "synthesis"
+            ? "tts"
+            : rawTask === "recognition"
+              ? "asr"
+              : rawTask === "detection"
+                ? "vad"
+                : null;
+        if (!task) continue;
+
+        const options = extractOptionNames(item.speech?.options);
+        const voices =
+          task === "tts"
+            ? (() => {
+                const rawVoices = Array.isArray(item.speech?.voices)
+                  ? item.speech.voices.filter((v): v is string => typeof v === "string" && v.length > 0)
+                  : [];
+                return rawVoices.length > 0 ? rawVoices : ["none"];
+              })()
+            : undefined;
+
+        const summary = toSummary(item);
+        if (task === "vad") hasVad = true;
+        if (task === "asr") for (const o of options) asrOpts.add(o);
+        if (task === "tts") {
+          for (const o of options) ttsOpts.add(o);
+          if (isIrodoriV5Model(summary)) hasIrodoriV5 = true;
+        }
+
+        models.push({
+          id: `${provider.id}/${item.id}`,
+          providerId: provider.id,
+          modelId: item.id,
+          name: item.speech?.name || item.id,
+          task,
+          source: "remote",
+          ...(typeof item.speech?.sample_rate === "number" ? { sampleRate: item.speech.sample_rate } : {}),
+          ...(typeof item.speech?.architecture === "string" && item.speech.architecture
+            ? { architecture: item.speech.architecture }
+            : {}),
+          ...(typeof item.speech?.version === "string" && item.speech.version ? { version: item.speech.version } : {}),
+          ...(voices ? { voices } : {}),
+          ...(options.length > 0 ? { options } : {}),
+        });
+      }
+
+      return {
+        connected: true,
+        models,
+        capabilities: {
+          serverVad: hasVad,
+          transcriptMode: asrOpts.has("transcript_mode"),
+          focusVoice: asrOpts.has("voice"),
+          voiceCaption: ttsOpts.has("voice_caption"),
+          instructions: ttsOpts.has("instructions"),
+          speed: ttsOpts.has("speed"),
+          keywords: asrOpts.has("keywords"),
+          irodoriV5Tags: hasIrodoriV5,
+        },
+      };
+    } catch (err) {
+      return {
+        connected: false,
+        models: [],
+        capabilities: emptyVoiceCapabilities(),
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  return {
+    kind: "speech.cpp",
+    probe,
+    openTranscription(req, events) {
+      if (req.provider.kind !== "speech.cpp") {
+        throw new Error("speech.cpp 以外のプロバイダーです");
+      }
+      return backend.openTranscription(
+        { baseUrl: req.provider.baseUrl, asr: req.asr, keywords: req.keywords },
+        events,
+      );
+    },
+    synthesize(req) {
+      if (req.provider.kind !== "speech.cpp") {
+        throw new Error("speech.cpp 以外のプロバイダーです");
+      }
+      return backend.synthesize({
+        baseUrl: req.provider.baseUrl,
+        text: req.text,
+        tts: req.tts,
+        responseFormat: req.responseFormat,
+        signal: req.signal,
+      });
+    },
   };
 }

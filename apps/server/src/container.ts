@@ -1,6 +1,6 @@
 // Composition root: ここだけが具体的な実装を知っている
 import { createHmac } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AgentSpecBuilder,
@@ -40,6 +40,7 @@ import {
   ToolGate,
   ToolService,
   type ToolDriver,
+  type VoiceProviderAdapter,
   type TurnRecall,
   VoiceSessionService,
 } from "@karakuri/core";
@@ -55,11 +56,12 @@ import { commandTools } from "@karakuri/tools-command";
 import { imageTools } from "@karakuri/tools-image";
 import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
 import { webTools } from "@karakuri/tools-web";
-import { createSpeechCppBackend } from "@karakuri/voice-speechcpp";
+import { createChibiVoiceAdapter } from "@karakuri/voice-chibi";
+import { createSpeechCppVoiceAdapter } from "@karakuri/voice-speechcpp";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
 import { MemoryApiTokenStore, SqliteApiTokenStore, type ApiTokenStore } from "./auth/tokens.js";
-import { pluginDataDir, pluginsConfigPath, pluginsDir, skillsDir, type ServerConfig } from "./config.js";
+import { pluginDataDir, pluginsConfigPath, pluginsDir, skillsDir, voiceModelsDir, type ServerConfig } from "./config.js";
 
 export interface Container {
   logger: Logger;
@@ -100,6 +102,7 @@ export interface ContainerOverrides {
   authSessions?: AuthSessionStore;
   apiTokens?: ApiTokenStore;
   speech?: SpeechBackend;
+  voiceAdapters?: VoiceProviderAdapter[];
   /** 道具の種類。省略時は組み込みのもの */
   toolDrivers?: ToolDriver[];
   /** 通知の届け方。省略時は Web Push */
@@ -130,6 +133,7 @@ export function protectedPaths(cfg: ServerConfig, extra: string[] = []): string[
       resolve(pluginsDir(cfg.dataDir)),
       resolve(pluginsConfigPath(cfg.dataDir)),
       resolve(pluginDataDir(cfg.dataDir)),
+      resolve(voiceModelsDir(cfg.dataDir)),
       ...db,
       fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, ""),
       ...extra.map((p) => resolve(p)),
@@ -269,9 +273,14 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     logger,
   });
   const seeder = new LocalProviderSeeder(stores, config, logger);
+  const defaultVoiceAdapters: VoiceProviderAdapter[] = [
+    ...(o.speech ? [] : [createSpeechCppVoiceAdapter()]),
+    createChibiVoiceAdapter({ modelsDir: join(voiceModelsDir(cfg.dataDir), "chibi"), logger }),
+  ];
   const voice = new VoiceSessionService({
     stores,
-    speech: o.speech ?? createSpeechCppBackend(),
+    ...(o.speech ? { speech: o.speech } : {}),
+    voiceAdapters: o.voiceAdapters ?? defaultVoiceAdapters,
     bots,
     chat,
     approvals,

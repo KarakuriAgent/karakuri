@@ -1,4 +1,4 @@
-import { busy, invalid } from "../domain/errors.js";
+import { busy, conflict, invalid, notFound } from "../domain/errors.js";
 import type {
   AgentProfile,
   AgentVoiceConfig,
@@ -6,7 +6,14 @@ import type {
   ModelOverride,
   ToolApproval,
   VoiceApprovalPrompt,
+  VoiceCapabilities,
   VoiceClientEvent,
+  VoiceModelDescriptor,
+  VoiceModelSummary,
+  VoiceModelTask,
+  VoiceProviderConfig,
+  VoiceProviderKind,
+  VoiceProviderStatus,
   VoiceServerEvent,
   VoiceSettings,
   VoiceGuideKind,
@@ -20,6 +27,11 @@ import type {
   SpeechBackend,
   Stores,
   SynthesizedStream,
+  VoiceModelImportUrlInput,
+  VoiceModelUpdateInput,
+  VoiceModelUploadInput,
+  VoiceProviderAdapter,
+  VoiceProviderProbeResult,
 } from "../ports/index.js";
 import type { ApprovalService } from "./approval-service.js";
 import type { BotService } from "./bot-service.js";
@@ -28,14 +40,24 @@ import type { EventHub } from "./event-hub.js";
 import {
   applyIrodoriTurnState,
   createIrodoriTurnState,
-  isIrodoriV5Probe,
+  isIrodoriV5Model,
   sanitizeIrodoriSpeechText,
   stripIrodoriTags,
   type IrodoriTurnState,
 } from "./irodori-tags.js";
 import type { QuestionService } from "./question-service.js";
+import {
+  DEFAULT_CHIBI_PROVIDER_ID,
+  DEFAULT_SPEECH_PROVIDER_ID,
+  DEFAULT_SPEECH_URL,
+  defaultChibiProvider,
+  defaultSpeechCppProvider,
+  emptyVoiceCapabilities,
+  normalizeBaseUrl,
+  normalizeVoiceSettings,
+  sanitizeVoiceProvider,
+} from "./voice-settings.js";
 
-const DEFAULT_SPEECH_URL = "http://127.0.0.1:8080";
 export interface VoiceSocketHandle {
   sendJson(event: VoiceServerEvent): void;
   sendBinary(pcm: Uint8Array): void;
@@ -50,7 +72,10 @@ export interface VoiceConnectionSession {
 
 export interface VoiceSessionServiceDeps {
   stores: Stores;
-  speech: SpeechBackend;
+  /** 既存互換：単一の SpeechBackend（voiceAdapters 未指定時に speech.cpp アダプターへ変換） */
+  speech?: SpeechBackend;
+  /** 新方式：複数音声プロバイダーアダプター（speech.cpp / chibi 等） */
+  voiceAdapters?: VoiceProviderAdapter[];
   bots: BotService;
   chat: ChatService;
   approvals: ApprovalService;
@@ -61,6 +86,101 @@ export interface VoiceSessionServiceDeps {
   logger: Logger;
   /** 通話中の長期記憶の取り込み一時停止フック */
   setLongTermIngestPaused?: (paused: boolean) => void;
+}
+
+/** 既存の SpeechBackend を VoiceProviderAdapter として包む（テスト・後方互換用） */
+export function speechBackendToAdapter(speech: SpeechBackend): VoiceProviderAdapter {
+  return {
+    kind: "speech.cpp",
+    async probe(provider, signal) {
+      const baseUrl = provider.kind === "speech.cpp" ? provider.baseUrl : DEFAULT_SPEECH_URL;
+      const res = await speech.probe(baseUrl, signal);
+      const models: VoiceModelDescriptor[] = [];
+      if (res.models?.tts) {
+        models.push({
+          id: `${provider.id}/${res.models.tts.id}`,
+          providerId: provider.id,
+          modelId: res.models.tts.id,
+          name: res.models.tts.name,
+          task: "tts",
+          source: "remote",
+          ...(res.models.tts.sampleRate ? { sampleRate: res.models.tts.sampleRate } : {}),
+          ...(res.models.tts.architecture ? { architecture: res.models.tts.architecture } : {}),
+          ...(res.models.tts.version ? { version: res.models.tts.version } : {}),
+          voices: res.voices,
+          ...(res.ttsOptions ? { options: res.ttsOptions } : {}),
+        });
+      }
+      if (res.models?.asr) {
+        models.push({
+          id: `${provider.id}/${res.models.asr.id}`,
+          providerId: provider.id,
+          modelId: res.models.asr.id,
+          name: res.models.asr.name,
+          task: "asr",
+          source: "remote",
+          ...(res.models.asr.sampleRate ? { sampleRate: res.models.asr.sampleRate } : {}),
+          ...(res.models.asr.architecture ? { architecture: res.models.asr.architecture } : {}),
+          ...(res.models.asr.version ? { version: res.models.asr.version } : {}),
+          ...(res.asrOptions ? { options: res.asrOptions } : {}),
+        });
+      }
+      if (res.models?.vad) {
+        models.push({
+          id: `${provider.id}/${res.models.vad.id}`,
+          providerId: provider.id,
+          modelId: res.models.vad.id,
+          name: res.models.vad.name,
+          task: "vad",
+          source: "remote",
+          ...(res.models.vad.sampleRate ? { sampleRate: res.models.vad.sampleRate } : {}),
+          ...(res.models.vad.architecture ? { architecture: res.models.vad.architecture } : {}),
+          ...(res.models.vad.version ? { version: res.models.vad.version } : {}),
+        });
+      }
+      return {
+        connected: res.connected,
+        models,
+        capabilities: res.capabilities,
+        ...(res.error ? { error: res.error } : {}),
+      };
+    },
+    openTranscription(req, events) {
+      const baseUrl = req.provider.kind === "speech.cpp" ? req.provider.baseUrl : DEFAULT_SPEECH_URL;
+      return speech.openTranscription({ baseUrl, asr: req.asr, keywords: req.keywords }, events);
+    },
+    synthesize(req) {
+      const baseUrl = req.provider.kind === "speech.cpp" ? req.provider.baseUrl : DEFAULT_SPEECH_URL;
+      return speech.synthesize({
+        baseUrl,
+        text: req.text,
+        tts: req.tts,
+        responseFormat: req.responseFormat,
+        signal: req.signal,
+      });
+    },
+  };
+}
+
+function descriptorToSummary(m?: VoiceModelDescriptor): VoiceModelSummary | undefined {
+  if (!m) return undefined;
+  return {
+    id: m.modelId,
+    name: m.name,
+    ...(m.sampleRate !== undefined ? { sampleRate: m.sampleRate } : {}),
+    ...(m.architecture ? { architecture: m.architecture } : {}),
+    ...(m.version ? { version: m.version } : {}),
+  };
+}
+
+function pickRoleModel(models: VoiceModelDescriptor[], task: VoiceModelTask, preferredModelId?: string): VoiceModelDescriptor | undefined {
+  const candidates = models.filter((m) => m.task === task);
+  if (candidates.length === 0) return undefined;
+  if (preferredModelId) {
+    const exact = candidates.find((m) => m.modelId === preferredModelId || m.id === preferredModelId);
+    if (exact) return exact;
+  }
+  return candidates[0];
 }
 
 /** 48kHz → 24kHz など、出力 PCM の軽量ストリーミングリサンプラ */
@@ -324,10 +444,15 @@ export function prepareSpeechText(
 
 function mergeTtsConfig(globalTts: VoiceSettings["tts"], agentVoice?: AgentVoiceConfig): VoiceSettings["tts"] {
   if (!agentVoice) return globalTts;
+  const providerChanged = Boolean(agentVoice.providerId && agentVoice.providerId !== globalTts.providerId);
+  const providerId = agentVoice.providerId ?? globalTts.providerId;
+  const modelId = agentVoice.modelId ?? (providerChanged ? undefined : globalTts.modelId);
   return {
-    voice: agentVoice.voice?.trim() || globalTts.voice,
-    voiceCaption: agentVoice.voiceCaption?.trim() || globalTts.voiceCaption,
-    instructions: agentVoice.instructions?.trim() || globalTts.instructions,
+    ...(providerId ? { providerId } : {}),
+    ...(modelId ? { modelId } : {}),
+    voice: agentVoice.voice?.trim() || (providerChanged ? "none" : globalTts.voice),
+    voiceCaption: agentVoice.voiceCaption?.trim() || (providerChanged ? undefined : globalTts.voiceCaption),
+    instructions: agentVoice.instructions?.trim() || (providerChanged ? undefined : globalTts.instructions),
     speed: agentVoice.speed ?? globalTts.speed,
   };
 }
@@ -368,8 +493,77 @@ export class VoiceSessionService {
   private activeSessionId: string | null = null;
   /** 進行中の通話が Irodori-TTS v5 で読み上げているか（通話の開始時に決める） */
   private activeIrodoriV5 = false;
+  private readonly adapters = new Map<VoiceProviderKind, VoiceProviderAdapter>();
 
-  constructor(private readonly d: VoiceSessionServiceDeps) {}
+  constructor(private readonly d: VoiceSessionServiceDeps) {
+    if (d.speech) {
+      this.adapters.set("speech.cpp", speechBackendToAdapter(d.speech));
+    }
+    for (const adapter of d.voiceAdapters ?? []) {
+      this.adapters.set(adapter.kind, adapter);
+    }
+  }
+
+  private hasChibiAdapter(): boolean {
+    return this.adapters.has("chibi");
+  }
+
+  private getAdapter(kind: VoiceProviderKind): VoiceProviderAdapter {
+    const adapter = this.adapters.get(kind);
+    if (!adapter) {
+      throw invalid(`音声プロバイダー種別 "${kind}" はこのサーバーで利用できません`);
+    }
+    return adapter;
+  }
+
+  private async loadVoiceSettings(): Promise<VoiceSettings> {
+    const settings = await this.d.stores.settings.get();
+    const normalized = normalizeVoiceSettings(settings.voice, { includeDefaultChibi: this.hasChibiAdapter() });
+    if (normalized) return normalized;
+    const providers: VoiceProviderConfig[] = [defaultSpeechCppProvider(DEFAULT_SPEECH_URL)];
+    if (this.hasChibiAdapter()) providers.push(defaultChibiProvider());
+    return {
+      enabled: false,
+      providers,
+      kind: "speech.cpp",
+      baseUrl: DEFAULT_SPEECH_URL,
+      asr: {
+        providerId: DEFAULT_SPEECH_PROVIDER_ID,
+        vadEnabled: true,
+      },
+      tts: {
+        providerId: DEFAULT_SPEECH_PROVIDER_ID,
+        voice: "none",
+      },
+    };
+  }
+
+  private async saveVoiceSettings(next: VoiceSettings): Promise<VoiceSettings> {
+    const normalized = normalizeVoiceSettings(next) ?? next;
+    await this.d.stores.settings.update({ voice: normalized, seededVoice: true });
+    return normalized;
+  }
+
+  private async probeOne(provider: VoiceProviderConfig, signal?: AbortSignal): Promise<VoiceProviderStatus> {
+    const adapter = this.adapters.get(provider.kind);
+    if (!adapter) {
+      return {
+        provider,
+        connected: false,
+        models: [],
+        capabilities: emptyVoiceCapabilities(),
+        error: `音声プロバイダー種別 "${provider.kind}" は利用できません`,
+      };
+    }
+    const res = await adapter.probe(provider, signal);
+    return {
+      provider,
+      connected: res.connected,
+      models: res.models,
+      capabilities: res.capabilities,
+      ...(res.error ? { error: res.error } : {}),
+    };
+  }
 
   /**
    * 通話中の発言に添える音声通話の決まりの種類。通話の開始時の probe で決めたものを返し、ここでは問い合わせない
@@ -383,56 +577,369 @@ export class VoiceSessionService {
     return this.activeSessionId !== null;
   }
 
+  async listProviders(): Promise<VoiceProviderStatus[]> {
+    const voice = await this.loadVoiceSettings();
+    const providers = voice.providers ?? [];
+    return Promise.all(providers.map((p) => this.probeOne(p)));
+  }
+
+  async probeProvider(id: string): Promise<VoiceProviderStatus> {
+    const voice = await this.loadVoiceSettings();
+    const provider = (voice.providers ?? []).find((p) => p.id === id);
+    if (!provider) throw notFound("voice_provider", id);
+    return this.probeOne(provider);
+  }
+
+  async probeProviderConfig(cfg: VoiceProviderConfig): Promise<VoiceProviderStatus> {
+    return this.probeOne(sanitizeVoiceProvider(cfg));
+  }
+
+  async createProvider(input: VoiceProviderConfig): Promise<VoiceProviderConfig> {
+    this.getAdapter(input.kind);
+    const voice = await this.loadVoiceSettings();
+    const clean = sanitizeVoiceProvider(input);
+    const existing = voice.providers ?? [];
+    if (existing.some((p) => p.id === clean.id)) {
+      throw conflict(`音声プロバイダー "${clean.id}" はすでに存在します`);
+    }
+    const next: VoiceSettings = {
+      ...voice,
+      providers: [...existing, clean],
+    };
+    await this.saveVoiceSettings(next);
+    return clean;
+  }
+
+  async updateProvider(
+    id: string,
+    patch: { name?: string; baseUrl?: string; defaultQuant?: "int8" | "int4"; yomiModelId?: string | null },
+  ): Promise<VoiceProviderConfig> {
+    const voice = await this.loadVoiceSettings();
+    const existing = voice.providers ?? [];
+    const idx = existing.findIndex((p) => p.id === id);
+    if (idx < 0) throw notFound("voice_provider", id);
+    const cur = existing[idx]!;
+    let updated: VoiceProviderConfig;
+    if (cur.kind === "speech.cpp") {
+      updated = sanitizeVoiceProvider({
+        ...cur,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.baseUrl !== undefined ? { baseUrl: patch.baseUrl } : {}),
+      });
+    } else {
+      const nextYomi = patch.yomiModelId === null ? undefined : patch.yomiModelId ?? cur.yomiModelId;
+      updated = sanitizeVoiceProvider({
+        ...cur,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.defaultQuant !== undefined ? { defaultQuant: patch.defaultQuant } : {}),
+        ...(nextYomi ? { yomiModelId: nextYomi } : { yomiModelId: undefined }),
+      });
+    }
+    const providers = [...existing];
+    providers[idx] = updated;
+    await this.saveVoiceSettings({ ...voice, providers });
+    return updated;
+  }
+
+  async deleteProvider(id: string, opts?: { force?: boolean }): Promise<void> {
+    const voice = await this.loadVoiceSettings();
+    const existing = voice.providers ?? [];
+    const target = existing.find((p) => p.id === id);
+    if (!target) throw notFound("voice_provider", id);
+
+    const usedInRoles: string[] = [];
+    if (voice.asr.providerId === id) usedInRoles.push("ASR");
+    if (voice.tts.providerId === id) usedInRoles.push("TTS");
+    const agents = await this.d.stores.agents.list();
+    const usedByAgents = agents.filter((a) => a.voice?.providerId === id);
+
+    if (!opts?.force && (usedInRoles.length > 0 || usedByAgents.length > 0)) {
+      const reasons = [
+        ...(usedInRoles.length > 0 ? [`役割設定（${usedInRoles.join("・")}）`] : []),
+        ...(usedByAgents.length > 0 ? [`エージェント（${usedByAgents.map((a) => a.name).join("・")}）`] : []),
+      ];
+      throw conflict(`この音声プロバイダーは ${reasons.join(" と ")} で使用中です。先に割り当てを変更するか force=true で削除してください`);
+    }
+
+    const providers = existing.filter((p) => p.id !== id);
+    const fallbackAsr = providers.find((p) => p.kind === "speech.cpp")?.id ?? providers[0]?.id;
+    const fallbackTts = providers[0]?.id;
+    const nextAsr = voice.asr.providerId === id ? { ...voice.asr, providerId: fallbackAsr, modelId: undefined } : voice.asr;
+    const nextTts = voice.tts.providerId === id ? { ...voice.tts, providerId: fallbackTts, modelId: undefined } : voice.tts;
+    await this.saveVoiceSettings({
+      ...voice,
+      providers,
+      asr: nextAsr,
+      tts: nextTts,
+    });
+    if (usedByAgents.length > 0) {
+      for (const a of usedByAgents) {
+        if (!a.voice) continue;
+        const { providerId: _p, modelId: _m, ...restVoice } = a.voice;
+        await this.d.stores.agents.upsert({ ...a, voice: Object.keys(restVoice).length > 0 ? restVoice : undefined });
+      }
+    }
+  }
+
+  async listModels(filter?: { task?: VoiceModelTask; providerId?: string }): Promise<VoiceModelDescriptor[]> {
+    const statuses = await this.listProviders();
+    const out: VoiceModelDescriptor[] = [];
+    for (const s of statuses) {
+      if (filter?.providerId && s.provider.id !== filter.providerId) continue;
+      for (const m of s.models) {
+        if (filter?.task && m.task !== filter.task) continue;
+        out.push(m);
+      }
+    }
+    return out;
+  }
+
+  async uploadProviderModel(providerId: string, input: VoiceModelUploadInput): Promise<VoiceModelDescriptor> {
+    const voice = await this.loadVoiceSettings();
+    const provider = (voice.providers ?? []).find((p) => p.id === providerId);
+    if (!provider) throw notFound("voice_provider", providerId);
+    const adapter = this.getAdapter(provider.kind);
+    if (!adapter.uploadModel) {
+      throw invalid(`音声プロバイダー "${provider.name}" (${provider.kind}) はモデルのアップロードに対応していません`);
+    }
+    return adapter.uploadModel(provider, input);
+  }
+
+  async importProviderModelFromUrl(providerId: string, input: VoiceModelImportUrlInput): Promise<VoiceModelDescriptor> {
+    const voice = await this.loadVoiceSettings();
+    const provider = (voice.providers ?? []).find((p) => p.id === providerId);
+    if (!provider) throw notFound("voice_provider", providerId);
+    const adapter = this.getAdapter(provider.kind);
+    if (!adapter.importModelFromUrl) {
+      throw invalid(`音声プロバイダー "${provider.name}" (${provider.kind}) は URL からのモデル取り込みに対応していません`);
+    }
+    return adapter.importModelFromUrl(provider, input);
+  }
+
+  async updateProviderModel(
+    providerId: string,
+    modelId: string,
+    patch: VoiceModelUpdateInput,
+  ): Promise<VoiceModelDescriptor> {
+    const voice = await this.loadVoiceSettings();
+    const provider = (voice.providers ?? []).find((p) => p.id === providerId);
+    if (!provider) throw notFound("voice_provider", providerId);
+    const adapter = this.getAdapter(provider.kind);
+    if (!adapter.updateModel) {
+      throw invalid(`音声プロバイダー "${provider.name}" (${provider.kind}) はカスタムモデルの編集に対応していません`);
+    }
+    return adapter.updateModel(provider, modelId, patch);
+  }
+
+  async deleteProviderModel(providerId: string, modelId: string): Promise<void> {
+    const voice = await this.loadVoiceSettings();
+    const provider = (voice.providers ?? []).find((p) => p.id === providerId);
+    if (!provider) throw notFound("voice_provider", providerId);
+    const adapter = this.getAdapter(provider.kind);
+    if (!adapter.deleteModel) {
+      throw invalid(`音声プロバイダー "${provider.name}" (${provider.kind}) はカスタムモデルの削除に対応していません`);
+    }
+    await adapter.deleteModel(provider, modelId);
+  }
+
+  async updateConfig(patch: {
+    enabled?: boolean;
+    asr?: VoiceSettings["asr"];
+    tts?: VoiceSettings["tts"];
+  }): Promise<VoiceSettings> {
+    const voice = await this.loadVoiceSettings();
+    const providers = voice.providers ?? [];
+    if (patch.asr?.providerId && !providers.some((p) => p.id === patch.asr!.providerId)) {
+      throw invalid(`ASR に指定された音声プロバイダー "${patch.asr.providerId}" が見つかりません`);
+    }
+    if (patch.tts?.providerId && !providers.some((p) => p.id === patch.tts!.providerId)) {
+      throw invalid(`TTS に指定された音声プロバイダー "${patch.tts.providerId}" が見つかりません`);
+    }
+    const next: VoiceSettings = {
+      ...voice,
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      asr: patch.asr ? { ...voice.asr, ...patch.asr } : voice.asr,
+      tts: patch.tts ? { ...voice.tts, ...patch.tts } : voice.tts,
+    };
+    return this.saveVoiceSettings(next);
+  }
+
   async status(baseUrlOverride?: string): Promise<VoiceStatus> {
-    const settings = await this.d.stores.settings.get();
-    const voice = settings.voice;
-    const baseUrl = (baseUrlOverride ?? voice?.baseUrl ?? DEFAULT_SPEECH_URL).trim() || DEFAULT_SPEECH_URL;
-    const probe = await this.d.speech.probe(baseUrl);
+    const voice = await this.loadVoiceSettings();
+
+    // 旧互換: POST /v1/voice/test { baseUrl }
+    if (baseUrlOverride) {
+      const tempProvider = defaultSpeechCppProvider(baseUrlOverride);
+      const probed = await this.probeOne(tempProvider);
+      const ttsModel = pickRoleModel(probed.models, "tts");
+      const asrModel = pickRoleModel(probed.models, "asr");
+      const vadModel = pickRoleModel(probed.models, "vad");
+      return {
+        enabled: Boolean(voice.enabled),
+        connected: probed.connected,
+        kind: "speech.cpp",
+        baseUrl: tempProvider.baseUrl,
+        asrConnected: probed.connected && Boolean(asrModel),
+        ttsConnected: probed.connected && Boolean(ttsModel),
+        asrProviderId: tempProvider.id,
+        ttsProviderId: tempProvider.id,
+        models: {
+          ...(ttsModel ? { tts: descriptorToSummary(ttsModel) } : {}),
+          ...(asrModel ? { asr: descriptorToSummary(asrModel) } : {}),
+          ...(vadModel ? { vad: descriptorToSummary(vadModel) } : {}),
+        },
+        voices: ttsModel?.voices ?? [],
+        capabilities: probed.capabilities,
+        providers: [probed],
+        availableModels: probed.models,
+        ...(probed.error ? { error: probed.error } : {}),
+      };
+    }
+
+    const providers = voice.providers ?? [];
+    const providerStatuses = await Promise.all(providers.map((p) => this.probeOne(p)));
+    const availableModels = providerStatuses.flatMap((s) => s.models);
+
+    const asrStatus =
+      providerStatuses.find((s) => s.provider.id === voice.asr.providerId) ??
+      providerStatuses.find((s) => s.models.some((m) => m.task === "asr")) ??
+      providerStatuses[0];
+    const ttsStatus =
+      providerStatuses.find((s) => s.provider.id === voice.tts.providerId) ??
+      providerStatuses.find((s) => s.models.some((m) => m.task === "tts")) ??
+      providerStatuses[0];
+
+    const asrModel = asrStatus ? pickRoleModel(asrStatus.models, "asr", voice.asr.modelId) : undefined;
+    const vadModel = asrStatus ? pickRoleModel(asrStatus.models, "vad") : undefined;
+    const ttsModel = ttsStatus ? pickRoleModel(ttsStatus.models, "tts", voice.tts.modelId) : undefined;
+
+    const asrConnected = Boolean(asrStatus?.connected && asrModel);
+    const ttsConnected = Boolean(ttsStatus?.connected && ttsModel);
+    const connected = asrConnected && ttsConnected;
+
+    const ttsOpts = new Set(ttsModel?.options ?? []);
+    const asrOpts = new Set(asrModel?.options ?? []);
+    const capabilities: VoiceCapabilities = {
+      serverVad: Boolean(asrStatus?.capabilities.serverVad && vadModel),
+      transcriptMode: asrOpts.size > 0 ? asrOpts.has("transcript_mode") : Boolean(asrStatus?.capabilities.transcriptMode),
+      focusVoice: asrOpts.size > 0 ? asrOpts.has("voice") : Boolean(asrStatus?.capabilities.focusVoice),
+      keywords: asrOpts.size > 0 ? asrOpts.has("keywords") : Boolean(asrStatus?.capabilities.keywords),
+      voiceCaption: ttsOpts.size > 0 ? ttsOpts.has("voice_caption") : Boolean(ttsStatus?.capabilities.voiceCaption),
+      instructions: ttsOpts.size > 0 ? ttsOpts.has("instructions") : Boolean(ttsStatus?.capabilities.instructions),
+      speed: ttsOpts.size > 0 ? ttsOpts.has("speed") : Boolean(ttsStatus?.capabilities.speed),
+      irodoriV5Tags: isIrodoriV5Model(descriptorToSummary(ttsModel)),
+    };
+
+    const errors: string[] = [];
+    if (!asrConnected) {
+      errors.push(asrStatus?.error ? `ASR: ${asrStatus.error}` : "音声認識（ASR）モデルが利用できません");
+    }
+    if (!ttsConnected) {
+      errors.push(ttsStatus?.error ? `TTS: ${ttsStatus.error}` : "音声合成（TTS）モデルが利用できません");
+    }
+
+    const legacySpeech =
+      (asrStatus?.provider.kind === "speech.cpp" ? asrStatus.provider : undefined) ??
+      providers.find((p) => p.kind === "speech.cpp");
+
     return {
-      enabled: Boolean(voice?.enabled),
-      connected: probe.connected,
-      kind: "speech.cpp",
-      baseUrl,
-      ...(probe.models ? { models: probe.models } : {}),
-      voices: probe.voices,
-      capabilities: probe.capabilities,
-      ...(probe.error ? { error: probe.error } : {}),
+      enabled: Boolean(voice.enabled),
+      connected,
+      kind: asrStatus?.provider.kind ?? "speech.cpp",
+      baseUrl: legacySpeech?.kind === "speech.cpp" ? legacySpeech.baseUrl : DEFAULT_SPEECH_URL,
+      asrConnected,
+      ttsConnected,
+      ...(asrStatus ? { asrProviderId: asrStatus.provider.id } : {}),
+      ...(ttsStatus ? { ttsProviderId: ttsStatus.provider.id } : {}),
+      models: {
+        ...(ttsModel ? { tts: descriptorToSummary(ttsModel) } : {}),
+        ...(asrModel ? { asr: descriptorToSummary(asrModel) } : {}),
+        ...(vadModel ? { vad: descriptorToSummary(vadModel) } : {}),
+      },
+      voices: ttsModel?.voices ?? [],
+      capabilities,
+      providers: providerStatuses,
+      availableModels,
+      ...(errors.length > 0 ? { error: errors.join(" / ") } : {}),
     };
   }
 
   async seedLocalIfUnconfigured(defaultUrl = DEFAULT_SPEECH_URL): Promise<void> {
     const settings = await this.d.stores.settings.get();
     if (settings.seededVoice || settings.voice) return;
-    const probe = await this.d.speech.probe(defaultUrl);
-    if (!probe.connected || !probe.models?.tts || !probe.models?.asr) {
+    const speechProvider = defaultSpeechCppProvider(defaultUrl, true);
+    const speechStatus = await this.probeOne(speechProvider);
+    const asrModel = pickRoleModel(speechStatus.models, "asr");
+    const speechTtsModel = pickRoleModel(speechStatus.models, "tts");
+    const vadModel = pickRoleModel(speechStatus.models, "vad");
+
+    if (!speechStatus.connected || !asrModel) {
       this.d.logger.debug("local speech.cpp not auto-seeded", {
         baseUrl: defaultUrl,
-        connected: probe.connected,
-        hasTts: Boolean(probe.models?.tts),
-        hasAsr: Boolean(probe.models?.asr),
+        connected: speechStatus.connected,
+        hasTts: Boolean(speechTtsModel),
+        hasAsr: Boolean(asrModel),
       });
       return;
     }
+
+    const providers: VoiceProviderConfig[] = [speechProvider];
+    const chibiProvider = this.hasChibiAdapter() ? defaultChibiProvider() : undefined;
+    if (chibiProvider) providers.push(chibiProvider);
+
+    let ttsProviderId: string | undefined;
+    let ttsModelId: string | undefined;
+    let defaultVoice = "none";
+
+    if (speechTtsModel) {
+      ttsProviderId = speechProvider.id;
+      ttsModelId = speechTtsModel.modelId;
+      defaultVoice = speechTtsModel.voices?.[0] ?? "none";
+    } else if (chibiProvider) {
+      const chibiStatus = await this.probeOne(chibiProvider);
+      const chibiTts = pickRoleModel(chibiStatus.models, "tts");
+      if (chibiStatus.connected && chibiTts) {
+        ttsProviderId = chibiProvider.id;
+        ttsModelId = chibiTts.modelId;
+        defaultVoice = chibiTts.voices?.[0] ?? "mio";
+      }
+    }
+
+    if (!ttsProviderId) {
+      this.d.logger.debug("local speech.cpp not auto-seeded (no TTS available)", {
+        baseUrl: defaultUrl,
+        hasAsr: true,
+      });
+      return;
+    }
+
     const voice: VoiceSettings = {
       enabled: true,
+      providers,
       kind: "speech.cpp",
-      baseUrl: defaultUrl,
+      baseUrl: speechProvider.baseUrl,
       asr: {
+        providerId: speechProvider.id,
+        modelId: asrModel.modelId,
+        vadEnabled: true,
         silenceDurationMs: 500,
         threshold: 0.5,
         autoBotKeywords: true,
       },
       tts: {
-        voice: probe.voices[0] ?? "none",
+        providerId: ttsProviderId,
+        ...(ttsModelId ? { modelId: ttsModelId } : {}),
+        voice: defaultVoice,
         speed: 1,
       },
     };
     await this.d.stores.settings.update({ seededVoice: true, voice });
     this.d.logger.info("local speech.cpp を自動登録しました", {
       baseUrl: defaultUrl,
-      tts: probe.models.tts.id,
-      asr: probe.models.asr.id,
-      vad: probe.models.vad?.id,
+      ttsProvider: ttsProviderId,
+      tts: ttsModelId,
+      asr: asrModel.modelId,
+      vad: vadModel?.modelId,
     });
   }
 
@@ -440,6 +947,8 @@ export class VoiceSessionService {
   async synthesizePreview(req: {
     text: string;
     agentId?: string;
+    providerIdOverride?: string;
+    modelIdOverride?: string;
     ttsOverride?: Partial<VoiceSettings["tts"]>;
     baseUrlOverride?: string;
     responseFormat?: "wav" | "pcm";
@@ -447,25 +956,53 @@ export class VoiceSessionService {
   }): Promise<SynthesizedStream> {
     const text = req.text.trim();
     if (!text) throw invalid("読み上げるテキストが空です");
-    const settings = await this.d.stores.settings.get();
-    const baseUrl = (req.baseUrlOverride ?? settings.voice?.baseUrl ?? DEFAULT_SPEECH_URL).trim();
-    const baseTts: VoiceSettings["tts"] = settings.voice?.tts ?? { voice: "none", speed: 1 };
+    const voice = await this.loadVoiceSettings();
+    const baseTts: VoiceSettings["tts"] = voice.tts;
     const agent = req.agentId ? await this.d.stores.agents.get(req.agentId) : null;
     const merged = mergeTtsConfig(baseTts, agent?.voice);
+    const effectiveProviderId = req.providerIdOverride ?? req.ttsOverride?.providerId ?? merged.providerId;
+    const providerChanged = Boolean(effectiveProviderId && effectiveProviderId !== merged.providerId);
+    const effectiveModelId =
+      req.modelIdOverride ?? req.ttsOverride?.modelId ?? (providerChanged ? undefined : merged.modelId);
+
     const finalTts: VoiceSettings["tts"] = {
-      voice: req.ttsOverride?.voice?.trim() || merged.voice || "none",
+      ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
+      ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
+      voice: req.ttsOverride?.voice?.trim() || (providerChanged ? "none" : merged.voice) || "none",
       voiceCaption:
         req.ttsOverride?.voiceCaption !== undefined
           ? req.ttsOverride.voiceCaption.trim() || undefined
-          : merged.voiceCaption,
+          : providerChanged
+            ? undefined
+            : merged.voiceCaption,
       instructions:
         req.ttsOverride?.instructions !== undefined
           ? req.ttsOverride.instructions.trim() || undefined
-          : merged.instructions,
+          : providerChanged
+            ? undefined
+            : merged.instructions,
       speed: req.ttsOverride?.speed ?? merged.speed,
     };
-    return this.d.speech.synthesize({
-      baseUrl,
+
+    let provider: VoiceProviderConfig | undefined;
+    if (req.baseUrlOverride && !req.providerIdOverride && !req.ttsOverride?.providerId) {
+      provider = defaultSpeechCppProvider(req.baseUrlOverride);
+    } else {
+      const providers = voice.providers ?? [];
+      provider =
+        providers.find((p) => p.id === effectiveProviderId) ??
+        (req.baseUrlOverride ? defaultSpeechCppProvider(req.baseUrlOverride) : undefined) ??
+        providers[0];
+    }
+    if (!provider) throw invalid("TTS に使う音声プロバイダーが設定されていません");
+
+    const adapter = this.getAdapter(provider.kind);
+    if (!adapter.synthesize) {
+      throw invalid(`音声プロバイダー "${provider.name}" は音声合成（TTS）に対応していません`);
+    }
+    return adapter.synthesize({
+      provider,
+      ...(finalTts.modelId ? { modelId: finalTts.modelId } : {}),
       text,
       tts: finalTts,
       responseFormat: req.responseFormat ?? "wav",
@@ -656,10 +1193,19 @@ export class VoiceSessionService {
           // 最新のエージェント設定（通話中の声設定変更にも対応）
           const latestAgent = agentId ? ((await this.d.stores.agents.get(agentId)) ?? agentProfile) : agentProfile;
           const ttsCfg = mergeTtsConfig(voiceSettings.tts, latestAgent?.voice);
+          const ttsProvider =
+            (voiceSettings.providers ?? []).find((p) => p.id === ttsCfg.providerId) ??
+            (voiceSettings.providers ?? [])[0];
+          if (!ttsProvider) throw new Error("TTS 音声プロバイダーが見つかりません");
+          const ttsAdapter = this.getAdapter(ttsProvider.kind);
+          if (!ttsAdapter.synthesize) {
+            throw new Error(`音声プロバイダー "${ttsProvider.name}" は音声合成（TTS）に対応していません`);
+          }
 
           try {
-            const stream = await this.d.speech.synthesize({
-              baseUrl: voiceSettings.baseUrl,
+            const stream = await ttsAdapter.synthesize({
+              provider: ttsProvider,
+              ...(ttsCfg.modelId ? { modelId: ttsCfg.modelId } : {}),
               text: item.speakText,
               tts: ttsCfg,
               responseFormat: "pcm",
@@ -1105,11 +1651,12 @@ export class VoiceSessionService {
       if (started || starting) return;
       starting = true;
       try {
-        const settings = await this.d.stores.settings.get();
-        if (!settings.voice?.enabled) {
+        const rawSettings = await this.d.stores.settings.get();
+        const normalizedVoice = normalizeVoiceSettings(rawSettings.voice, { includeDefaultChibi: this.hasChibiAdapter() });
+        if (!normalizedVoice?.enabled) {
           throw new Error("音声対話モードが無効になっています。設定の「音声」から有効にしてください");
         }
-        voiceSettings = settings.voice;
+        voiceSettings = normalizedVoice;
         inputSampleRate = ev.inputSampleRate === 16_000 ? 16_000 : 24_000;
         preferredOutputRate = ev.preferredOutputSampleRate;
         override = ev.override;
@@ -1153,23 +1700,60 @@ export class VoiceSessionService {
           keywords.push(...voiceSettings.asr.customKeywords);
         }
 
-        const probe = await this.d.speech.probe(voiceSettings.baseUrl);
-        irodoriV5Active = isIrodoriV5Probe(probe);
-        if (this.activeSessionId === connId) this.activeIrodoriV5 = irodoriV5Active;
-        if (!probe.connected) {
-          throw new Error(probe.error || `speech.cpp (${voiceSettings.baseUrl}) に接続できません`);
+        const providers = voiceSettings.providers ?? [];
+        const effectiveTts = mergeTtsConfig(voiceSettings.tts, agentProfile?.voice);
+        const asrProvider =
+          providers.find((p) => p.id === voiceSettings!.asr.providerId) ??
+          providers.find((p) => p.kind === "speech.cpp") ??
+          providers[0];
+        const ttsProvider =
+          providers.find((p) => p.id === effectiveTts.providerId) ??
+          providers[0];
+
+        if (!asrProvider) throw new Error("音声認識（ASR）に使う音声プロバイダーが設定されていません");
+        if (!ttsProvider) throw new Error("音声合成（TTS）に使う音声プロバイダーが設定されていません");
+
+        const asrAdapter = this.getAdapter(asrProvider.kind);
+        const ttsAdapter = this.getAdapter(ttsProvider.kind);
+        if (!asrAdapter.openTranscription) {
+          throw new Error(`音声プロバイダー "${asrProvider.name}" はリアルタイム音声認識（ASR）に対応していません`);
         }
-        if (!probe.models?.asr || !probe.models?.tts) {
-          throw new Error("speech.cpp に音声認識（ASR）と音声合成（TTS）の両方のモデルを読み込んでください");
+        if (!ttsAdapter.synthesize) {
+          throw new Error(`音声プロバイダー "${ttsProvider.name}" は音声合成（TTS）に対応していません`);
         }
 
-        const nativeTtsRate = probe.models.tts.sampleRate ?? 48_000;
+        const [asrProbe, ttsProbe] =
+          asrProvider.id === ttsProvider.id
+            ? await this.probeOne(asrProvider).then((r) => [r, r] as const)
+            : await Promise.all([this.probeOne(asrProvider), this.probeOne(ttsProvider)]);
+
+        if (!asrProbe.connected) {
+          throw new Error(asrProbe.error || `ASR プロバイダー (${asrProvider.name}) に接続できません`);
+        }
+        if (!ttsProbe.connected) {
+          throw new Error(ttsProbe.error || `TTS プロバイダー (${ttsProvider.name}) に接続できません`);
+        }
+
+        const asrModel = pickRoleModel(asrProbe.models, "asr", voiceSettings.asr.modelId);
+        const ttsModel = pickRoleModel(ttsProbe.models, "tts", effectiveTts.modelId);
+        if (!asrModel) {
+          throw new Error(`プロバイダー "${asrProvider.name}" に音声認識（ASR）モデルが読み込まれていません`);
+        }
+        if (!ttsModel) {
+          throw new Error(`プロバイダー "${ttsProvider.name}" に音声合成（TTS）モデルが見つかりません`);
+        }
+
+        irodoriV5Active = isIrodoriV5Model(descriptorToSummary(ttsModel));
+        if (this.activeSessionId === connId) this.activeIrodoriV5 = irodoriV5Active;
+
+        const nativeTtsRate = ttsModel.sampleRate ?? 24_000;
         const outputSampleRate =
           preferredOutputRate && preferredOutputRate < nativeTtsRate ? preferredOutputRate : nativeTtsRate;
 
-        const rt = await this.d.speech.openTranscription(
+        const rt = await asrAdapter.openTranscription(
           {
-            baseUrl: voiceSettings.baseUrl,
+            provider: asrProvider,
+            modelId: asrModel.modelId,
             asr: voiceSettings.asr,
             keywords,
           },

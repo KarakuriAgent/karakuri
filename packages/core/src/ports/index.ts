@@ -45,7 +45,11 @@ import type { AppView, AppViewData, UiPage,
   ToolProviderConfig,
   Usage,
   UserInput,
+  VoiceCapabilities,
+  VoiceModelDescriptor,
   VoiceModelSummary,
+  VoiceProviderConfig,
+  VoiceProviderKind,
   VoiceSettings,
   VoiceStatus,
 } from "../domain/types.js";
@@ -726,6 +730,64 @@ export interface SpeechBackend {
     events: RealtimeTranscriptionEvents,
   ): Promise<RealtimeTranscriptionSession>;
   synthesize(req: SynthesizeRequest): Promise<SynthesizedStream>;
+}
+
+export interface VoiceProviderProbeResult {
+  connected: boolean;
+  models: VoiceModelDescriptor[];
+  capabilities: VoiceCapabilities;
+  error?: string;
+}
+
+export interface VoiceModelUploadInput {
+  id?: string;
+  name: string;
+  task: "tts" | "yomi" | "asr";
+  filename: string;
+  bytes: Uint8Array;
+  voices?: string[];
+  yomiModelId?: string;
+}
+
+export interface VoiceModelImportUrlInput {
+  url: string;
+  id?: string;
+  name: string;
+  task: "tts" | "yomi" | "asr";
+  voices?: string[];
+  yomiModelId?: string;
+}
+
+export interface VoiceModelUpdateInput {
+  name?: string;
+  voices?: string[];
+  yomiModelId?: string | null;
+}
+
+export interface VoiceProviderAdapter {
+  readonly kind: VoiceProviderKind;
+  probe(provider: VoiceProviderConfig, signal?: AbortSignal): Promise<VoiceProviderProbeResult>;
+  openTranscription?(
+    req: {
+      provider: VoiceProviderConfig;
+      modelId?: string;
+      asr: VoiceSettings["asr"];
+      keywords?: string[];
+    },
+    events: RealtimeTranscriptionEvents,
+  ): Promise<RealtimeTranscriptionSession>;
+  synthesize?(req: {
+    provider: VoiceProviderConfig;
+    modelId?: string;
+    text: string;
+    tts: VoiceSettings["tts"];
+    responseFormat: "wav" | "pcm";
+    signal?: AbortSignal;
+  }): Promise<SynthesizedStream>;
+  uploadModel?(provider: VoiceProviderConfig, input: VoiceModelUploadInput): Promise<VoiceModelDescriptor>;
+  importModelFromUrl?(provider: VoiceProviderConfig, input: VoiceModelImportUrlInput): Promise<VoiceModelDescriptor>;
+  updateModel?(provider: VoiceProviderConfig, modelId: string, patch: VoiceModelUpdateInput): Promise<VoiceModelDescriptor>;
+  deleteModel?(provider: VoiceProviderConfig, modelId: string): Promise<void>;
 }
 
 // ── その他 ──────────────────────────────────────────────────

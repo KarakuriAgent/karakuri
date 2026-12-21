@@ -1,0 +1,13 @@
+{
+  "name": "@karakuri/voice-chibi",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@karakuri/core": "workspace:*",
+    "chibi-runtime": "0.4.0"
+  }
+}

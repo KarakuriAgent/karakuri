@@ -24,4 +24,5 @@ export * from "./toolLogin";
 export * from "./attached";
 export * from "./messages";
 export * from "./time";
+export * from "./voice";
 export * from "./workspace";

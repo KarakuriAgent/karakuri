@@ -1,12 +1,12 @@
 // karakuri の HTTP API。Web とアプリで共有する。通信と認証は ports から受け取る
-import type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceClientEvent, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
+import type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 import type { AuthPort, HttpPort } from "./ports";
 import { parseSSE } from "./sse";
 
 export { DEFAULT_MAX_TURNS, MAIN_GROUP_ID } from "@karakuri/core/types";
 export type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone };
-export type { AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceClientEvent, VoiceServerEvent, VoiceSettings, VoiceStatus };
+export type { AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -197,9 +197,69 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     deleteToken: (id: string) => json<void>("DELETE", `/v1/tokens/${enc(id)}`),
 
     voiceStatus: () => json<VoiceStatus>("GET", "/v1/voice/status"),
+    updateVoiceConfig: (b: { enabled?: boolean; asr?: VoiceSettings["asr"]; tts?: VoiceSettings["tts"] }) =>
+      json<VoiceSettings>("PUT", "/v1/voice/config", b),
+    voiceProviders: () => json<VoiceProviderStatus[]>("GET", "/v1/voice/providers"),
+    createVoiceProvider: (b: VoiceProviderConfig) => json<VoiceProviderConfig>("POST", "/v1/voice/providers", b),
+    updateVoiceProvider: (
+      id: string,
+      b: { name?: string; baseUrl?: string; defaultQuant?: "int8" | "int4"; yomiModelId?: string | null },
+    ) => json<VoiceProviderConfig>("PUT", `/v1/voice/providers/${enc(id)}`, b),
+    deleteVoiceProvider: (id: string, force = false) =>
+      json<void>("DELETE", `/v1/voice/providers/${enc(id)}${force ? "?force=true" : ""}`),
+    probeVoiceProvider: (id: string) => json<VoiceProviderStatus>("POST", `/v1/voice/providers/${enc(id)}/probe`),
+    probeVoiceProviderConfig: (b: Partial<VoiceProviderConfig> & { kind: VoiceProviderKind }) =>
+      json<VoiceProviderStatus>("POST", "/v1/voice/providers/probe", b),
+    voiceModels: (q?: { task?: VoiceModelTask; providerId?: string }) => {
+      const qs = new URLSearchParams();
+      if (q?.task) qs.set("task", q.task);
+      if (q?.providerId) qs.set("providerId", q.providerId);
+      const suffix = qs.size ? `?${qs}` : "";
+      return json<VoiceModelDescriptor[]>("GET", `/v1/voice/models${suffix}`);
+    },
+    /** アプリは expo-file-system の File（Blob として振る舞う）を渡す */
+    uploadVoiceModel: (
+      providerId: string,
+      b: {
+        file: Blob;
+        filename?: string;
+        id?: string;
+        name?: string;
+        task?: "tts" | "yomi" | "asr";
+        voices?: string[];
+        yomiModelId?: string;
+      },
+    ) => {
+      const form = new FormData();
+      if (b.filename) form.set("file", b.file, b.filename);
+      else form.set("file", b.file);
+      if (b.id?.trim()) form.set("id", b.id.trim());
+      if (b.name?.trim()) form.set("name", b.name.trim());
+      if (b.task) form.set("task", b.task);
+      if (b.voices?.length) form.set("voices", JSON.stringify(b.voices));
+      if (b.yomiModelId?.trim()) form.set("yomiModelId", b.yomiModelId.trim());
+      return json<VoiceModelDescriptor>("POST", `/v1/voice/providers/${enc(providerId)}/models/upload`, form);
+    },
+    importVoiceModelFromUrl: (
+      providerId: string,
+      b: { url: string; id?: string; name: string; task?: "tts" | "yomi" | "asr"; voices?: string[]; yomiModelId?: string },
+    ) => json<VoiceModelDescriptor>("POST", `/v1/voice/providers/${enc(providerId)}/models/import-url`, b),
+    updateVoiceModel: (
+      providerId: string,
+      modelId: string,
+      b: { name?: string; voices?: string[]; yomiModelId?: string | null },
+    ) => json<VoiceModelDescriptor>("PATCH", `/v1/voice/providers/${enc(providerId)}/models/${enc(modelId)}`, b),
+    deleteVoiceModel: (providerId: string, modelId: string) =>
+      json<void>("DELETE", `/v1/voice/providers/${enc(providerId)}/models/${enc(modelId)}`),
     testVoice: (baseUrl?: string) => json<VoiceStatus>("POST", "/v1/voice/test", baseUrl ? { baseUrl } : {}),
-    previewVoiceTts: async (b: { text: string; agentId?: string; baseUrl?: string; tts?: AgentVoiceConfig }) =>
-      (await raw("POST", "/v1/voice/tts", { ...b, responseFormat: "wav" })).blob(),
+    previewVoiceTts: async (b: {
+      text: string;
+      agentId?: string;
+      providerId?: string;
+      modelId?: string;
+      baseUrl?: string;
+      tts?: AgentVoiceConfig;
+    }) => (await raw("POST", "/v1/voice/tts", { ...b, responseFormat: "wav" })).blob(),
 
     catalogProviders: () => json<CatalogProvider[]>("GET", "/v1/catalog/providers"),
 

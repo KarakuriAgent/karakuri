@@ -4,6 +4,7 @@ packages:
   - '!apps/karakuri-voice-assistant-mobile'
 minimumReleaseAgeExclude:
   - '@hono/node-server@2.1.13'
+  - chibi-runtime@0.4.0
   - lucide-react@1.92.0
   - '@types/react@19.3.4'
   - vite@8.4.4

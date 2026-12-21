@@ -21,7 +21,7 @@ const TABS: { id: Exclude<SettingsTab, "plugin">; label: string; icon: typeof Bo
   { id: "general", label: "一般", icon: SlidersHorizontal, desc: "タイムゾーン・通知・アカウント" },
   { id: "providers", label: "プロバイダー", icon: Plug, desc: "LLM の接続先と API キー" },
   { id: "models", label: "モデル", icon: Boxes, desc: "利用するモデルの登録" },
-  { id: "voice", label: "音声", icon: Mic, desc: "リアルタイム音声通話と speech.cpp の連携設定" },
+  { id: "voice", label: "音声", icon: Mic, desc: "音声プロバイダー・モデル・リアルタイム音声通話の設定" },
   { id: "tools", label: "道具", icon: Wrench, desc: "Bot に使わせる道具の登録" },
   { id: "skills", label: "スキル", icon: BookOpen, desc: "Bot に持たせる手順書" },
   { id: "agents", label: "エージェント", icon: Bot, desc: "システムプロンプトやモデルの組み合わせ" },
@@ -63,7 +63,7 @@ export function SettingsPage({ tab, pluginId }: { tab: SettingsTab; pluginId?: s
               )}
             >
               <t.icon className="size-4" /> {t.label}
-              {t.id === "voice" && voiceProblem && <span className="size-2 rounded-full bg-amber-500" role="img" aria-label="speech.cpp に接続できません" />}
+              {t.id === "voice" && voiceProblem && <span className="size-2 rounded-full bg-amber-500" role="img" aria-label="音声プロバイダーに接続できません" />}
               {t.id === "tools" && loginNeeded && <span className="size-2 rounded-full bg-amber-500" role="img" aria-label="ログインが必要なものがあります" />}
               {t.id === "plugins" && pluginProblem && <span className="size-2 rounded-full bg-amber-500" role="img" aria-label="エラーのあるプラグインがあります" />}
             </button>

@@ -265,12 +265,89 @@ export interface BotGroup {
 /** 最初からあり、削除できないグループ */
 export const MAIN_GROUP_ID = "main";
 
-export interface VoiceSettings {
-  enabled: boolean;
+export type VoiceProviderKind = "speech.cpp" | "chibi";
+
+export interface SpeechCppVoiceProviderConfig {
+  id: string;
+  name: string;
   kind: "speech.cpp";
   /** 既定は "http://127.0.0.1:8080" */
   baseUrl: string;
+  autoSeeded?: boolean;
+}
+
+export interface ChibiVoiceProviderConfig {
+  id: string;
+  name: string;
+  kind: "chibi";
+  /** 公式プリセットの既定量子化（既定 "int8"） */
+  defaultQuant?: "int8" | "int4";
+  /** 共有する chibi-yomi モデル ID（省略時は公式標準の chibi-yomi） */
+  yomiModelId?: string;
+  autoSeeded?: boolean;
+}
+
+export type VoiceProviderConfig = SpeechCppVoiceProviderConfig | ChibiVoiceProviderConfig;
+
+export type VoiceModelTask = "asr" | "vad" | "tts" | "yomi";
+
+export interface VoiceModelDescriptor {
+  /** 内部一意 ID（`${providerId}/${modelId}`） */
+  id: string;
+  providerId: string;
+  modelId: string;
+  name: string;
+  task: VoiceModelTask;
+  source: "remote" | "builtin" | "uploaded" | "url" | "local";
+  sampleRate?: number;
+  architecture?: string;
+  version?: string;
+  /** TTS の話者一覧（または ASR の focusVoice 候補） */
+  voices?: string[];
+  /** 対応オプション名（"voice_caption", "speed", "transcript_mode", "keywords" 等） */
+  options?: string[];
+  fileSizeBytes?: number;
+  sha256?: string;
+  sourceUrl?: string;
+  yomiModelId?: string;
+  createdAt?: string;
+}
+
+export interface VoiceCapabilities {
+  serverVad: boolean;
+  transcriptMode: boolean;
+  focusVoice: boolean;
+  voiceCaption: boolean;
+  instructions: boolean;
+  speed: boolean;
+  keywords: boolean;
+  /** 選択中の TTS モデルが Irodori-TTS v5 の表現タグ（`[...]`・`<soft>` 等）に対応しているか */
+  irodoriV5Tags?: boolean;
+}
+
+export interface VoiceProviderStatus {
+  provider: VoiceProviderConfig;
+  connected: boolean;
+  models: VoiceModelDescriptor[];
+  capabilities: VoiceCapabilities;
+  error?: string;
+}
+
+export interface VoiceSettings {
+  enabled: boolean;
+  /** 登録済みの音声プロバイダー一覧 */
+  providers?: VoiceProviderConfig[];
+  /** 旧形式互換（単一 speech.cpp 指定）。読み込み時は providers に正規化される */
+  kind?: "speech.cpp";
+  /** 旧形式互換（既定は "http://127.0.0.1:8080"） */
+  baseUrl?: string;
   asr: {
+    /** 音声認識に使う音声プロバイダー ID */
+    providerId?: string;
+    /** 音声認識モデル ID（省略時はプロバイダー既定の ASR モデル） */
+    modelId?: string;
+    /** ASR サーバー側の VAD（speech.cpp の silero-vad 等）を使うか。既定 true */
+    vadEnabled?: boolean;
     /** 発話終わりとみなす無音時間（ms）。既定 500 */
     silenceDurationMs?: number;
     /** VAD の発話判定しきい値（0〜1）。既定 0.5 */
@@ -285,7 +362,11 @@ export interface VoiceSettings {
     customKeywords?: string[];
   };
   tts: {
-    /** speech.cpp の声の名前（--add-voice の名前、話者名、または "none"） */
+    /** 音声合成に使う音声プロバイダー ID */
+    providerId?: string;
+    /** 音声合成モデル ID（省略時はプロバイダー既定の TTS モデル） */
+    modelId?: string;
+    /** 声の名前（--add-voice の名前、話者名、または "none"） */
     voice: string;
     /** Irodori v5 等の声質指定 */
     voiceCaption?: string;
@@ -297,6 +378,8 @@ export interface VoiceSettings {
 }
 
 export interface AgentVoiceConfig {
+  providerId?: string;
+  modelId?: string;
   voice?: string;
   voiceCaption?: string;
   instructions?: string;
@@ -321,26 +404,25 @@ export interface VoiceModelSummary {
 
 export interface VoiceStatus {
   enabled: boolean;
+  /** 通話に使える状態か（ASR・TTS ともに接続済み） */
   connected: boolean;
-  kind: "speech.cpp";
+  /** 互換用（ASR または先頭 speech.cpp の種別） */
+  kind: VoiceProviderKind;
+  /** 互換用（ASR または先頭 speech.cpp の URL） */
   baseUrl: string;
+  asrConnected?: boolean;
+  ttsConnected?: boolean;
+  asrProviderId?: string;
+  ttsProviderId?: string;
   models?: {
     tts?: VoiceModelSummary;
     asr?: VoiceModelSummary;
     vad?: VoiceModelSummary;
   };
   voices: string[];
-  capabilities: {
-    serverVad: boolean;
-    transcriptMode: boolean;
-    focusVoice: boolean;
-    voiceCaption: boolean;
-    instructions: boolean;
-    speed: boolean;
-    keywords: boolean;
-    /** 選択中の TTS モデルが Irodori-TTS v5 の表現タグ（`[...]`・`<soft>` 等）に対応しているか */
-    irodoriV5Tags?: boolean;
-  };
+  capabilities: VoiceCapabilities;
+  providers?: VoiceProviderStatus[];
+  availableModels?: VoiceModelDescriptor[];
   error?: string;
 }
 

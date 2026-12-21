@@ -104,8 +104,97 @@ export const agentSkillsSchema = z.object({ skills: skillNames });
 export const skillCreateSchema = z.object({ name: z.string().min(1), content: z.string() });
 export const skillUpdateSchema = z.object({ content: z.string(), revision: z.string().optional() });
 
+const voiceModelIdSchema = z.string().trim().min(1).max(200);
+export const voiceCustomModelIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "モデル ID は小文字英数字と . _ - のみ使えます");
+
+export const speechCppVoiceProviderSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(100),
+  kind: z.literal("speech.cpp"),
+  baseUrl: z.url({ protocol: /^https?$/ }),
+  autoSeeded: z.boolean().optional(),
+});
+
+export const chibiVoiceProviderSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(100),
+  kind: z.literal("chibi"),
+  defaultQuant: z.enum(["int8", "int4"]).optional(),
+  yomiModelId: voiceModelIdSchema.optional(),
+  autoSeeded: z.boolean().optional(),
+});
+
+export const voiceProviderConfigSchema = z.discriminatedUnion("kind", [
+  speechCppVoiceProviderSchema,
+  chibiVoiceProviderSchema,
+]);
+
+export const voiceProviderUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  baseUrl: z.url({ protocol: /^https?$/ }).optional(),
+  defaultQuant: z.enum(["int8", "int4"]).optional(),
+  yomiModelId: voiceModelIdSchema.nullable().optional(),
+});
+
+export const voiceProviderProbeSchema = z.discriminatedUnion("kind", [
+  z.object({
+    id: id.optional(),
+    name: z.string().trim().min(1).max(100).optional(),
+    kind: z.literal("speech.cpp"),
+    baseUrl: z.url({ protocol: /^https?$/ }),
+  }),
+  z.object({
+    id: id.optional(),
+    name: z.string().trim().min(1).max(100).optional(),
+    kind: z.literal("chibi"),
+    defaultQuant: z.enum(["int8", "int4"]).optional(),
+    yomiModelId: voiceModelIdSchema.optional(),
+  }),
+]);
+
+export const voiceModelImportUrlSchema = z.object({
+  url: z.url({ protocol: /^https?$/ }),
+  id: voiceCustomModelIdSchema.optional(),
+  name: z.string().trim().min(1).max(120),
+  task: z.enum(["tts", "yomi", "asr"]).default("tts"),
+  voices: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
+  yomiModelId: voiceModelIdSchema.optional(),
+});
+
+export const voiceModelUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  voices: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
+  yomiModelId: voiceModelIdSchema.nullable().optional(),
+});
+
 export const agentVoiceSchema = z.object({
+  providerId: id.optional(),
+  modelId: voiceModelIdSchema.optional(),
   voice: z.string().trim().min(1).max(200).optional(),
+  voiceCaption: z.string().trim().max(500).optional(),
+  instructions: z.string().trim().max(500).optional(),
+  speed: z.number().min(0.25).max(4).optional(),
+});
+
+export const voiceAsrConfigSchema = z.object({
+  providerId: id.optional(),
+  modelId: voiceModelIdSchema.optional(),
+  vadEnabled: z.boolean().optional(),
+  silenceDurationMs: z.number().int().min(200).max(5000).optional(),
+  threshold: z.number().min(0.05).max(0.95).optional(),
+  transcriptMode: z.enum(["verbatim", "intended"]).optional(),
+  focusVoice: z.string().trim().max(200).optional(),
+  autoBotKeywords: z.boolean().optional(),
+  customKeywords: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+});
+
+export const voiceTtsConfigSchema = z.object({
+  providerId: id.optional(),
+  modelId: voiceModelIdSchema.optional(),
+  voice: z.string().trim().min(1).max(200).default("none"),
   voiceCaption: z.string().trim().max(500).optional(),
   instructions: z.string().trim().max(500).optional(),
   speed: z.number().min(0.25).max(4).optional(),
@@ -113,26 +202,17 @@ export const agentVoiceSchema = z.object({
 
 export const voiceSettingsSchema = z.object({
   enabled: z.boolean(),
-  kind: z.literal("speech.cpp").default("speech.cpp"),
-  baseUrl: z.url({ protocol: /^https?$/ }),
-  asr: z
-    .object({
-      silenceDurationMs: z.number().int().min(200).max(5000).optional(),
-      threshold: z.number().min(0.05).max(0.95).optional(),
-      transcriptMode: z.enum(["verbatim", "intended"]).optional(),
-      focusVoice: z.string().trim().max(200).optional(),
-      autoBotKeywords: z.boolean().optional(),
-      customKeywords: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
-    })
-    .default({}),
-  tts: z
-    .object({
-      voice: z.string().trim().min(1).max(200).default("none"),
-      voiceCaption: z.string().trim().max(500).optional(),
-      instructions: z.string().trim().max(500).optional(),
-      speed: z.number().min(0.25).max(4).optional(),
-    })
-    .default({ voice: "none" }),
+  providers: z.array(voiceProviderConfigSchema).max(32).optional(),
+  kind: z.literal("speech.cpp").optional(),
+  baseUrl: z.url({ protocol: /^https?$/ }).optional(),
+  asr: voiceAsrConfigSchema.default({}),
+  tts: voiceTtsConfigSchema.default({ voice: "none" }),
+});
+
+export const voiceConfigPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  asr: voiceAsrConfigSchema.optional(),
+  tts: voiceTtsConfigSchema.optional(),
 });
 
 export const apiTokenCreateSchema = z.object({
@@ -141,6 +221,8 @@ export const apiTokenCreateSchema = z.object({
 
 export const voiceTestSchema = z.object({
   baseUrl: z.url({ protocol: /^https?$/ }).optional(),
+  providerId: id.optional(),
+  modelId: voiceModelIdSchema.optional(),
   tts: agentVoiceSchema.optional(),
   text: z.string().trim().min(1).max(500).optional(),
 });
@@ -148,6 +230,8 @@ export const voiceTestSchema = z.object({
 export const voiceTtsSchema = z.object({
   text: z.string().trim().min(1).max(4000),
   agentId: id.optional(),
+  providerId: id.optional(),
+  modelId: voiceModelIdSchema.optional(),
   baseUrl: z.url({ protocol: /^https?$/ }).optional(),
   tts: agentVoiceSchema.optional(),
   responseFormat: z.enum(["wav", "pcm"]).default("wav"),
