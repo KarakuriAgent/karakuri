@@ -51,7 +51,7 @@ export interface VoiceSettings {
     threshold?: number;
     /** Haas v1.5 対応時のみ: verbatim（そのまま） / intended（フィラー・言い直し整形） */
     transcriptMode?: "verbatim" | "intended";
-    /** Haas v1.5 の Focus mode で追う声紋名（--add-voice で登録したもの） */
+    /** Haas v1.5 の Focus mode で追う声の名前（画面から登録した声の id か、--add-voice で直接付けた名前。12 章） */
     focusVoice?: string;
     /** 登録済み Bot の名前を自動で認識のカスタム語彙（keywords）に渡すか。既定 true */
     autoBotKeywords?: boolean;
@@ -364,7 +364,7 @@ type VoiceServerEvent =
 
 | メソッド | パス | 説明 |
 |---|---|---|
-| PUT | `/v1/voice/config` | `enabled` および `asr` / `tts` のプロバイダー・モデル割り当てを更新 |
+| PUT | `/v1/voice/config` | `enabled` および `asr` / `tts` を更新（省略した項目は今のまま、`null` の項目は設定を外す） |
 | GET | `/v1/voice/providers` | 登録済み音声プロバイダー一覧と各接続・モデル状態 |
 | POST | `/v1/voice/providers` | 音声プロバイダーを追加（`speech.cpp` / `chibi`） |
 | PUT | `/v1/voice/providers/:id` | 音声プロバイダー設定を更新 |
@@ -375,6 +375,34 @@ type VoiceServerEvent =
 | POST | `/v1/voice/providers/:id/models/upload` | `multipart/form-data` で FT `.gguf` モデルをアップロード（上限 100 MB、話者自動抽出） |
 | POST | `/v1/voice/providers/:id/models/import-url` | 外部 URL から `.gguf` モデルを取得して登録 |
 | PATCH | `/v1/voice/providers/:id/models/:modelId` | カスタムモデルの名前・話者・`yomiModelId` を更新 |
-| DELETE | `/v1/voice/providers/:id/models/:modelId` | カスタムモデル（`.gguf` ファイルと Worker キャッシュ）を削除 |
+| DELETE | `/v1/voice/providers/:id/models/:modelId` | カスタムモデル（`.gguf` ファイルと Worker キャッシュ）を削除（使用中は `409`、`?force=true` で参照解除） |
+
+`providers` を知らない古いアプリが `PUT /v1/settings` で旧形式を保存しても、登録済みのプロバイダーと割り当ては残し、`baseUrl` は認識に使っている `speech.cpp` に反映する。`speech.cpp` は各タスクのモデルを 1 つしか持たないので、モデル名はリクエストに付けない。
 
 Bot ごとの声設定（`AgentProfile.voice`）でも `providerId` / `modelId` の上書きに対応し、Web（`apps/web`）とモバイル（`apps/mobile`）の両方で、音声プロバイダーの登録・編集・FT `.gguf` アップロードは「プロバイダー」タブ、ASR / TTS の割り当てや試聴は「音声」タブ、個別の上書きはエージェント編集画面から操作できる。
+
+## 12. Focus mode の声の登録
+
+設定の「音声」タブで、録音するかファイルを選んで、通話で追う声を登録できる（Web・モバイル共通）。
+
+`speech.cpp` は、認識モデルが追う声を**起動時の `--add-voice` でしか受け取らない**（リクエストに音声を添える口も、動いている間に足す口もない）。そのため、音声は karakuri が持ち、`speech.cpp` の起動時にまとめて渡す。
+
+1. 画面が音声をモノラル・16 bit の WAV に変換して送る。karakuri は `<KARAKURI_DATA_DIR>/focus-voices/`（既定 `~/.karakuri/focus-voices/`）に `<id>.wav` と一覧の `voices.json` を置く。リポジトリの外なのでコミットされず、エージェントのコマンドからも隠す
+2. [scripts/speech-serve.sh](../scripts/speech-serve.sh) が、置いてある WAV をすべて `--add-voice <id>=<ファイル>` にして `speech serve` を起動する
+3. 通話では、選んだ声の id を `/v1/audio/transcriptions` の `voice` に入れて確定文を取り直す。途中の字幕と VAD（割り込みの判定）は、Realtime に声の指定がないので全員の声に反応する
+
+- 読めない WAV や長さの外れた WAV が 1 つでもあると `speech.cpp` が起動しなくなるので、保存する前に形式・長さ（0.5〜60 秒）・無音でないことを確かめる
+- 登録と削除は `speech.cpp` を再起動するまで効かない。`/v1/models` の `voice` の選択肢と見比べて、ずれている間は画面に「再起動待ち」と出す。通話中は再起動できない
+- まだ読み込まれていない声を選んでいても通話はでき、声の指定なしで聞き取る
+
+### 準備（macOS の launchd）
+
+`speech.cpp` のジョブの `ProgramArguments` の先頭に、`/bin/bash` と `scripts/speech-serve.sh` の絶対パスを足す（元のコマンドと引数はそのまま後ろに続ける）。画面から再起動できるようにするには、karakuri の `.env` に `KARAKURI_SPEECH_LAUNCHD_LABEL=<ジョブの Label>` を入れる。
+
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET | `/v1/voice/focus-voices` | 登録した声と、`speech.cpp` に反映済みか |
+| POST | `/v1/voice/focus-voices` | `multipart/form-data`（`name` と WAV の `file`）で登録 |
+| GET | `/v1/voice/focus-voices/:id/audio` | 登録した WAV |
+| DELETE | `/v1/voice/focus-voices/:id` | 削除（選んでいた声なら、選択も外す） |
+| POST | `/v1/voice/focus-voices/restart` | `speech.cpp` を再起動し、声が読み込まれるまで待つ |

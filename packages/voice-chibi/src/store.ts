@@ -1,7 +1,7 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { conflict, invalid, notFound, type VoiceModelDescriptor } from "@karakuri/core";
-import { assertValidGguf, MAX_GGUF_BYTES, normalizeCustomModelId, sha256Hex } from "./gguf.js";
+import { assertValidGguf, customModelIdFor, MAX_GGUF_BYTES, normalizeCustomModelId, sha256Hex } from "./gguf.js";
 
 export interface CustomChibiModelRecord {
   modelId: string;
@@ -166,18 +166,20 @@ export class ChibiModelStore {
     yomiModelId?: string;
   }): CustomChibiModelRecord {
     assertValidGguf(input.bytes, input.filename);
-    const modelId = normalizeCustomModelId(input.id, input.name || input.filename);
+    const sha256 = sha256Hex(input.bytes);
+    const modelId = customModelIdFor(input.id, input.name, input.filename, sha256);
     if (RESERVED_IDS.has(modelId)) {
       throw conflict(`モデル ID "${modelId}" は公式プリセットで予約されています`);
     }
-    const doc = this.readManifest();
-    if (doc.models.some((m) => m.modelId === modelId)) {
+    const storedFilename = `${modelId}.gguf`;
+    const filePath = this.customFilePath(storedFilename);
+    // 手で置いたファイルは manifest にないので、実際の一覧とファイルの両方で確かめる
+    if (this.getCustomRecord(modelId) || existsSync(filePath)) {
       throw conflict(`カスタムモデル "${modelId}" はすでに存在します`);
     }
-
-    const storedFilename = `${modelId}.gguf`;
+    // ファイルを手で消したモデルの記録は、ここで片付ける
+    const kept = this.readManifest().models.filter((m) => existsSync(join(this.customDir, basename(m.filename))));
     this.ensureDirs();
-    const filePath = this.customFilePath(storedFilename);
     const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
     writeFileSync(tmp, input.bytes, { mode: 0o600 });
     renameSync(tmp, filePath);
@@ -193,11 +195,11 @@ export class ChibiModelStore {
       ...(input.sampleRate ? { sampleRate: input.sampleRate } : {}),
       ...(input.yomiModelId?.trim() ? { yomiModelId: input.yomiModelId.trim() } : {}),
       fileSizeBytes: input.bytes.byteLength,
-      sha256: sha256Hex(input.bytes),
+      sha256,
       createdAt: new Date().toISOString(),
     };
 
-    this.writeManifest({ version: 1, models: [...doc.models, record] });
+    this.writeManifest({ version: 1, models: [...kept, record] });
     return record;
   }
 

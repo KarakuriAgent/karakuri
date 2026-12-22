@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Download, Mic, Pencil, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
-import { formatVoiceBytes } from "@karakuri/client";
+import { deleteUnlessUsed, formatVoiceBytes } from "@karakuri/client";
 import { api, type VoiceProviderConfig, type VoiceProviderStatus } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Badge, Button, Card, Field, Input, Modal, Select } from "../components/ui";
@@ -48,7 +48,7 @@ export function VoiceProvidersSection() {
   const removeProvider = async (ps: VoiceProviderStatus) => {
     if (!confirm(`音声プロバイダー「${ps.provider.name}」を削除しますか？`)) return;
     try {
-      await api.deleteVoiceProvider(ps.provider.id, true);
+      if (!(await deleteUnlessUsed((force) => api.deleteVoiceProvider(ps.provider.id, force), confirm))) return;
       await refreshAll();
       toast(`「${ps.provider.name}」を削除しました`, "success");
     } catch (e) {
@@ -74,7 +74,6 @@ export function VoiceProvidersSection() {
       setUploadName("");
       setUploadId("");
       setUploadVoices("");
-      if (fileInputRef.current) fileInputRef.current.value = "";
       await refreshAll();
       toast(`FT モデル「${created.name}」を登録しました（話者: ${created.voices?.join(", ") || "既定"}）`, "success");
     } catch (e) {
@@ -109,7 +108,7 @@ export function VoiceProvidersSection() {
   const deleteCustomModel = async (providerId: string, modelId: string, label: string) => {
     if (!confirm(`カスタムモデル「${label}」を削除しますか？\nアップロードされた .gguf ファイルも消去されます。`)) return;
     try {
-      await api.deleteVoiceModel(providerId, modelId);
+      if (!(await deleteUnlessUsed((force) => api.deleteVoiceModel(providerId, modelId, force), confirm))) return;
       await refreshAll();
       toast(`「${label}」を削除しました`, "success");
     } catch (e) {
@@ -249,6 +248,8 @@ export function VoiceProvidersSection() {
                     className="hidden"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
+                      // 失敗した後に、同じファイルをもう一度選べるようにする
+                      e.target.value = "";
                       if (file) void uploadGguf(p.id, file);
                     }}
                   />

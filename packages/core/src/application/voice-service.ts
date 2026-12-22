@@ -15,6 +15,8 @@ import type {
   VoiceProviderKind,
   VoiceProviderStatus,
   VoiceServerEvent,
+  ClearablePatch,
+  VoiceConfigPatch,
   VoiceSettings,
   VoiceGuideKind,
   VoiceStatus,
@@ -160,6 +162,15 @@ export function speechBackendToAdapter(speech: SpeechBackend): VoiceProviderAdap
       });
     },
   };
+}
+
+function applyPatch<T extends object>(current: T, patch: ClearablePatch<T> | undefined): T {
+  const next: Record<string, unknown> = { ...(current as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(patch ?? {})) {
+    if (v === null) delete next[k];
+    else if (v !== undefined) next[k] = v;
+  }
+  return next as T;
 }
 
 function descriptorToSummary(m?: VoiceModelDescriptor): VoiceModelSummary | undefined {
@@ -504,6 +515,10 @@ export class VoiceSessionService {
     }
   }
 
+  private canTranscribe(provider: VoiceProviderConfig): boolean {
+    return Boolean(this.adapters.get(provider.kind)?.openTranscription);
+  }
+
   private hasChibiAdapter(): boolean {
     return this.adapters.has("chibi");
   }
@@ -658,14 +673,15 @@ export class VoiceSessionService {
         ...(usedInRoles.length > 0 ? [`役割設定（${usedInRoles.join("・")}）`] : []),
         ...(usedByAgents.length > 0 ? [`エージェント（${usedByAgents.map((a) => a.name).join("・")}）`] : []),
       ];
-      throw conflict(`この音声プロバイダーは ${reasons.join(" と ")} で使用中です。先に割り当てを変更するか force=true で削除してください`);
+      throw conflict(`この音声プロバイダーは ${reasons.join(" と ")} で使用中です`);
     }
 
     const providers = existing.filter((p) => p.id !== id);
+    if (providers.length === 0) throw invalid("最後の音声プロバイダーは削除できません");
     const fallbackAsr = providers.find((p) => p.kind === "speech.cpp")?.id ?? providers[0]?.id;
     const fallbackTts = providers[0]?.id;
     const nextAsr = voice.asr.providerId === id ? { ...voice.asr, providerId: fallbackAsr, modelId: undefined } : voice.asr;
-    const nextTts = voice.tts.providerId === id ? { ...voice.tts, providerId: fallbackTts, modelId: undefined } : voice.tts;
+    const nextTts = voice.tts.providerId === id ? { ...voice.tts, providerId: fallbackTts, modelId: undefined, voice: "none" } : voice.tts;
     await this.saveVoiceSettings({
       ...voice,
       providers,
@@ -675,7 +691,8 @@ export class VoiceSessionService {
     if (usedByAgents.length > 0) {
       for (const a of usedByAgents) {
         if (!a.voice) continue;
-        const { providerId: _p, modelId: _m, ...restVoice } = a.voice;
+        // 声の名前はプロバイダーごとに違うので、一緒に外す
+        const { providerId: _p, modelId: _m, voice: _v, ...restVoice } = a.voice;
         await this.d.stores.agents.upsert({ ...a, voice: Object.keys(restVoice).length > 0 ? restVoice : undefined });
       }
     }
@@ -731,22 +748,54 @@ export class VoiceSessionService {
     return adapter.updateModel(provider, modelId, patch);
   }
 
-  async deleteProviderModel(providerId: string, modelId: string): Promise<void> {
+  /** 使用中なら断る。force なら、割り当てを外して削除する */
+  async deleteProviderModel(providerId: string, modelId: string, opts?: { force?: boolean }): Promise<void> {
     const voice = await this.loadVoiceSettings();
-    const provider = (voice.providers ?? []).find((p) => p.id === providerId);
+    const providers = voice.providers ?? [];
+    const provider = providers.find((p) => p.id === providerId);
     if (!provider) throw notFound("voice_provider", providerId);
     const adapter = this.getAdapter(provider.kind);
     if (!adapter.deleteModel) {
       throw invalid(`音声プロバイダー "${provider.name}" (${provider.kind}) はカスタムモデルの削除に対応していません`);
     }
+
+    // カスタムモデルの置き場所は、同じ種類のプロバイダーで共通
+    const sharing = new Set(providers.filter((p) => p.kind === provider.kind).map((p) => p.id));
+    const uses = (r: { providerId?: string; modelId?: string }, fallback?: string) =>
+      r.modelId === modelId && sharing.has(r.providerId ?? fallback ?? "");
+    const asrUses = uses(voice.asr);
+    const ttsUses = uses(voice.tts);
+    const agents = (await this.d.stores.agents.list()).filter((a) => a.voice && uses(a.voice, voice.tts.providerId));
+    const yomiProviders = providers.filter((p) => p.kind === "chibi" && p.yomiModelId === modelId);
+    const yomiModels = (await this.probeOne(provider)).models.filter((m) => m.yomiModelId === modelId && m.modelId !== modelId);
+    const users = [
+      ...(asrUses || ttsUses ? [`役割設定（${[asrUses && "ASR", ttsUses && "TTS"].filter(Boolean).join("・")}）`] : []),
+      ...(agents.length ? [`エージェント（${agents.map((a) => a.name).join("・")}）`] : []),
+      ...(yomiProviders.length || yomiModels.length ? [`読み辞書（${[...yomiProviders, ...yomiModels].map((x) => x.name).join("・")}）`] : []),
+    ];
+    if (users.length && !opts?.force) throw conflict(`このモデルは ${users.join(" と ")} で使用中です`);
+
     await adapter.deleteModel(provider, modelId);
+    if (!users.length) return;
+    for (const m of yomiModels) await adapter.updateModel?.(provider, m.modelId, { yomiModelId: null });
+    await this.saveVoiceSettings({
+      ...voice,
+      providers: providers.map((p) => {
+        if (p.kind !== "chibi" || p.yomiModelId !== modelId) return p;
+        const { yomiModelId: _y, ...rest } = p;
+        return rest;
+      }),
+      asr: asrUses ? { ...voice.asr, modelId: undefined } : voice.asr,
+      tts: ttsUses ? { ...voice.tts, modelId: undefined, voice: "none" } : voice.tts,
+    });
+    for (const a of agents) {
+      const { modelId: _m, voice: _v, ...rest } = a.voice!;
+      await this.d.stores.agents.upsert({ ...a, voice: Object.keys(rest).length > 0 ? rest : undefined });
+    }
   }
 
-  async updateConfig(patch: {
-    enabled?: boolean;
-    asr?: VoiceSettings["asr"];
-    tts?: VoiceSettings["tts"];
-  }): Promise<VoiceSettings> {
+  /** 省略した項目は今のまま、null の項目は設定を外す */
+  async updateConfig(patch: VoiceConfigPatch): Promise<VoiceSettings> {
     const voice = await this.loadVoiceSettings();
     const providers = voice.providers ?? [];
     if (patch.asr?.providerId && !providers.some((p) => p.id === patch.asr!.providerId)) {
@@ -758,8 +807,8 @@ export class VoiceSessionService {
     const next: VoiceSettings = {
       ...voice,
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-      asr: patch.asr ? { ...voice.asr, ...patch.asr } : voice.asr,
-      tts: patch.tts ? { ...voice.tts, ...patch.tts } : voice.tts,
+      asr: applyPatch(voice.asr, patch.asr),
+      tts: { ...applyPatch(voice.tts, patch.tts), voice: patch.tts?.voice === null ? "none" : (patch.tts?.voice ?? voice.tts.voice) },
     };
     return this.saveVoiceSettings(next);
   }
@@ -802,7 +851,7 @@ export class VoiceSessionService {
 
     const asrStatus =
       providerStatuses.find((s) => s.provider.id === voice.asr.providerId) ??
-      providerStatuses.find((s) => s.models.some((m) => m.task === "asr")) ??
+      providerStatuses.find((s) => this.canTranscribe(s.provider) && s.models.some((m) => m.task === "asr")) ??
       providerStatuses[0];
     const ttsStatus =
       providerStatuses.find((s) => s.provider.id === voice.tts.providerId) ??
@@ -813,7 +862,8 @@ export class VoiceSessionService {
     const vadModel = asrStatus ? pickRoleModel(asrStatus.models, "vad") : undefined;
     const ttsModel = ttsStatus ? pickRoleModel(ttsStatus.models, "tts", voice.tts.modelId) : undefined;
 
-    const asrConnected = Boolean(asrStatus?.connected && asrModel);
+    const asrSupported = Boolean(asrStatus && this.canTranscribe(asrStatus.provider));
+    const asrConnected = Boolean(asrStatus?.connected && asrModel && asrSupported);
     const ttsConnected = Boolean(ttsStatus?.connected && ttsModel);
     const connected = asrConnected && ttsConnected;
 
@@ -832,7 +882,8 @@ export class VoiceSessionService {
 
     const errors: string[] = [];
     if (!asrConnected) {
-      errors.push(asrStatus?.error ? `ASR: ${asrStatus.error}` : "音声認識（ASR）モデルが利用できません");
+      if (asrStatus && !asrSupported) errors.push(`ASR: "${asrStatus.provider.name}" はリアルタイム音声認識に対応していません`);
+      else errors.push(asrStatus?.error ? `ASR: ${asrStatus.error}` : "音声認識（ASR）モデルが利用できません");
     }
     if (!ttsConnected) {
       errors.push(ttsStatus?.error ? `TTS: ${ttsStatus.error}` : "音声合成（TTS）モデルが利用できません");
@@ -1069,6 +1120,9 @@ export class VoiceSessionService {
     let irodoriV5Active = false;
     let irodoriState = createIrodoriTurnState();
 
+    /** 通話の開始時に、設定のモデルが見つからず代わりに選んだものを含めて、実際に使うと決めた合成モデル */
+    let resolvedTts: { providerId: string; wanted: string | undefined; modelId: string } | undefined;
+
     const splitter = new SpeechSentenceSplitter();
     const ttsQueue: Array<{ speakText: string; displayText: string; runId?: string }> = [];
     let ttsRunning = false;
@@ -1202,10 +1256,13 @@ export class VoiceSessionService {
             throw new Error(`音声プロバイダー "${ttsProvider.name}" は音声合成（TTS）に対応していません`);
           }
 
+          const ttsModelId =
+            resolvedTts?.providerId === ttsProvider.id && resolvedTts.wanted === ttsCfg.modelId ? resolvedTts.modelId : ttsCfg.modelId;
+
           try {
             const stream = await ttsAdapter.synthesize({
               provider: ttsProvider,
-              ...(ttsCfg.modelId ? { modelId: ttsCfg.modelId } : {}),
+              ...(ttsModelId ? { modelId: ttsModelId } : {}),
               text: item.speakText,
               tts: ttsCfg,
               responseFormat: "pcm",
@@ -1743,6 +1800,7 @@ export class VoiceSessionService {
           throw new Error(`プロバイダー "${ttsProvider.name}" に音声合成（TTS）モデルが見つかりません`);
         }
 
+        resolvedTts = { providerId: ttsProvider.id, wanted: effectiveTts.modelId, modelId: ttsModel.modelId };
         irodoriV5Active = isIrodoriV5Model(descriptorToSummary(ttsModel));
         if (this.activeSessionId === connId) this.activeIrodoriV5 = irodoriV5Active;
 

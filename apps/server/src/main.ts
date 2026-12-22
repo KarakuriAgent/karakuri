@@ -64,6 +64,7 @@ const app = createApp({
   notifications: c.notifications,
   plugins,
   voice: c.voice,
+  focusVoices: c.focusVoices,
   hub: c.hub,
   logger,
   auth: c.auth,

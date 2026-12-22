@@ -17,6 +17,8 @@ export function providersForTask(
 ): VoiceProviderStatus[] {
   if (!providers?.length) return [];
   return providers.filter((p) => {
+    // chibi はリアルタイムの認識に対応していない（認識モデルは保存できるだけ）
+    if (task === "asr" && p.provider.kind === "chibi") return false;
     if (p.models.some((m) => m.task === task)) return true;
     // speech.cpp は未接続中でも選択候補として残す（設定編集用）
     if (p.provider.kind === "speech.cpp") return true;

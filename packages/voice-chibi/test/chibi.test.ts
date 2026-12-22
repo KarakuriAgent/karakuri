@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -136,5 +136,71 @@ describe("@karakuri/voice-chibi", () => {
     expect(synthCalls.length).toBe(0);
 
     await adapter.close();
+  });
+
+  it("keeps hand-placed models, finds their speakers once, and frees the id when the file is gone", async () => {
+    let inspected = 0;
+    const adapter = createChibiVoiceAdapter({
+      modelsDir: tempDir(),
+      workerOverride: {
+        inspect: async () => (inspected++, { voices: ["hikari", "kanade"], sampleRate: 24_000 }),
+        synthesize: async () => ({ pcm: new Uint8Array(2), sampleRate: 24_000 }),
+      },
+    });
+    const upload = (name: string, body: string, filename = "x.gguf", id?: string) =>
+      adapter.uploadModel!(provider, { ...(id ? { id } : {}), name, task: "tts", filename, bytes: makeFakeGguf(body) });
+    const { customDir } = adapter.store;
+    mkdirSync(customDir, { recursive: true });
+    const manual = join(customDir, "hikari.gguf");
+    writeFileSync(manual, makeFakeGguf("by hand"));
+
+    for (let i = 0; i < 2; i++) {
+      const m = (await adapter.probe(provider)).models.find((x) => x.modelId === "hikari");
+      expect(m).toMatchObject({ source: "local", voices: ["hikari", "kanade"] });
+    }
+    expect(inspected).toBe(1);
+
+    await expect(upload("hikari", "other")).rejects.toThrow("すでに存在します");
+    expect(Buffer.from(readFileSync(manual)).equals(Buffer.from(makeFakeGguf("by hand")))).toBe(true);
+
+    await upload("again", "first");
+    rmSync(join(customDir, "again.gguf"));
+    expect((await upload("again", "second")).modelId).toBe("again");
+    expect(adapter.store.listCustomRecords().filter((r) => r.modelId === "again")).toHaveLength(1);
+
+    // 日本語の表示名からは ID を作らず、ファイル名か中身から決める
+    expect((await upload("ひかり v2", "a", "hikari-int8.gguf")).modelId).toBe("hikari-int8");
+    expect((await upload("かなで v2", "b", "かなで.gguf")).modelId).toMatch(/^model-[0-9a-f]{8}$/);
+  });
+
+  it("does not cancel a download others wait for when one of them stops", async () => {
+    const words = resolveCatalog("chibi-yomi:words");
+    let release!: () => void;
+    let fetches = 0;
+    let aborted = false;
+    const adapter = createChibiVoiceAdapter({
+      modelsDir: tempDir(),
+      fetch: (async (_url: unknown, init?: RequestInit) => {
+        fetches++;
+        init?.signal?.addEventListener("abort", () => (aborted = true));
+        await new Promise<void>((r) => (release = r));
+        return new Response(new Uint8Array(words.file.size));
+      }) as typeof fetch,
+      workerOverride: { inspect: async () => ({ voices: ["a"] }), synthesize: async () => ({ pcm: new Uint8Array(2), sampleRate: 24_000 }) },
+    });
+    await adapter.uploadModel!(provider, { id: "ft", name: "ft", task: "tts", filename: "ft.gguf", bytes: makeFakeGguf() });
+    const speak = (signal?: AbortSignal) =>
+      Promise.resolve(adapter.synthesize!({ provider, modelId: "ft", text: "あ", tts: { voice: "a" }, responseFormat: "pcm", ...(signal ? { signal } : {}) })).then(() => "ok", (e: Error) => e.message);
+    const ac = new AbortController();
+    const first = speak(ac.signal);
+    const second = speak();
+    await new Promise((r) => setTimeout(r, 10));
+    ac.abort();
+    expect(await first).toContain("aborted");
+    expect(aborted).toBe(false);
+    release();
+    // 偽の中身なのでチェックサムで落ちるが、中断ではなく最後まで取得できている
+    expect(await second).toContain("チェックサム");
+    expect(fetches).toBe(1);
   });
 });

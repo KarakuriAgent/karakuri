@@ -38,6 +38,24 @@ export function normalizeCustomModelId(rawId: string | undefined, fallbackName: 
   return candidate;
 }
 
+/**
+ * 保存するモデルの ID。指定がなければ表示名、ファイル名の順に作る。日本語を含む名前からは作らない
+ * （「ひかり v2」と「かなで v2」がどちらも v2 になる）。どちらからも作れなければ中身から決める
+ */
+export function customModelIdFor(id: string | undefined, name: string, filename: string, sha256: string): string {
+  if (id?.trim()) return normalizeCustomModelId(id, name);
+  for (const from of [name, filename]) {
+    // eslint-disable-next-line no-control-regex
+    if (!from.trim() || /[^\x00-\x7f]/.test(from)) continue;
+    try {
+      return normalizeCustomModelId(undefined, from);
+    } catch {
+      // 記号だけの名前など。次の候補へ
+    }
+  }
+  return `model-${sha256.slice(0, 8)}`;
+}
+
 export function float32ToS16lePcm(audio: Float32Array): Uint8Array {
   const buf = new ArrayBuffer(audio.length * 2);
   const view = new DataView(buf);

@@ -93,16 +93,18 @@ export function AgentForm({
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [judge, setJudge] = useState(initial?.approvalJudge ?? {});
   const [customVoice, setCustomVoice] = useState(Boolean(initial?.voice));
-  const [voiceProviderId, setVoiceProviderId] = useState(initial?.voice?.providerId ?? settings.voice?.tts.providerId ?? voiceStatus?.ttsProviderId ?? "");
-  const [voiceModelId, setVoiceModelId] = useState(initial?.voice?.modelId ?? settings.voice?.tts.modelId ?? voiceStatus?.models?.tts?.id ?? "");
+  const [voiceProviderId, setVoiceProviderId] = useState(initial?.voice ? (initial.voice.providerId ?? "") : (settings.voice?.tts.providerId ?? voiceStatus?.ttsProviderId ?? ""));
+  const [voiceModelId, setVoiceModelId] = useState(initial?.voice ? (initial.voice.modelId ?? "") : (settings.voice?.tts.modelId ?? voiceStatus?.models?.tts?.id ?? ""));
   const [voiceName, setVoiceName] = useState(initial?.voice?.voice ?? settings.voice?.tts.voice ?? voiceStatus?.voices[0] ?? "none");
   const [voiceCaption, setVoiceCaption] = useState(initial?.voice?.voiceCaption ?? "");
   const [voiceInstructions, setVoiceInstructions] = useState(initial?.voice?.instructions ?? "");
   const [voiceSpeed, setVoiceSpeed] = useState(String(initial?.voice?.speed ?? ""));
   const [busy, setBusy] = useState(false);
   const ttsProviders = providersForTask(voiceStatus?.providers, "tts");
-  const ttsModels = modelsForTask(voiceStatus?.availableModels, "tts", voiceProviderId || undefined);
-  const ttsMeta = resolveTtsSelectionMeta(voiceStatus, voiceProviderId || undefined, voiceModelId || undefined, voiceName);
+  // 「全体設定を使う」なら、プロバイダーもモデルも全体のものに従う
+  const globalTts = { providerId: settings.voice?.tts.providerId ?? voiceStatus?.ttsProviderId, modelId: settings.voice?.tts.modelId };
+  const ttsModels = voiceProviderId ? modelsForTask(voiceStatus?.availableModels, "tts", voiceProviderId) : [];
+  const ttsMeta = resolveTtsSelectionMeta(voiceStatus, voiceProviderId || globalTts.providerId, (voiceProviderId ? voiceModelId : globalTts.modelId) || undefined, voiceName);
   const model = models.find((m) => m.id === modelId);
 
   const peers = bots.filter((b) => b.groupId === groupId && b.id !== initial?.id && b.messaging !== false);
@@ -301,10 +303,9 @@ export function AgentForm({
                       value={voiceProviderId}
                       onChange={(nextPid) => {
                         setVoiceProviderId(nextPid);
-                        const nextModels = modelsForTask(voiceStatus?.availableModels, "tts", nextPid || undefined);
-                        const firstModel = nextModels[0];
+                        const firstModel = nextPid ? modelsForTask(voiceStatus?.availableModels, "tts", nextPid)[0] : undefined;
                         setVoiceModelId(firstModel?.modelId ?? "");
-                        setVoiceName(firstModel?.voices?.[0] ?? "none");
+                        setVoiceName(nextPid ? (firstModel?.voices?.[0] ?? "none") : (settings.voice?.tts.voice ?? "none"));
                       }}
                       options={[
                         { value: "", label: "全体設定を使う" },
@@ -316,13 +317,14 @@ export function AgentForm({
                     <Select
                       title="TTS モデル"
                       value={voiceModelId}
+                      disabled={!voiceProviderId}
                       onChange={(nextMid) => {
                         setVoiceModelId(nextMid);
                         const found = ttsModels.find((m) => m.modelId === nextMid);
                         if (found?.voices?.length) setVoiceName(found.voices[0]!);
                       }}
                       options={[
-                        { value: "", label: "プロバイダー既定" },
+                        { value: "", label: voiceProviderId ? "プロバイダー既定" : "全体設定を使う" },
                         ...ttsModels.map((m) => ({ value: m.modelId, label: m.name })),
                       ]}
                     />

@@ -346,7 +346,7 @@ export interface VoiceSettings {
     providerId?: string;
     /** 音声認識モデル ID（省略時はプロバイダー既定の ASR モデル） */
     modelId?: string;
-    /** ASR サーバー側の VAD（speech.cpp の silero-vad 等）を使うか。既定 true */
+    /** 常に true。発話の区切りはサーバー側の VAD だけが決めるので、切ると発言が確定しない（旧形式との互換のために残す） */
     vadEnabled?: boolean;
     /** 発話終わりとみなす無音時間（ms）。既定 500 */
     silenceDurationMs?: number;
@@ -375,6 +375,37 @@ export interface VoiceSettings {
     /** 話速（既定 1.0） */
     speed?: number;
   };
+}
+
+/** 項目ごとの変更。省略は今のまま、null は設定を外す */
+export type ClearablePatch<T> = { [K in keyof T]?: T[K] | null };
+
+export interface VoiceConfigPatch {
+  enabled?: boolean;
+  asr?: ClearablePatch<VoiceSettings["asr"]>;
+  tts?: ClearablePatch<VoiceSettings["tts"]>;
+}
+
+/** 画面から登録した、Focus mode で追う声 */
+export interface FocusVoice {
+  /** speech.cpp に渡す声の名前（asr.focusVoice に入れる値） */
+  id: string;
+  name: string;
+  durationSeconds: number;
+  createdAt: string;
+}
+
+export interface FocusVoicesState {
+  /** loaded は、動いている speech.cpp が読み込み済みか */
+  voices: (FocusVoice & { loaded: boolean })[];
+  /** 画面から登録したもの以外で、speech.cpp が起動時に読み込んだ声の名前 */
+  otherVoices: string[];
+  /** 認識サーバーにつながっているか。つながらない間は、読み込み済みか分からない */
+  connected: boolean;
+  /** 登録・削除が、動いている speech.cpp にまだ反映されていない */
+  restartRequired: boolean;
+  /** karakuri から speech.cpp を再起動できる（KARAKURI_SPEECH_LAUNCHD_LABEL がある） */
+  canRestart: boolean;
 }
 
 export interface AgentVoiceConfig {

@@ -209,10 +209,18 @@ export const voiceSettingsSchema = z.object({
   tts: voiceTtsConfigSchema.default({ voice: "none" }),
 });
 
+/** 省略は今のまま、null は設定を外す。既定値を入れると、省略した項目まで書き換わるので入れない */
+const clearable = <T extends z.ZodRawShape>(shape: T) =>
+  z.object(Object.fromEntries(Object.entries(shape).map(([k, v]) => [k, (v as z.ZodType).nullable().optional()])) as unknown as {
+    [K in keyof T]: z.ZodOptional<z.ZodNullable<T[K]>>;
+  });
+const voiceAsrPatchSchema = clearable(voiceAsrConfigSchema.shape);
+const voiceTtsPatchSchema = clearable({ ...voiceTtsConfigSchema.shape, voice: voiceTtsConfigSchema.shape.voice.unwrap() });
+
 export const voiceConfigPatchSchema = z.object({
   enabled: z.boolean().optional(),
-  asr: voiceAsrConfigSchema.optional(),
-  tts: voiceTtsConfigSchema.optional(),
+  asr: voiceAsrPatchSchema.optional(),
+  tts: voiceTtsPatchSchema.optional(),
 });
 
 export const apiTokenCreateSchema = z.object({

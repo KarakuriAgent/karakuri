@@ -1,12 +1,12 @@
 // karakuri の HTTP API。Web とアプリで共有する。通信と認証は ports から受け取る
-import type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
+import type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceConfigPatch, FocusVoice, FocusVoicesState, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 import type { AuthPort, HttpPort } from "./ports";
 import { parseSSE } from "./sse";
 
 export { DEFAULT_MAX_TURNS, MAIN_GROUP_ID } from "@karakuri/core/types";
 export type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone };
-export type { AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus };
+export type { AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceConfigPatch, FocusVoice, FocusVoicesState, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -122,6 +122,20 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 使用中（409）なら、サーバーの説明を見せて確かめてから force で消す。やめたら false
+ */
+export async function deleteUnlessUsed(del: (force: boolean) => Promise<void>, ask: (message: string) => boolean | Promise<boolean>): Promise<boolean> {
+  try {
+    await del(false);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 409) throw e;
+    if (!(await ask(`${e.message}。割り当てを外して削除しますか？`))) return false;
+    await del(true);
+  }
+  return true;
+}
+
 /** 環境ごとの通信と認証から、API の呼び出しを作る */
 export function createApi(p: { http: HttpPort; auth: AuthPort }) {
   const url = (path: string) => p.http.baseUrl + path;
@@ -197,8 +211,19 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     deleteToken: (id: string) => json<void>("DELETE", `/v1/tokens/${enc(id)}`),
 
     voiceStatus: () => json<VoiceStatus>("GET", "/v1/voice/status"),
-    updateVoiceConfig: (b: { enabled?: boolean; asr?: VoiceSettings["asr"]; tts?: VoiceSettings["tts"] }) =>
-      json<VoiceSettings>("PUT", "/v1/voice/config", b),
+    /** 省略した項目は今のまま、null の項目は設定を外す */
+    updateVoiceConfig: (b: VoiceConfigPatch) => json<VoiceSettings>("PUT", "/v1/voice/config", b),
+    focusVoices: () => json<FocusVoicesState>("GET", "/v1/voice/focus-voices"),
+    /** アプリは expo-file-system の File（Blob として振る舞う）を渡す */
+    addFocusVoice: (name: string, wav: Blob) => {
+      const form = new FormData();
+      form.set("name", name);
+      form.set("file", wav, "voice.wav");
+      return json<FocusVoice>("POST", "/v1/voice/focus-voices", form);
+    },
+    focusVoiceAudio: async (id: string) => (await raw("GET", `/v1/voice/focus-voices/${enc(id)}/audio`)).blob(),
+    deleteFocusVoice: (id: string) => json<void>("DELETE", `/v1/voice/focus-voices/${enc(id)}`),
+    restartSpeech: () => json<FocusVoicesState>("POST", "/v1/voice/focus-voices/restart"),
     voiceProviders: () => json<VoiceProviderStatus[]>("GET", "/v1/voice/providers"),
     createVoiceProvider: (b: VoiceProviderConfig) => json<VoiceProviderConfig>("POST", "/v1/voice/providers", b),
     updateVoiceProvider: (
@@ -249,8 +274,9 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
       modelId: string,
       b: { name?: string; voices?: string[]; yomiModelId?: string | null },
     ) => json<VoiceModelDescriptor>("PATCH", `/v1/voice/providers/${enc(providerId)}/models/${enc(modelId)}`, b),
-    deleteVoiceModel: (providerId: string, modelId: string) =>
-      json<void>("DELETE", `/v1/voice/providers/${enc(providerId)}/models/${enc(modelId)}`),
+    /** 使用中なら 409。force なら、割り当てを外して削除する */
+    deleteVoiceModel: (providerId: string, modelId: string, force = false) =>
+      json<void>("DELETE", `/v1/voice/providers/${enc(providerId)}/models/${enc(modelId)}${force ? "?force=true" : ""}`),
     testVoice: (baseUrl?: string) => json<VoiceStatus>("POST", "/v1/voice/test", baseUrl ? { baseUrl } : {}),
     previewVoiceTts: async (b: {
       text: string;

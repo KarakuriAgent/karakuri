@@ -36,7 +36,7 @@ interface SpeechCppModelItem {
     version?: string;
     sample_rate?: number;
     voices?: string[];
-    options?: Array<{ name?: string } | string>;
+    options?: Array<{ name?: string; choices?: unknown } | string>;
   };
 }
 
@@ -71,6 +71,13 @@ function extractOptionNames(raw: Array<{ name?: string } | string> | undefined):
     else if (item && typeof item === "object" && typeof item.name === "string" && item.name) out.push(item.name);
   }
   return out;
+}
+
+/** 認識モデルの Focus mode で選べる声。voices ではなく、voice オプションの choices に出る */
+function focusVoiceNames(item: SpeechCppModelItem): string[] | undefined {
+  const opt = item.speech?.options?.find((o) => typeof o === "object" && o?.name === "voice");
+  if (!opt || typeof opt === "string" || !Array.isArray(opt.choices)) return undefined;
+  return opt.choices.filter((v): v is string => typeof v === "string" && v.length > 0);
 }
 
 function toSummary(m: SpeechCppModelItem | undefined): VoiceModelSummary | undefined {
@@ -244,27 +251,28 @@ export function createSpeechCppBackend(deps?: {
     asrOptions: Set<string>;
   }): Promise<string | null> {
     const wav = buildMonoS16Wav(opts.pcm24k, REALTIME_RATE);
-    const form = new FormData();
-    form.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "utterance.wav");
-    form.append("response_format", "json");
-    if (opts.asrOptions.has("language")) {
-      form.append("language", "ja");
-    }
-    if (opts.asr.transcriptMode && opts.asrOptions.has("transcript_mode")) {
-      form.append("transcript_mode", opts.asr.transcriptMode);
-    }
-    if (opts.asr.focusVoice?.trim() && opts.asrOptions.has("voice")) {
-      form.append("voice", opts.asr.focusVoice.trim());
-    }
-    if (opts.keywords.length > 0 && opts.asrOptions.has("keywords")) {
-      for (const kw of opts.keywords) form.append("keywords[]", kw);
-    }
+    const focusVoice = opts.asrOptions.has("voice") ? opts.asr.focusVoice?.trim() : undefined;
+    const signal = AbortSignal.timeout(2_500);
+    const send = (voice: string | undefined) => {
+      const form = new FormData();
+      form.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "utterance.wav");
+      form.append("response_format", "json");
+      if (opts.asrOptions.has("language")) {
+        form.append("language", "ja");
+      }
+      if (opts.asr.transcriptMode && opts.asrOptions.has("transcript_mode")) {
+        form.append("transcript_mode", opts.asr.transcriptMode);
+      }
+      if (voice) form.append("voice", voice);
+      if (opts.keywords.length > 0 && opts.asrOptions.has("keywords")) {
+        for (const kw of opts.keywords) form.append("keywords[]", kw);
+      }
+      return fetchFn(`${opts.baseUrl}/v1/audio/transcriptions`, { method: "POST", body: form, signal });
+    };
 
-    const res = await fetchFn(`${opts.baseUrl}/v1/audio/transcriptions`, {
-      method: "POST",
-      body: form,
-      signal: AbortSignal.timeout(2_500),
-    });
+    let res = await send(focusVoice);
+    // speech.cpp が知らない声（登録後にまだ再起動していないなど）は 400 になる。書き起こしの整形まで失わないよう、声なしで頼み直す
+    if (res.status === 400 && focusVoice && opts.asr.transcriptMode === "intended") res = await send(undefined);
     if (!res.ok) return null;
     const data = (await res.json()) as { text?: string };
     return typeof data.text === "string" ? data.text : null;
@@ -389,7 +397,7 @@ export function createSpeechCppBackend(deps?: {
             transcription.keywords = cleanKeywords;
           }
           const turnDetection =
-            caps.serverVad && opts.asr.vadEnabled !== false
+            caps.serverVad
               ? {
                   type: "server_vad",
                   threshold: opts.asr.threshold ?? 0.5,
@@ -689,7 +697,9 @@ export function createSpeechCppVoiceAdapter(deps?: {
                   : [];
                 return rawVoices.length > 0 ? rawVoices : ["none"];
               })()
-            : undefined;
+            : task === "asr"
+              ? focusVoiceNames(item)
+              : undefined;
 
         const summary = toSummary(item);
         if (task === "vad") hasVad = true;

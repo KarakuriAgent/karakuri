@@ -15,7 +15,7 @@ import {
   type VoiceProviderProbeResult,
 } from "@karakuri/core";
 import { assertValidGguf, buildMonoS16Wav, MAX_GGUF_BYTES, sha256Hex } from "./gguf.js";
-import { ChibiModelStore } from "./store.js";
+import { ChibiModelStore, type CustomChibiModelRecord } from "./store.js";
 
 export { ChibiModelStore } from "./store.js";
 export { assertValidGguf, buildMonoS16Wav, float32ToS16lePcm, MAX_GGUF_BYTES } from "./gguf.js";
@@ -67,6 +67,7 @@ const BUILTIN_MODELS: BuiltinModelDef[] = [
 ];
 
 interface WorkerPending {
+  worker: Worker;
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
 }
@@ -90,22 +91,23 @@ class ChibiWorkerClient {
       else p.reject(new Error(msg.error || "chibi worker error"));
     });
     w.on("error", (err) => {
-      this.failAll(err instanceof Error ? err : new Error(String(err)));
-      this.worker = null;
+      this.fail(w, err instanceof Error ? err : new Error(String(err)));
     });
     w.on("exit", (code) => {
-      if (code !== 0) {
-        this.failAll(new Error(`chibi worker exited with code ${code}`));
-      }
-      this.worker = null;
+      this.fail(w, new Error(`chibi worker exited with code ${code}`));
     });
     this.worker = w;
     return w;
   }
 
-  private failAll(err: Error): void {
-    for (const p of this.pending.values()) p.reject(err);
-    this.pending.clear();
+  /** 止まった worker の分だけを失敗にする。error の後に遅れて届く exit で、作り直した worker を巻き込まない */
+  private fail(w: Worker, err: Error): void {
+    if (this.worker === w) this.worker = null;
+    for (const [id, p] of this.pending) {
+      if (p.worker !== w) continue;
+      this.pending.delete(id);
+      p.reject(err);
+    }
   }
 
   /** Worker 呼び出しを直列化して WASM の同時アクセスを防ぐ */
@@ -123,6 +125,7 @@ class ChibiWorkerClient {
           signal.addEventListener("abort", onAbort, { once: true });
         }
         this.pending.set(id, {
+          worker: w,
           resolve: (val) => {
             signal?.removeEventListener("abort", onAbort);
             resolve(val as T);
@@ -147,8 +150,7 @@ class ChibiWorkerClient {
   async close(): Promise<void> {
     if (!this.worker) return;
     const w = this.worker;
-    this.worker = null;
-    this.failAll(new Error("chibi worker closed"));
+    this.fail(w, new Error("chibi worker closed"));
     await w.terminate();
   }
 }
@@ -200,6 +202,16 @@ async function fetchStreamWithLimit(
   return out;
 }
 
+function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("chibi synthesis aborted"));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 export interface ChibiVoiceAdapterOptions {
   /** モデルキャッシュ・FT カスタムモデルを保存するディレクトリ（例: <dataDir>/voice-models/chibi） */
   modelsDir: string;
@@ -245,7 +257,7 @@ export function createChibiVoiceAdapter(opts: ChibiVoiceAdapterOptions): VoicePr
       }
       opts.logger?.info("chibi 公式モデルをダウンロードします", { catalogName, size: file.size });
       dl = (async () => {
-        const bytes = await fetchStreamWithLimit(fetchFn, targetUrl, Math.max(MAX_GGUF_BYTES, file.size + 1024), signal);
+        const bytes = await fetchStreamWithLimit(fetchFn, targetUrl, Math.max(MAX_GGUF_BYTES, file.size + 1024));
         if (bytes.byteLength !== file.size || sha256Hex(bytes) !== file.sha256) {
           throw invalid(`chibi 公式モデル "${catalogName}" のチェックサム検証に失敗しました`);
         }
@@ -256,13 +268,30 @@ export function createChibiVoiceAdapter(opts: ChibiVoiceAdapterOptions): VoicePr
       });
       inflightDownloads.set(cacheFilename, dl);
     }
-    const bytes = await dl;
+    // ダウンロードはほかの読み上げと共有するので、止めるのは待つことだけにする
+    const bytes = await untilAborted(dl, signal);
     return { bytes, key: `catalog:${catalogName}:${file.sha256.slice(0, 12)}` };
   }
 
   async function inspectBytes(task: "tts" | "yomi" | "asr", bytes: Uint8Array): Promise<{ voices: string[]; sampleRate?: number }> {
     if (opts.workerOverride) return opts.workerOverride.inspect(task, bytes);
     return workerClient!.call<{ voices: string[]; sampleRate?: number }>({ op: "inspect", task, bytes });
+  }
+
+  /** 手で置いたモデルは話者が分からないので、中身を 1 度だけ調べる */
+  const inspectedLocals = new Map<string, Promise<{ voices: string[]; sampleRate?: number }>>();
+  async function withVoices(rec: CustomChibiModelRecord): Promise<CustomChibiModelRecord> {
+    if (rec.task !== "tts" || rec.voices?.length) return rec;
+    let found = inspectedLocals.get(rec.sha256);
+    if (!found) {
+      found = (async () => inspectBytes("tts", store.readCustomBytes(rec.modelId).bytes))().catch((e) => {
+        opts.logger?.warn("chibi のモデルの話者を調べられませんでした", { modelId: rec.modelId, error: e instanceof Error ? e.message : String(e) });
+        return { voices: [] };
+      });
+      inspectedLocals.set(rec.sha256, found);
+    }
+    const { voices, sampleRate } = await found;
+    return { ...rec, ...(voices.length > 0 ? { voices } : {}), ...(sampleRate ? { sampleRate } : {}) };
   }
 
   async function evictModel(modelKey: string): Promise<void> {
@@ -307,7 +336,7 @@ export function createChibiVoiceAdapter(opts: ChibiVoiceAdapterOptions): VoicePr
       };
     }
     const builtins = listBuiltinDescriptors(provider);
-    const customs = store.listCustomRecords().map((rec) => store.toDescriptor(provider.id, rec));
+    const customs = await Promise.all(store.listCustomRecords().map(async (rec) => store.toDescriptor(provider.id, await withVoices(rec))));
     return {
       connected: true,
       models: [...customs, ...builtins],

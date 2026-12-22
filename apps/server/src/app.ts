@@ -89,6 +89,7 @@ import {
   type VoiceSessionService,
 } from "@karakuri/core";
 import type { MemoryAdmin } from "@karakuri/memory-longterm";
+import type { FocusVoiceService } from "./focus-voices.js";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
 import { hostPage, PLUGIN_UI_COOKIE, PluginUiAccess } from "./auth/plugin-ui.js";
 
@@ -113,6 +114,8 @@ export interface AppDeps {
   notifications: NotificationService;
   plugins?: PluginManager;
   voice?: VoiceSessionService;
+  /** Focus mode で追う声の登録 */
+  focusVoices?: FocusVoiceService;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -132,6 +135,8 @@ const workspaceMoveSchema = z.strictObject({ from: workspacePath.min(1), to: wor
 /** 1 つのスキルの上限（20 MB）に、multipart の区切りの分を足したもの */
 const MAX_SKILL_REQUEST_BYTES = 22 * 1024 * 1024;
 const MAX_PLUGIN_UPLOAD_BYTES = MAX_ZIP_BYTES + 2 * 1024 * 1024;
+/** 60 秒・96 kHz・16 bit のモノラル WAV が入る大きさ */
+const MAX_FOCUS_VOICE_REQUEST_BYTES = 12 * 1024 * 1024;
 const MAX_VOICE_MODEL_UPLOAD_BYTES = 102 * 1024 * 1024;
 
 const longTermFactsQuerySchema = z.object({ state: z.enum(["current", "past"]).optional() });
@@ -358,7 +363,35 @@ export function createApp(d: AppDeps) {
     return c.json(await requireVoice().updateProviderModel(c.req.param("id"), c.req.param("modelId"), input));
   });
   app.delete("/v1/voice/providers/:id/models/:modelId", async (c) => {
-    await requireVoice().deleteProviderModel(c.req.param("id"), c.req.param("modelId"));
+    const force = c.req.query("force") === "true" || c.req.query("force") === "1";
+    await requireVoice().deleteProviderModel(c.req.param("id"), c.req.param("modelId"), { force });
+    return c.body(null, 204);
+  });
+
+  const requireFocusVoices = () => {
+    if (!d.focusVoices) throw new KarakuriError("invalid", "音声機能が初期化されていません");
+    return d.focusVoices;
+  };
+  app.get("/v1/voice/focus-voices", async (c) => c.json(await requireFocusVoices().state()));
+  app.post(
+    "/v1/voice/focus-voices",
+    bodyLimit({ maxSize: MAX_FOCUS_VOICE_REQUEST_BYTES, onError: () => { throw new KarakuriError("invalid", "音声が大きすぎます。60 秒までのモノラル WAV にしてください"); } }),
+    async (c) => {
+      const form = await c.req.formData().catch(() => {
+        throw new KarakuriError("invalid", "multipart/form-data として解釈できません");
+      });
+      const file = form.get("file");
+      const name = form.get("name");
+      if (!(file instanceof File)) throw new KarakuriError("invalid", "file に WAV ファイルを指定してください");
+      return c.json(await requireFocusVoices().add(typeof name === "string" ? name : "", new Uint8Array(await file.arrayBuffer())), 201);
+    },
+  );
+  app.post("/v1/voice/focus-voices/restart", async (c) => c.json(await requireFocusVoices().restart()));
+  app.get("/v1/voice/focus-voices/:id/audio", async (c) =>
+    c.body(Uint8Array.from(requireFocusVoices().audio(c.req.param("id"))), 200, { "Content-Type": "audio/wav", "Cache-Control": "no-store" }),
+  );
+  app.delete("/v1/voice/focus-voices/:id", async (c) => {
+    await requireFocusVoices().remove(c.req.param("id"));
     return c.body(null, 204);
   });
 

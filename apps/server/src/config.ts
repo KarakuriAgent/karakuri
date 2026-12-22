@@ -9,6 +9,7 @@ export const skillsDir = (dataDir: string) => join(dataDir, "skills");
 export const pluginsDir = (dataDir: string) => join(dataDir, "plugins");
 export const pluginsConfigPath = (dataDir: string) => join(dataDir, "plugins.json");
 export const pluginDataDir = (dataDir: string) => join(dataDir, "plugin-data");
+export const focusVoicesDir = (dataDir: string) => join(dataDir, "focus-voices");
 export const voiceModelsDir = (dataDir: string) => join(dataDir, "voice-models");
 
 export interface ServerConfig {
@@ -34,6 +35,8 @@ export interface ServerConfig {
   localProviders: LocalProviderCandidate[];
   /** スマホのアプリへの通知（FCM）に使う、Firebase のサービスアカウントの JSON の場所。無ければアプリへは送らない */
   fcmServiceAccount?: string;
+  /** speech.cpp を動かしている launchd の Label。あれば、登録した声の反映のために画面から再起動できる */
+  speechLaunchdLabel?: string;
 }
 
 const list = (v: string | undefined) =>
@@ -113,5 +116,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     webDir: env.KARAKURI_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url)),
     localProviders,
     ...(env.KARAKURI_FCM_SERVICE_ACCOUNT ? { fcmServiceAccount: env.KARAKURI_FCM_SERVICE_ACCOUNT } : {}),
+    ...(env.KARAKURI_SPEECH_LAUNCHD_LABEL ? { speechLaunchdLabel: env.KARAKURI_SPEECH_LAUNCHD_LABEL } : {}),
   };
 }

@@ -61,7 +61,8 @@ import { createSpeechCppVoiceAdapter } from "@karakuri/voice-speechcpp";
 import { OidcAuth } from "./auth/oidc.js";
 import { MemoryAuthSessionStore, SqliteAuthSessionStore, type AuthSessionStore } from "./auth/sessions.js";
 import { MemoryApiTokenStore, SqliteApiTokenStore, type ApiTokenStore } from "./auth/tokens.js";
-import { pluginDataDir, pluginsConfigPath, pluginsDir, skillsDir, voiceModelsDir, type ServerConfig } from "./config.js";
+import { FocusVoiceService, launchdRestart } from "./focus-voices.js";
+import { focusVoicesDir, pluginDataDir, pluginsConfigPath, pluginsDir, skillsDir, voiceModelsDir, type ServerConfig } from "./config.js";
 
 export interface Container {
   logger: Logger;
@@ -89,6 +90,7 @@ export interface Container {
   hub: EventHub;
   seeder: LocalProviderSeeder;
   voice: VoiceSessionService;
+  focusVoices: FocusVoiceService;
   auth: OidcAuth;
 }
 
@@ -103,6 +105,8 @@ export interface ContainerOverrides {
   apiTokens?: ApiTokenStore;
   speech?: SpeechBackend;
   voiceAdapters?: VoiceProviderAdapter[];
+  /** speech.cpp の再起動。省略時は cfg.speechLaunchdLabel の launchd のジョブ */
+  restartSpeech?: () => Promise<void>;
   /** 道具の種類。省略時は組み込みのもの */
   toolDrivers?: ToolDriver[];
   /** 通知の届け方。省略時は Web Push */
@@ -134,6 +138,7 @@ export function protectedPaths(cfg: ServerConfig, extra: string[] = []): string[
       resolve(pluginsConfigPath(cfg.dataDir)),
       resolve(pluginDataDir(cfg.dataDir)),
       resolve(voiceModelsDir(cfg.dataDir)),
+      resolve(focusVoicesDir(cfg.dataDir)),
       ...db,
       fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/, ""),
       ...extra.map((p) => resolve(p)),
@@ -292,6 +297,9 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     setLongTermIngestPaused: (paused) => longTerm.setIngestPaused?.(paused),
   });
 
+  const restartSpeech = o.restartSpeech ?? (cfg.speechLaunchdLabel ? launchdRestart(cfg.speechLaunchdLabel) : undefined);
+  const focusVoices = new FocusVoiceService({ dir: focusVoicesDir(cfg.dataDir), voice, stores, ...(restartSpeech ? { restart: restartSpeech } : {}) });
+
   const auth = new OidcAuth(
     {
       ...cfg.oidc,
@@ -316,5 +324,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     stores,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, search, longTerm, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, voice, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, search, longTerm, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, voice, focusVoices, auth };
 }

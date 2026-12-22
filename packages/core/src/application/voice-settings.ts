@@ -81,11 +81,10 @@ export function normalizeVoiceSettings(
   if (!hasProviders) {
     const legacyUrl = raw.baseUrl ? normalizeBaseUrl(raw.baseUrl) : DEFAULT_SPEECH_URL;
     providers.push(defaultSpeechCppProvider(legacyUrl));
-  } else if (raw.baseUrl && !providers.some((p) => p.kind === "speech.cpp")) {
-    providers.push(defaultSpeechCppProvider(raw.baseUrl));
   }
 
-  if (opts?.includeDefaultChibi && !providers.some((p) => p.kind === "chibi")) {
+  // 一覧を保存した後は足さない（消したものが読むたびに戻ってしまう）
+  if (opts?.includeDefaultChibi && !hasProviders && !providers.some((p) => p.kind === "chibi")) {
     providers.push(defaultChibiProvider());
   }
 
@@ -113,12 +112,32 @@ export function normalizeVoiceSettings(
     asr: {
       ...(raw.asr ?? {}),
       ...(asrProviderId ? { providerId: asrProviderId } : {}),
-      vadEnabled: raw.asr?.vadEnabled ?? true,
+      vadEnabled: true,
     },
     tts: {
       ...(raw.tts ?? {}),
       voice: raw.tts?.voice?.trim() || "none",
       ...(ttsProviderId ? { providerId: ttsProviderId } : {}),
     },
+  };
+}
+
+/**
+ * providers を知らない古いアプリからの保存（baseUrl だけの旧形式）で、登録済みのプロバイダーと割り当てを消さない。
+ * baseUrl は、認識に使っている speech.cpp に反映する
+ */
+export function keepVoiceProviders(prev: VoiceSettings | undefined, next: VoiceSettings): VoiceSettings {
+  if (next.providers?.length || !prev?.providers?.length) return next;
+  const speech = prev.providers.filter((p) => p.kind === "speech.cpp");
+  const target = speech.find((p) => p.id === prev.asr.providerId) ?? speech[0];
+  const assigned = (p: { providerId?: string; modelId?: string }) => ({
+    ...(p.providerId ? { providerId: p.providerId } : {}),
+    ...(p.modelId ? { modelId: p.modelId } : {}),
+  });
+  return {
+    ...next,
+    providers: prev.providers.map((p) => (next.baseUrl && p.kind === "speech.cpp" && p.id === target?.id ? { ...p, baseUrl: next.baseUrl } : p)),
+    asr: { ...assigned(prev.asr), ...next.asr },
+    tts: { ...assigned(prev.tts), ...next.tts },
   };
 }

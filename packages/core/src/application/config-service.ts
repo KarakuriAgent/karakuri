@@ -6,7 +6,7 @@ import { randomIds } from "../util/ids.js";
 import { defaultTimezone } from "./message-format.js";
 import { makeApiKeyResolver, providerSecretRef } from "./spec-builder.js";
 import type { ToolService } from "./tool-service.js";
-import { normalizeVoiceSettings } from "./voice-settings.js";
+import { keepVoiceProviders, normalizeVoiceSettings } from "./voice-settings.js";
 
 /** contextGuessed は、コンテキスト長がどこからも分からず共通の既定値を入れたもの（保存しない） */
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -40,6 +40,8 @@ function cleanJudge(j: AgentInput["approvalJudge"]): AgentProfile["approvalJudge
 function cleanVoice(v: AgentInput["voice"]): AgentProfile["voice"] {
   if (!v) return undefined;
   const r: NonNullable<AgentProfile["voice"]> = {
+    ...(v.providerId ? { providerId: v.providerId } : {}),
+    ...(v.modelId ? { modelId: v.modelId } : {}),
     ...(v.voice?.trim() ? { voice: v.voice.trim() } : {}),
     ...(v.voiceCaption?.trim() ? { voiceCaption: v.voiceCaption.trim() } : {}),
     ...(v.instructions?.trim() ? { instructions: v.instructions.trim() } : {}),
@@ -369,7 +371,9 @@ export class ConfigService {
       ...(patch.mainBotId !== undefined ? { mainBotId: patch.mainBotId ?? undefined } : {}),
       ...(patch.voice !== undefined
         ? {
-            voice: patch.voice ? normalizeVoiceSettings(patch.voice) : undefined,
+            voice: patch.voice
+              ? normalizeVoiceSettings(keepVoiceProviders((await this.stores.settings.get()).voice, patch.voice), { includeDefaultChibi: true })
+              : undefined,
             seededVoice: true,
           }
         : {}),

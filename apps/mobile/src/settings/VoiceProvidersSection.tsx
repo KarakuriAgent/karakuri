@@ -4,7 +4,7 @@ import { Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { File as FsFile } from "expo-file-system";
 import { Download, Mic, Pencil, Plus, RefreshCw, Trash2, Upload } from "lucide-react-native";
-import { formatVoiceBytes, type VoiceProviderConfig, type VoiceProviderStatus } from "@karakuri/client";
+import { deleteUnlessUsed, formatVoiceBytes, type VoiceProviderConfig, type VoiceProviderStatus } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Badge, Button, Card, confirmAsk, Field, H2, Hint, Input, Modal, mono, Select, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
@@ -56,7 +56,7 @@ export function VoiceProvidersSection() {
   const removeProvider = async (ps: VoiceProviderStatus) => {
     if (!(await confirmAsk(`音声プロバイダー「${ps.provider.name}」を削除しますか？`, { ok: "削除", destructive: true }))) return;
     try {
-      await api.deleteVoiceProvider(ps.provider.id, true);
+      if (!(await deleteUnlessUsed((force) => api.deleteVoiceProvider(ps.provider.id, force), (m) => confirmAsk(m, { ok: "削除", destructive: true })))) return;
       await refreshAll();
       toast(`「${ps.provider.name}」を削除しました`, "success");
     } catch (e) {
@@ -119,7 +119,7 @@ export function VoiceProvidersSection() {
   const deleteCustomModel = async (providerId: string, modelId: string, label: string) => {
     if (!(await confirmAsk(`カスタムモデル「${label}」を削除しますか？`, { ok: "削除", destructive: true }))) return;
     try {
-      await api.deleteVoiceModel(providerId, modelId);
+      if (!(await deleteUnlessUsed((force) => api.deleteVoiceModel(providerId, modelId, force), (m) => confirmAsk(m, { ok: "削除", destructive: true })))) return;
       await refreshAll();
       toast(`「${label}」を削除しました`, "success");
     } catch (e) {

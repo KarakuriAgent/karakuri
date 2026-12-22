@@ -1,6 +1,6 @@
 // 音声通話のマイクと再生（AudioPort。docs/mobile-app.md 5 章「音声通話」）。
 // react-native-audio-api は Web Audio と同じ形なので、再生の順番の決め方は Web と同じ（@karakuri/client の useVoiceCall）
-import { AudioContext, AudioManager, AudioRecorder, RecordingNotificationManager } from "react-native-audio-api";
+import { AudioContext, AudioManager, AudioRecorder, decodeAudioData, RecordingNotificationManager } from "react-native-audio-api";
 import type { VoiceAudio, VoiceAudioContext, VoiceSocket } from "@karakuri/client/react";
 
 /** 通話中の通知。出している間はフォアグラウンドサービスになり、画面を消しても・ほかのアプリに移っても通話が続く */
@@ -106,4 +106,10 @@ export function mobileVoiceAudio(server: string, headers: () => Record<string, s
       return new (WebSocket as unknown as new (u: string, p: string[], o: { headers: Record<string, string> }) => VoiceSocket)(url, [], { headers: headers() });
     },
   };
+}
+
+/** 端末の音声ファイルをほどく */
+export async function decodeAudioFile(uri: string, sampleRate: number) {
+  const buf = await decodeAudioData(uri, sampleRate);
+  return { channels: Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i)), sampleRate: buf.sampleRate };
 }

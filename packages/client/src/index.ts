@@ -5,6 +5,7 @@ export * from "./cache";
 export * from "./client";
 export * from "./command";
 export * from "./events";
+export * from "./focusVoice";
 export * from "./form";
 export * from "./modelOverride";
 export * from "./parts";

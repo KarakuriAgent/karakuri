@@ -10,6 +10,7 @@ import { api, type VoiceProviderStatus, type VoiceStatus } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { Badge, Button, Card, Checkbox, Field, Input, numOrUndef, Select, Textarea } from "../components/ui";
+import { FocusVoiceField } from "./FocusVoiceField";
 
 const PREVIEW_DEFAULT_TEXT = "こんにちは、音声通話の準備ができました。";
 
@@ -20,7 +21,6 @@ export function VoiceTab() {
   const [enabled, setEnabled] = useState(saved?.enabled ?? false);
   const [asrProviderId, setAsrProviderId] = useState(saved?.asr.providerId ?? voiceStatus?.asrProviderId ?? "");
   const [asrModelId, setAsrModelId] = useState(saved?.asr.modelId ?? voiceStatus?.models?.asr?.id ?? "");
-  const [vadEnabled, setVadEnabled] = useState(saved?.asr.vadEnabled ?? true);
   const [silenceMs, setSilenceMs] = useState(String(saved?.asr.silenceDurationMs ?? 500));
   const [threshold, setThreshold] = useState(String(saved?.asr.threshold ?? 0.5));
   const [transcriptMode, setTranscriptMode] = useState<"verbatim" | "intended">(saved?.asr.transcriptMode ?? "verbatim");
@@ -103,25 +103,25 @@ export function VoiceTab() {
         .split("\n")
         .map((s) => s.trim())
         .filter(Boolean);
+      // 空にした項目は null で送り、設定を外す
       await api.updateVoiceConfig({
         enabled,
         asr: {
-          ...(asrProviderId ? { providerId: asrProviderId } : {}),
-          ...(asrModelId ? { modelId: asrModelId } : {}),
-          vadEnabled,
+          providerId: asrProviderId || null,
+          modelId: asrModelId || null,
           silenceDurationMs: numOrUndef(silenceMs) ?? 500,
           threshold: numOrUndef(threshold) ?? 0.5,
           ...(asrMeta.supportsTranscriptMode || saved?.asr.transcriptMode ? { transcriptMode } : {}),
-          ...(focusVoice.trim() ? { focusVoice: focusVoice.trim() } : {}),
+          focusVoice: focusVoice || null,
           autoBotKeywords,
-          ...(keywords.length > 0 ? { customKeywords: keywords } : {}),
+          customKeywords: keywords.length > 0 ? keywords : null,
         },
         tts: {
-          ...(ttsProviderId ? { providerId: ttsProviderId } : {}),
-          ...(ttsModelId ? { modelId: ttsModelId } : {}),
+          providerId: ttsProviderId || null,
+          modelId: ttsModelId || null,
           voice: voice.trim() || "none",
-          ...(voiceCaption.trim() ? { voiceCaption: voiceCaption.trim() } : {}),
-          ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
+          voiceCaption: voiceCaption.trim() || null,
+          instructions: instructions.trim() || null,
           speed: numOrUndef(speed) ?? 1,
         },
       });
@@ -338,7 +338,6 @@ export function VoiceTab() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Checkbox label="サーバー側 VAD（発話の自動区切り・割り込み）を使う" checked={vadEnabled} onChange={setVadEnabled} />
           {asrMeta.vadModel ? (
             <Badge tone="green">VAD: {asrMeta.vadModel.name}</Badge>
           ) : (
@@ -368,10 +367,8 @@ export function VoiceTab() {
           </Field>
         )}
 
-        {(asrMeta.supportsFocusVoice || focusVoice.trim().length > 0) && (
-          <Field label="注目する声紋（Focus mode・任意）" hint="speech.cpp に --add-voice で登録した名前">
-            <Input value={focusVoice} onChange={(e) => setFocusVoice(e.target.value)} placeholder="未指定" className="max-w-sm" />
-          </Field>
+        {(asrMeta.supportsFocusVoice || focusVoice.length > 0) && (
+          <FocusVoiceField value={focusVoice} onChange={setFocusVoice} />
         )}
 
         {(asrMeta.supportsKeywords || customKeywords.trim().length > 0) && (

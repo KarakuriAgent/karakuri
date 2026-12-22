@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildMonoS16Wav,
   createSpeechCppBackend,
+  createSpeechCppVoiceAdapter,
   StreamingPcmResampler,
   type WebSocketLike,
 } from "../src/index.js";
@@ -243,5 +244,59 @@ describe("@karakuri/voice-speechcpp", () => {
 
     rt.close();
     expect(mockWs!.closed).toBe(true);
+  });
+
+  it("follows the chosen voice, and asks again without it when speech.cpp does not know it", async () => {
+    const asked: Array<{ voice: string | null; mode: string | null }> = [];
+    let ws: MockRealtimeWs | undefined;
+    const fetch = (async (input: unknown, init?: RequestInit) => {
+      if (String(input).endsWith("/v1/models")) {
+        return Response.json({
+          data: [
+            { id: "haas", speech: { task: "recognition", options: [{ name: "voice", choices: ["krk-1"] }, { name: "transcript_mode" }] } },
+            { id: "vad", speech: { task: "detection" } },
+          ],
+        });
+      }
+      const form = init!.body as FormData;
+      const voice = form.get("voice") as string | null;
+      asked.push({ voice, mode: form.get("transcript_mode") as string | null });
+      return voice && voice !== "krk-1" ? new Response("{}", { status: 400 }) : Response.json({ text: `整えた文:${voice}` });
+    }) as typeof globalThis.fetch;
+    const deps = {
+      fetch,
+      createWebSocket: () => {
+        ws = new MockRealtimeWs();
+        queueMicrotask(() => ws!.emitOpenAndCreated());
+        return ws;
+      },
+    };
+    const probed = await createSpeechCppVoiceAdapter(deps).probe({ id: "s", name: "s", kind: "speech.cpp", baseUrl: "http://127.0.0.1:8080" });
+    expect(probed.models.find((m) => m.task === "asr")?.voices).toEqual(["krk-1"]);
+
+    const say = async (focusVoice: string, transcriptMode?: "intended") => {
+      const heard = new Promise<string>((resolve, reject) => {
+        void createSpeechCppBackend(deps)
+          .openTranscription(
+            { baseUrl: "http://127.0.0.1:8080", asr: { focusVoice, ...(transcriptMode ? { transcriptMode } : {}) } },
+            { onSpeechStarted() {}, onTranscript: (t, final) => final && resolve(t), onError: reject },
+          )
+          .then((rt) => {
+            ws!.emitMessage({ type: "input_audio_buffer.speech_started" });
+            rt.appendAudio(new Uint8Array(4_800), 24_000);
+            ws!.emitMessage({ type: "conversation.item.input_audio_transcription.completed", item_id: "i", transcript: "元の文" });
+          }, reject);
+      });
+      return heard;
+    };
+    expect(await say("krk-1")).toBe("整えた文:krk-1");
+    expect(await say("krk-9", "intended")).toBe("整えた文:null");
+    expect(await say("krk-9")).toBe("元の文");
+    expect(asked).toEqual([
+      { voice: "krk-1", mode: null },
+      { voice: "krk-9", mode: "intended" },
+      { voice: null, mode: "intended" },
+      { voice: "krk-9", mode: null },
+    ]);
   });
 });
