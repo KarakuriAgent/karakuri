@@ -3,6 +3,7 @@ import { Activity, KeyRound, Pencil, Plus, Search, Sparkles, Trash2 } from "luci
 import { api, type CatalogProvider, type ModelCandidate, type ProviderConfig } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Badge, Button, Card, Checkbox, EmptyState, Field, Input, Modal, numOrUndef, Select, Textarea, cx } from "../components/ui";
+import { VoiceProvidersSection } from "./VoiceProvidersSection";
 
 const KINDS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai", "mistral-conversations"];
 
@@ -29,7 +30,11 @@ export function ProvidersTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-medium">AI（LLM）プロバイダー</h2>
+          <p className="mt-0.5 text-xs text-zinc-500">チャットや Bot が使う言語モデルの接続先</p>
+        </div>
         <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
           プロバイダーを追加
         </Button>
@@ -91,6 +96,8 @@ export function ProvidersTab() {
       {editing && <ProviderForm initial={editing} onClose={() => setEditing(null)} />}
       {keyFor && <ApiKeyModal provider={keyFor} onClose={() => setKeyFor(null)} />}
       {discoverFor && <DiscoverModal provider={discoverFor} onClose={() => setDiscoverFor(null)} />}
+
+      <VoiceProvidersSection />
     </div>
   );
 }

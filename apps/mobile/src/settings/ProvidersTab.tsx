@@ -4,8 +4,9 @@ import { Pressable, Text, View } from "react-native";
 import { Activity, Check, KeyRound, Pencil, Plus, Search, Sparkles, Trash2 } from "lucide-react-native";
 import type { CatalogProvider, ModelCandidate, ProviderConfig } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
-import { Badge, Button, Card, Checkbox, confirmAsk, EmptyState, Field, Hint, Input, Modal, mono, numOrUndef, Select, Textarea, Txt } from "../ui/kit";
+import { Badge, Button, Card, Checkbox, confirmAsk, EmptyState, Field, H2, Hint, Input, Modal, mono, numOrUndef, Select, Textarea, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
+import { VoiceProvidersSection } from "./VoiceProvidersSection";
 
 const KINDS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai", "mistral-conversations"];
 
@@ -39,10 +40,14 @@ export function ProvidersTab() {
 
   return (
     <View style={{ gap: 16 }}>
-      <View style={{ alignItems: "flex-end" }}>
-        <Button variant="primary" icon={Plus} onPress={() => setAdding(true)}>
-          プロバイダーを追加
-        </Button>
+      <View style={{ gap: 8 }}>
+        <H2>AI（LLM）プロバイダー</H2>
+        <Hint small>チャットや Bot が使う言語モデルの接続先</Hint>
+        <View style={{ alignItems: "flex-end" }}>
+          <Button variant="primary" icon={Plus} onPress={() => setAdding(true)}>
+            プロバイダーを追加
+          </Button>
+        </View>
       </View>
 
       {providers.length === 0 && (
@@ -101,6 +106,8 @@ export function ProvidersTab() {
       {editing && <ProviderForm initial={editing} onClose={() => setEditing(null)} />}
       {keyFor && <ApiKeyModal provider={keyFor} onClose={() => setKeyFor(null)} />}
       {discoverFor && <DiscoverModal provider={discoverFor} onClose={() => setDiscoverFor(null)} />}
+
+      <VoiceProvidersSection />
     </View>
   );
 }

@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Download, Plus, RefreshCw, Trash2, Upload, Volume2, XCircle } from "lucide-react";
+import { CheckCircle2, ExternalLink, Volume2, XCircle } from "lucide-react";
 import {
-  formatVoiceBytes,
   modelsForTask,
   providersForTask,
   resolveAsrSelectionMeta,
   resolveTtsSelectionMeta,
 } from "@karakuri/client";
 import { api, type VoiceProviderStatus, type VoiceStatus } from "../lib/api";
+import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { Badge, Button, Card, Checkbox, Field, Input, numOrUndef, Select, Textarea } from "../components/ui";
 
-const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
 const PREVIEW_DEFAULT_TEXT = "こんにちは、音声通話の準備ができました。";
 
 export function VoiceTab() {
@@ -35,24 +34,6 @@ export function VoiceTab() {
   const [voiceCaption, setVoiceCaption] = useState(saved?.tts.voiceCaption ?? "");
   const [instructions, setInstructions] = useState(saved?.tts.instructions ?? "");
   const [speed, setSpeed] = useState(String(saved?.tts.speed ?? 1));
-
-  // プロバイダー追加フォーム
-  const [newProvId, setNewProvId] = useState("");
-  const [newProvName, setNewProvName] = useState("");
-  const [newProvUrl, setNewProvUrl] = useState(DEFAULT_BASE_URL);
-  const [addingProvider, setAddingProvider] = useState(false);
-  const [probingId, setProbingId] = useState<string | null>(null);
-
-  // chibi FT モデルアップロード / URL 取り込み
-  const [uploadName, setUploadName] = useState("");
-  const [uploadId, setUploadId] = useState("");
-  const [uploadVoices, setUploadVoices] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [importUrl, setImportUrl] = useState("");
-  const [importName, setImportName] = useState("");
-  const [importId, setImportId] = useState("");
-  const [importing, setImporting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [status, setStatus] = useState<VoiceStatus | undefined>(voiceStatus);
   const [saving, setSaving] = useState(false);
@@ -83,113 +64,7 @@ export function VoiceTab() {
   const ttsModels = modelsForTask(status?.availableModels, "tts", ttsProviderId || undefined);
   const asrMeta = resolveAsrSelectionMeta(status, asrProviderId || undefined, asrModelId || undefined);
   const ttsMeta = resolveTtsSelectionMeta(status, ttsProviderId || undefined, ttsModelId || undefined, voice);
-  const chibiProvider = providers.find((p) => p.provider.kind === "chibi");
   const botNames = bots.map((b) => b.name).filter(Boolean);
-
-  const probeOne = async (id: string) => {
-    setProbingId(id);
-    try {
-      const res = await api.probeVoiceProvider(id);
-      await refreshAll();
-      if (res.connected) toast(`${res.provider.name}: ${res.models.length} 個のモデルを検出しました`, "success");
-      else toast(res.error ?? `${res.provider.name} に接続できませんでした`, "error");
-    } catch (e) {
-      report(e);
-    } finally {
-      setProbingId(null);
-    }
-  };
-
-  const addSpeechProvider = async () => {
-    const cleanUrl = newProvUrl.trim();
-    const id = newProvId.trim() || `speech-${Date.now().toString(36).slice(-4)}`;
-    const name = newProvName.trim() || id;
-    if (!cleanUrl) return;
-    setAddingProvider(true);
-    try {
-      await api.createVoiceProvider({ id, name, kind: "speech.cpp", baseUrl: cleanUrl });
-      setNewProvId("");
-      setNewProvName("");
-      await refreshAll();
-      toast(`音声プロバイダー「${name}」を追加しました`, "success");
-    } catch (e) {
-      report(e);
-    } finally {
-      setAddingProvider(false);
-    }
-  };
-
-  const removeProvider = async (p: VoiceProviderStatus) => {
-    if (!confirm(`音声プロバイダー「${p.provider.name}」を削除しますか？`)) return;
-    try {
-      await api.deleteVoiceProvider(p.provider.id, true);
-      await refreshAll();
-      toast(`「${p.provider.name}」を削除しました`, "success");
-    } catch (e) {
-      report(e);
-    }
-  };
-
-  const uploadGguf = async (providerId: string, file: File) => {
-    setUploading(true);
-    try {
-      const voicesList = uploadVoices
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const created = await api.uploadVoiceModel(providerId, {
-        file,
-        filename: file.name,
-        ...(uploadId.trim() ? { id: uploadId.trim() } : {}),
-        name: uploadName.trim() || file.name.replace(/\.gguf$/i, ""),
-        task: "tts",
-        ...(voicesList.length > 0 ? { voices: voicesList } : {}),
-      });
-      setUploadName("");
-      setUploadId("");
-      setUploadVoices("");
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      await refreshAll();
-      toast(`FT モデル「${created.name}」を登録しました（話者: ${created.voices?.join(", ") || "既定"}）`, "success");
-    } catch (e) {
-      report(e);
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const importGgufFromUrl = async (providerId: string) => {
-    if (!importUrl.trim() || !importName.trim()) return;
-    setImporting(true);
-    try {
-      const created = await api.importVoiceModelFromUrl(providerId, {
-        url: importUrl.trim(),
-        name: importName.trim(),
-        ...(importId.trim() ? { id: importId.trim() } : {}),
-        task: "tts",
-      });
-      setImportUrl("");
-      setImportName("");
-      setImportId("");
-      await refreshAll();
-      toast(`URL から「${created.name}」を取り込みました`, "success");
-    } catch (e) {
-      report(e);
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  const deleteCustomModel = async (providerId: string, modelId: string, label: string) => {
-    if (!confirm(`カスタムモデル「${label}」を削除しますか？\nアップロードされた .gguf ファイルも消去されます。`)) return;
-    try {
-      await api.deleteVoiceModel(providerId, modelId);
-      await refreshAll();
-      toast(`「${label}」を削除しました`, "success");
-    } catch (e) {
-      report(e);
-    }
-  };
 
   const playPreview = async () => {
     setPreviewing(true);
@@ -266,10 +141,19 @@ export function VoiceTab() {
           <div>
             <h2 className="font-medium">リアルタイム音声通話</h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              ASR（認識・発話検出）と TTS（合成）を別々の音声プロバイダーに割り当てて使えます
+              ASR（認識・発話検出）と TTS（合成）をそれぞれプロバイダー・モデルごとに割り当てて使えます
             </p>
           </div>
           <Checkbox label="音声対話を有効にする" checked={enabled} onChange={setEnabled} />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-900/60">
+          <span className="text-zinc-600 dark:text-zinc-300">
+            speech.cpp サーバーの追加・編集や、chibi-tts の FT モデル（.gguf）アップロードは「プロバイダー」タブで行えます
+          </span>
+          <Button size="sm" variant="ghost" icon={<ExternalLink className="size-3.5" />} onClick={() => navigate("/settings/providers")}>
+            プロバイダー設定を開く
+          </Button>
         </div>
 
         {status && (
@@ -515,213 +399,6 @@ export function VoiceTab() {
             </Field>
           </div>
         )}
-      </Card>
-
-      <Card className="space-y-4 p-5">
-        <div>
-          <h2 className="font-medium">音声プロバイダー管理</h2>
-          <p className="mt-0.5 text-xs text-zinc-500">
-            speech.cpp サーバーの追加や、内蔵 chibi-tts への FT モデル（.gguf）アップロードができます
-          </p>
-        </div>
-
-        <div className="space-y-3">
-          {providers.map((ps) => {
-            const p = ps.provider;
-            const customModels = ps.models.filter((m) => m.source !== "builtin" && m.source !== "remote");
-            return (
-              <div
-                key={p.id}
-                className="space-y-3 rounded-xl border border-zinc-200 p-3.5 dark:border-zinc-800"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-sm">{p.name}</span>
-                    <Badge>{p.kind}</Badge>
-                    {ps.connected ? (
-                      <Badge tone="green">接続中 ({ps.models.length} モデル)</Badge>
-                    ) : (
-                      <Badge tone="amber">未接続</Badge>
-                    )}
-                    {p.kind === "speech.cpp" && <span className="font-mono text-xs text-zinc-500">{p.baseUrl}</span>}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      icon={<RefreshCw className="size-3.5" />}
-                      loading={probingId === p.id}
-                      onClick={() => void probeOne(p.id)}
-                    >
-                      再確認
-                    </Button>
-                    {p.kind === "speech.cpp" && providers.length > 1 && (
-                      <Button
-                        size="sm"
-                        icon={<Trash2 className="size-3.5" />}
-                        onClick={() => void removeProvider(ps)}
-                      >
-                        削除
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                {ps.error && <p className="text-xs text-amber-600 dark:text-amber-400">{ps.error}</p>}
-
-                {p.kind === "chibi" && (
-                  <div className="space-y-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
-                        FT / カスタムモデル（.gguf）
-                      </p>
-                      <span className="text-xs text-zinc-500">{customModels.length} 件</span>
-                    </div>
-                    {customModels.length > 0 && (
-                      <div className="space-y-1.5">
-                        {customModels.map((m) => (
-                          <div
-                            key={m.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-xs dark:bg-zinc-900"
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-medium">{m.name}</span>
-                              <span className="font-mono text-zinc-500">{m.modelId}</span>
-                              {m.voices?.length ? <Badge>{m.voices.join(", ")}</Badge> : null}
-                              {m.fileSizeBytes ? <span className="text-zinc-500">{formatVoiceBytes(m.fileSizeBytes)}</span> : null}
-                            </div>
-                            <Button
-                              size="sm"
-                              icon={<Trash2 className="size-3.5" />}
-                              onClick={() => void deleteCustomModel(p.id, m.modelId, m.name)}
-                            >
-                              削除
-                            </Button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="grid gap-2 sm:grid-cols-3">
-                      <Input
-                        value={uploadName}
-                        onChange={(e) => setUploadName(e.target.value)}
-                        placeholder="表示名（省略時はファイル名）"
-                      />
-                      <Input
-                        value={uploadId}
-                        onChange={(e) => setUploadId(e.target.value)}
-                        placeholder="モデル ID（任意・英小文字）"
-                        className="font-mono"
-                      />
-                      <Input
-                        value={uploadVoices}
-                        onChange={(e) => setUploadVoices(e.target.value)}
-                        placeholder="話者名（省略時は自動検出）"
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept=".gguf"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) void uploadGguf(p.id, file);
-                        }}
-                      />
-                      <Button
-                        size="sm"
-                        icon={<Upload className="size-3.5" />}
-                        loading={uploading}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        .gguf ファイルをアップロード
-                      </Button>
-                    </div>
-
-                    <div className="grid gap-2 pt-1 sm:grid-cols-[1fr_10rem_8rem_auto]">
-                      <Input
-                        value={importUrl}
-                        onChange={(e) => setImportUrl(e.target.value)}
-                        placeholder="https://.../.gguf（URL から取り込み）"
-                        className="font-mono"
-                      />
-                      <Input
-                        value={importName}
-                        onChange={(e) => setImportName(e.target.value)}
-                        placeholder="モデル名（必須）"
-                      />
-                      <Input
-                        value={importId}
-                        onChange={(e) => setImportId(e.target.value)}
-                        placeholder="ID（任意）"
-                        className="font-mono"
-                      />
-                      <Button
-                        size="sm"
-                        icon={<Download className="size-3.5" />}
-                        loading={importing}
-                        disabled={!importUrl.trim() || !importName.trim()}
-                        onClick={() => void importGgufFromUrl(p.id)}
-                      >
-                        URL 取得
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-          <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">speech.cpp サーバーを追加</p>
-          <div className="grid gap-2 sm:grid-cols-[8rem_10rem_1fr_auto]">
-            <Input
-              value={newProvId}
-              onChange={(e) => setNewProvId(e.target.value)}
-              placeholder="ID（任意）"
-              className="font-mono"
-            />
-            <Input
-              value={newProvName}
-              onChange={(e) => setNewProvName(e.target.value)}
-              placeholder="表示名"
-            />
-            <Input
-              value={newProvUrl}
-              onChange={(e) => setNewProvUrl(e.target.value)}
-              placeholder={DEFAULT_BASE_URL}
-              className="font-mono"
-            />
-            <Button
-              size="sm"
-              icon={<Plus className="size-3.5" />}
-              loading={addingProvider}
-              disabled={!newProvUrl.trim()}
-              onClick={() => void addSpeechProvider()}
-            >
-              追加
-            </Button>
-          </div>
-          {!chibiProvider && (
-            <Button
-              size="sm"
-              icon={<Plus className="size-3.5" />}
-              onClick={async () => {
-                try {
-                  await api.createVoiceProvider({ id: "chibi", name: "chibi (内蔵)", kind: "chibi", defaultQuant: "int8" });
-                  await refreshAll();
-                  toast("内蔵 chibi プロバイダーを追加しました", "success");
-                } catch (e) {
-                  report(e);
-                }
-              }}
-            >
-              内蔵 chibi プロバイダーを追加
-            </Button>
-          )}
-        </div>
       </Card>
 
       <div className="flex justify-end">

@@ -377,4 +377,4 @@ type VoiceServerEvent =
 | PATCH | `/v1/voice/providers/:id/models/:modelId` | カスタムモデルの名前・話者・`yomiModelId` を更新 |
 | DELETE | `/v1/voice/providers/:id/models/:modelId` | カスタムモデル（`.gguf` ファイルと Worker キャッシュ）を削除 |
 
-Bot ごとの声設定（`AgentProfile.voice`）でも `providerId` / `modelId` の上書きに対応し、Web（`apps/web`）とモバイル（`apps/mobile`）の両方の「音声」タブおよびエージェント編集画面から操作できる。
+Bot ごとの声設定（`AgentProfile.voice`）でも `providerId` / `modelId` の上書きに対応し、Web（`apps/web`）とモバイル（`apps/mobile`）の両方で、音声プロバイダーの登録・編集・FT `.gguf` アップロードは「プロバイダー」タブ、ASR / TTS の割り当てや試聴は「音声」タブ、個別の上書きはエージェント編集画面から操作できる。
