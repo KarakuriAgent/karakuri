@@ -1,94 +1,30 @@
 # karakuri
 
-自分専用の AI エージェントを自分のマシンで動かすためのアプリです。API サーバーと、PC・スマホの両方から使える Web 画面で構成されています。
-
-現在開発中です。現在時刻の確認・Web 検索・ページの読み取り・画像の生成・コマンドの実行とファイルの読み書き（macOS のみ）・予定の登録・長期記憶の読み書きに加え、MCP サーバーや外部プラグインで道具や画面を拡張できます。今後の予定は [GitHub Issues](https://github.com/KarakuriAgent/karakuri/issues) で管理しています。
+自分専用の AI エージェントを自分のマシンで動かすためのアプリです。API サーバー、Web 画面（PC・スマホ対応）、Android アプリで構成されています。
 
 ## できること
 
-### ずっと続く「Bot」とグループ
+- **ずっと続く「Bot」と話題ごとの「チャット」**：役割ごとの Bot を複数作ってグループ内で連携させたり、単発の調べもの用にチャットを分けたりできます。画像の添付、途中でのモデル・思考レベル切り替え、NSFW の非表示、長いチャットの自動要約に対応しています
+- **中期・長期記憶と会話検索**：今やっていることを自動で整理する中期記憶と、過去の会話から事実やユーザー像をローカルでまとめる長期記憶を備えています。文字どおりの会話検索も画面と道具の両方から使えます
+- **道具（ツール）と承認**：Web 検索、ページ読み取り、画像生成、コマンド実行・ファイル読み書き（macOS、作業フォルダ保護つき）、MCP サーバー接続（MCP Apps・OAuth 対応）が使えます。道具ごとに「許可・自動判定・承認・禁止」を設定できます
+- **予定と通知**：繰り返し・1 回限りの予定で Bot を自律実行でき、返信・失敗・承認待ちをブラウザ（Web Push）や Android アプリ（暗号化 FCM）に通知します
+- **音声通話**：`speech.cpp` や内蔵 `chibi-tts`（カスタム `.gguf` 対応）などの音声プロバイダーを組み合わせて、割り込み・言い足し・声での承認・Focus mode に対応したリアルタイム音声通話ができます
+- **スキルと外部プラグイン**：手順書（`SKILL.md`）を Bot ごとに持たせられるほか、外部プラグインで道具・画面・イベント窓口・API などを ZIP や Git からその場で追加できます
+- **Web 画面と Android アプリ**：ブラウザから使える Web 画面に加え、クライアントを共有する Android アプリ（`apps/mobile`、共有メニュー・ウィジェット・バックグラウンド通話対応）を用意しています
+- **ローカル・クラウド両対応**：omlx や ollama などのローカルモデルと、Anthropic などのクラウドモデルを組み合わせて使えます。設定から会話まで HTTP API からも操作できます
 
-- 1 本の会話がずっと続く「Bot」を役割ごとに複数作れます。アプリを開いた直後は、メインの Bot の会話が表示されます
-- Bot はグループに分けられ、同じグループ内の Bot 同士で仕事を頼み合えます。あなたが始めたやりとりなら、頼まれた Bot もあなたの指示として動きます（あなた自身についての記憶は、あなたと直接話している Bot だけが覚えます）
-- Bot やエージェントにはアイコン画像を設定できます。画面の吹き出しの色もアイコンに合わせて変わります
-- 画像の添付や、応答の生成中の追加送信にも対応しています
+## 公式プラグイン
 
-### 話題ごとの「チャット」
+KarakuriAgent が公式に用意している外部プラグインです。いずれも設定の「プラグイン」画面から Git URL を入れて導入・更新できます（[入れ方](docs/setup.md#外部プラグインを入れる)）。
 
-- 単発の質問や調べものなど、話題ごとに分けて残したいやりとりには通常のチャットを使えます
-- 画像を添付したり、チャットごとに使うモデルや思考の深さを切り替えて保存したりできます
-- 人に見られたくないチャットは「…」から NSFW にすると、履歴に出なくなります。履歴の「NSFW」を押したときだけ表示し、開き直すと隠れた状態に戻ります
-- 普段は会話をすべてモデルに渡します。PC の操作などで入らなくなりそうなときだけ、古い部分を自動で要約して続けます（[設計](docs/chat-compaction.md)）
-
-### 中期記憶（今やっていること）
-
-- Bot は会話の中から「今やっていること」や予定を自動で整理して覚えます
-- 会話が長くなっても、直近のやりとりと中期記憶だけをモデルに渡すため、手元のローカルモデルでも応答が重くなりにくくなっています（履歴自体はすべて DB に残ります）
-- 記憶の内容は画面から確認・編集・追加でき、更新履歴から以前の状態に戻せます
-
-### 長期記憶（過去の会話）
-
-- Bot が、ほかの Bot との会話も含めた過去のやりとりを探して読めます（「前に何て決めたっけ」など）。検索は手元のモデルで行い、会話は外に出ません（[使い方](docs/setup.md#長期記憶を使う)）
-- 記憶の整理に使うモデルを選ぶと、やりとりごとに要約と「覚えておく事実」（好み・決めたこと・生活の出来事など）を作ります。事実が変わったら古いものに期限を付けて残します
-- 毎晩、重なった事実をまとめ、食い違う事実は新しい方を残し、覚えていることからユーザー像をまとめます（夜の整理だけ別のモデルを選ぶこともできます）
-- 覚えていることは画面で根拠と一緒に確かめ、直したり忘れさせたりできます。「覚えておいて」「忘れて」と Bot に頼むこともできます
-- 「記憶係」のモデルを選ぶと、過去の会話を何度か探して読み、根拠つきでまとめて答えます
-- 「過去の会話を探す」を選んだ Bot には、あなたの発言に関係のある記憶を自動で添えます。入力中から探し始めるので、返信は遅くなりません
-- 話題ごとのチャットからも探せますが、チャットの会話は既定では記憶に残しません
-- 外部チャットや Webhook など、本人以外から始まった実行では過去の会話を見せません
-
-### 会話の検索
-
-- 左メニューの検索で、チャットと Bot の会話の中身も探せます。結果を押すと、その発言の位置まで飛びます
-- 道具「会話の検索」を選んだ Bot は、過去の会話を言葉で探して前後を読めます。名前や番号のように、文字どおりに探したいとき向けです（意味の近さで探す長期記憶とは別のものです）
-- Bot が探す範囲は、設定の「道具」で「チャットだけ」「Bot の会話だけ」「両方」から選べます（[設計](docs/conversation-search.md)）
-
-### 予定（定期実行とリマインド）
-
-- 毎朝の確認のような繰り返しと、「明日の 9 時に教えて」のような 1 回だけの予定で、Bot を動かせます。画面からも、Bot に頼んでも登録できます（[使い方](docs/setup.md#予定で動かす)）
-- 先にスクリプトを動かし、知らせることがあるときだけ Bot を起こせます
-- 止まっていた間の分は、1 回だけの予定なら必ず、繰り返しなら間に合う最後の 1 回だけ、起動したときに動かします
-
-### 通知
-
-- 画面を閉じていても、返信・失敗・承認待ちをスマホや PC に知らせます。押すとその会話が開きます（[使い方](docs/setup.md#スマホや-pc-に通知する)）
-
-### 道具（ツール）
-
-- 使う道具を、Bot の編集画面で 1 つずつ選べます（「現在時刻」「予定」「会話の検索」「コマンドとファイル（macOS）」は最初から入っています。追加や無効化は設定の「道具」から）
-- Web を検索し、ページの本文を読めます。検索の提供元は、自分で立てた SearXNG か Brave Search から選べます（[設定のしかた](docs/setup.md#web-検索を使う)）
-- 画像を作り、会話に出せます。作った画像を元に直すこともできます。Antigravity CLI・Codex CLI のサブスクか、Gemini・OpenAI の API を使います（[設定のしかた](docs/setup.md#画像を作る)）
-- Mac の上でコマンドを実行し、ファイルを読む・書く・一部を直す・探すことができます。触れるのは Bot ごとの専用フォルダと、自分で足したフォルダだけです。その中でも `.env` や鍵などの秘密のファイルには触れません。時間のかかるコマンドは裏で動かせます（[設定のしかた](docs/setup.md#コマンドを実行させる)）
-- 会話のメニュー「作業フォルダ」から、Bot やチャット用エージェントの専用フォルダの中を見られます。ファイルを開いて直したり、足したり、消したりもできます（秘密のファイルも見られます）。ファイルを読み書きした道具のカードからも、そのファイルを開けます
-- 道具ごとに「許可・自動・承認が必要・禁止」を選べます。「自動」では別の AI が使う直前に判定し（判定の AI と目安は、共通と Bot ごとに設定できます）、「承認が必要」では会話のカードで許可か拒否を選びます
-- 承認のカードには、何をしようとしているかの AI の要約が付きます。「今後も許可・拒否」で登録したり、決める前に AI に質問したりもできます
-- ほかの Bot が承認や答えを待っているときは、メインの Bot の会話にも同じカードが出て、その場で決められます
-- MCP サーバーをつなぎ、道具・リソース（変更の監視で Bot を起動）・定型文・途中の質問・長い処理・スキルの取り込み・会話内の画面（MCP Apps）を使えます（URL かコマンドで接続、OAuth のログインにも対応。[設定のしかた](docs/setup.md#mcp-サーバーをつなぐ)）
-- 道具の実行中・結果・失敗は会話にカードで表示され、開くと引数と結果を読めます
-- 長い結果は、モデルには一部だけを渡して応答が重くなるのを防ぎます（全文は画面で読めます）
-
-### スキル（手順書）と外部プラグイン
-
-- 仕事の手順を書いた `SKILL.md` を登録し、Bot ごとに持たせられます。Bot は、当てはまる依頼を受けたときだけ読んで従います
-- 画面から、フォルダごとの追加・新規作成・編集・削除ができます。最初は何も入っていません（[使い方](docs/setup.md#スキルを使う)）
-- 付属のスクリプトは、コマンド実行と同じ守りの中で動きます
-- 外部プラグインで、道具・通知先・外部イベント／チャット窓口・独自の API や画面（HTML か、Web とアプリが描く部品の画面）・WebSocket の中継を足せます。画面から ZIP か Git（リポジトリの中のフォルダも指定可）で入れると、その場で動きます（[使い方](docs/setup.md#外部プラグインを入れる)・[設計](docs/plugins.md)）
-- 選んだ Bot の会話を読み、登録したモデルを使うプラグインも作れます。会話を振り返って先回りする Bot のような仕組みを、本体を変えずに足したり外したりできます。例：[karakuri-zenmai-plugin](https://github.com/KarakuriAgent/karakuri-zenmai-plugin)（[設計](docs/proactive.md)）
-
-### 音声通話
-
-- 手元の `speech.cpp` につなぎ、Bot と声で話せます。話している途中に割り込んだり、考え中に言い足したりできます。「おやすみ」などで会話を締めると、通話も自動で終わります
-- 通話中の承認は声で聞かれ、「承認」「はい」か「拒否」「いいえ」で答えられます。画面には承認と拒否だけが出ます。ほかの Bot に頼んだ先で出た承認も同じです
-- 自分の声を設定画面で録音かアップロードして登録すると、まわりに人がいても自分の声を聞き取りやすくなります（Haas v1.5 の Focus mode。[準備](docs/voice.md#12-focus-mode-の声の登録)）
-- 読み上げに Irodori-TTS v5 を使うと、Bot が息づかいや話し方のタグを付けて、抑揚のある声で話します。タグは画面と字幕には出ません（[設計](docs/voice.md)）
-
-### ローカルモデル・クラウドモデルの両対応
-
-- 手元のマシンで動くローカルモデル（omlx、ollama など）と、Anthropic などのクラウドモデルを組み合わせて使えます
-- モデルの思考（thinking）のオン・オフや深さをエージェントごとに設定できます
-- 1 回の依頼で応答できる回数の上限（既定 50 回）もエージェントごとに変えられ、制限なしにもできます。画面の操作のように手順の多い仕事に向きます
-- 会話の途中でも、入力欄の上からモデルと思考の深さを切り替えられます（チャットではセッション単位で保存、Bot では画面を開いている間だけ一時的に上書きし、予定などの自律動作には影響しません）
-- 設定から会話まで、すべて HTTP API でも操作できます
+| プラグイン | 概要 |
+|---|---|
+| [karakuri-zenmai-plugin](https://github.com/KarakuriAgent/karakuri-zenmai-plugin)（ぜんまい） | 会話を振り返って「後で確かめること」を拾い、必要なときだけ Bot から先回りして話しかけます（[設計](docs/proactive.md)） |
+| [karakuri-memo-plugin](https://github.com/KarakuriAgent/karakuri-memo-plugin)（メモ） | Markdown メモの作成・検索・タグ管理を、画面と Bot の道具の両方から使えます |
+| [karakuri-deskduet-plugin](https://github.com/KarakuriAgent/karakuri-deskduet-plugin)（デスクトップ操作） | 別 PC の Linux デスクトップ（[deskduet](https://github.com/fcwu/deskduet)）を Bot が操作でき、ライブ画面からいつでも操作を奪えます |
+| [karakuri-home-assistant-plugin](https://github.com/KarakuriAgent/karakuri-home-assistant-plugin)（Home Assistant） | Home Assistant の機器確認・操作を Bot に提供します（鍵の操作は既定で禁止） |
+| [karakuri-tile-location-plugin](https://github.com/KarakuriAgent/karakuri-tile-location-plugin)（Tile 位置情報） | Tile の位置と移動履歴を地図で見られ、登録地への出入りや見張り依頼で Bot を起こせます |
+| [karakuri-route-plugin](https://github.com/KarakuriAgent/karakuri-route-plugin)（経路と移動時間） | Google Maps と NAVITIME で所要時間と経路を調べ、予定に対する移動予定や重なりを見つけます |
 
 ## 画面
 
@@ -104,9 +40,9 @@ PC 画面
 
 必要なもの：**Node.js 24 以上**、**pnpm**
 
-karakuri は認証の設定が必須です。手元ですぐ画面を試すには、同梱の開発用模擬 IdP を使うのが最短です。上から順に実行するとブラウザで画面を開けます。
+手元ですぐ試すには、同梱の開発用模擬 IdP を使うのが最短です。
 
-### 1. インストールと Web 画面のビルド
+### 1. インストールとビルド
 
 ```sh
 git clone https://github.com/KarakuriAgent/karakuri.git
@@ -117,7 +53,7 @@ pnpm build:web
 
 ### 2. `.env` の作成
 
-リポジトリ直下に `.env` を作り、次の内容を書きます（外部公開や Cloudflare Access を使う場合は [docs/setup.md](docs/setup.md) を参照してください）。
+リポジトリ直下に `.env` を作成します（外部公開や Cloudflare Access の設定は [docs/setup.md](docs/setup.md) を参照）。
 
 ```env
 KARAKURI_PUBLIC_URL=http://127.0.0.1:8670
@@ -127,9 +63,9 @@ OIDC_CLIENT_ID=karakuri-dev
 OIDC_ALLOW_INSECURE=1
 ```
 
-### 3. 起動
+### 3. 起動して開く
 
-別々のターミナルで、模擬 IdP と karakuri サーバーを起動します。
+別々のターミナルで模擬 IdP とサーバーを起動し、`http://127.0.0.1:8670` を開きます。
 
 ```sh
 # ターミナル 1（開発用の模擬 IdP）
@@ -137,48 +73,22 @@ pnpm mock-idp
 ```
 
 ```sh
-# ターミナル 2（API と Web 画面を http://127.0.0.1:8670 で配信）
+# ターミナル 2（API と Web 画面を配信）
 pnpm start
 ```
 
-### 4. ブラウザで開く
-
-ブラウザで `http://127.0.0.1:8670` を開くと、模擬 IdP で自動的にログインして最初の画面が表示されます。
-
-- 起動時に手元の omlx（ポート 8000）や ollama（ポート 11434）が見つかれば、プロバイダーとモデルが自動で登録されます（omlx に API キーが必要な場合は `.env` に `OMLX_API_KEY` を書くか、設定画面から登録してください）
-- モデルが見つからなかった場合は、設定画面からプロバイダーとモデルを追加してください
-- モデルが用意できたら、画面の案内に従ってメインの Bot を作成すると使い始められます
-
-ホットリロードしながらの開発、Cloudflare Access を使った外部公開、macOS の自動起動、Claude の追加手順は [docs/setup.md](docs/setup.md) にまとめています。
+起動時に手元の omlx（8000）や ollama（11434）が見つかれば自動で登録されます。モデルを用意してメインの Bot を作れば使い始められます。開発モード、macOS の自動起動、Android アプリや各種機能の設定は [docs/setup.md](docs/setup.md) を参照してください。
 
 ## しくみの概要
 
-- **単一サーバーとローカル保存**：API サーバー（Node.js / Hono）がビルド済みの Web 画面（React）もまとめて配信します。会話履歴や設定は `~/.karakuri/` の SQLite に保存され、API キーは暗号化されます
-- **画面を閉じても止まらない実行**：エージェントの実行（`pi-agent-core` / `pi-ai`）は HTTP 接続から切り離されているため、途中でページを閉じても最後まで処理して結果を保存します
-- **外部 IdP による認証**：本番運用では Cloudflare Access などの OIDC プロバイダーでログインし、許可したメールアドレスだけを通します。開発用の模擬 IdP は本体から分離されています
-- **拡張しやすい分離構造**：ドメインロジック（`packages/core`）はモデル実行エンジンや保存先と切り離されており、道具の種類やフックを後から差し込める設計になっています
+- **単一サーバーとローカル保存**：API サーバー（Node.js / Hono）が Web 画面（React）も配信します。データと暗号化した API キーは `~/.karakuri/` の SQLite に保存されます
+- **Web と Android の共通クライアント**：通信や状態管理を `packages/client` にまとめ、`apps/web` と `apps/mobile`（Expo）の両方から利用します
+- **画面を閉じても止まらない実行**：エージェントの実行（`pi-agent-core` / `pi-ai`）は HTTP 接続から切り離されており、途中で閉じても処理と保存を続けます
+- **OIDC 認証と拡張しやすい構造**：本番は Cloudflare Access などの OIDC IdP で認証し、ドメイン層（`packages/core`）はエンジン・保存先・道具と分離されています
 
 ## ドキュメント
 
-- [docs/setup.md](docs/setup.md) — 導入と運用（認証、Cloudflare Access、launchd での自動起動、開発用の模擬 IdP・テスト、各種機能の設定）
-- [docs/api.md](docs/api.md) — HTTP API 一覧と動作の決まり（チャット、Bot、中期記憶、SSE、思考の設定）
-- [docs/architecture.md](docs/architecture.md) — パッケージ構成、依存の向き、差し替えポイント
-- [docs/bot-memory.md](docs/bot-memory.md) — 構造化メッセージ・思考の設定・中期記憶の設計と測定結果
-- [docs/long-term-memory.md](docs/long-term-memory.md) — 長期記憶の設計と、埋め込みモデルの評価
-- [docs/conversation-search.md](docs/conversation-search.md) — 会話の検索（左メニューと、言葉で探す道具）の設計
-- [docs/bot-ui.md](docs/bot-ui.md) — メインの Bot・グループ・画面の設計
-- [docs/model-override.md](docs/model-override.md) — チャット・Bot 画面からの動的なモデル・思考レベル変更の設計
-- [docs/tools.md](docs/tools.md) — 道具（ツール）の設計
-- [docs/tool-approval.md](docs/tool-approval.md) — 道具を使う前の承認・自動判定・禁止の設計
-- [docs/web-tools.md](docs/web-tools.md) — Web 検索とページの読み取りの設計
-- [docs/image-generation.md](docs/image-generation.md) — 画像の生成の設計
-- [docs/command-execution.md](docs/command-execution.md) — コマンド実行の設計
-- [docs/file-tools.md](docs/file-tools.md) — ファイルの読み書きと検索、秘密のファイルを守る仕組みの設計
-- [docs/skills.md](docs/skills.md) — スキル（手順書）の設計
-- [docs/schedule.md](docs/schedule.md) — 定期実行とリマインドの設計
-- [docs/notifications.md](docs/notifications.md) — スマホへの通知の設計
-- [docs/mobile-app.md](docs/mobile-app.md) — スマホのアプリ（開発中。Expo）と、Web と共有するクライアントの設計
-- [docs/mcp.md](docs/mcp.md) — MCP 接続の設計（道具・リソース・定型文・OAuth・途中の質問・変更の見張り・長い処理・スキルの取り込み・画面）
-- [docs/voice.md](docs/voice.md) — 音声通話（speech.cpp 連携・割り込み・自動終話・Irodori v5 の表現タグ）の設計
-- [docs/plugins.md](docs/plugins.md) — 外部プラグイン機構の設計（道具・プロンプト・フック・通知先・外部イベント・チャット窓口・会話の読み取り・モデルの利用・保存・HTTP API・WebSocket 中継・Web 画面・部品で作る画面）
-- [docs/proactive.md](docs/proactive.md) — 先回りして動く Bot の設計（プラグインで作る）
+- **導入・全般**：[setup.md](docs/setup.md)（導入と運用）・[api.md](docs/api.md)（HTTP API）・[architecture.md](docs/architecture.md)（構成）
+- **会話・記憶**：[bot-ui.md](docs/bot-ui.md)・[bot-memory.md](docs/bot-memory.md)・[long-term-memory.md](docs/long-term-memory.md)・[chat-compaction.md](docs/chat-compaction.md)・[conversation-search.md](docs/conversation-search.md)・[model-override.md](docs/model-override.md)
+- **道具・拡張**：[tools.md](docs/tools.md)・[tool-approval.md](docs/tool-approval.md)・[web-tools.md](docs/web-tools.md)・[image-generation.md](docs/image-generation.md)・[command-execution.md](docs/command-execution.md)・[file-tools.md](docs/file-tools.md)・[skills.md](docs/skills.md)・[mcp.md](docs/mcp.md)・[plugins.md](docs/plugins.md)・[proactive.md](docs/proactive.md)
+- **自動化・通知・音声・アプリ**：[schedule.md](docs/schedule.md)・[notifications.md](docs/notifications.md)・[voice.md](docs/voice.md)・[mobile-app.md](docs/mobile-app.md)
