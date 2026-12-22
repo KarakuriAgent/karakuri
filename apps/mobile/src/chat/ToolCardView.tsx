@@ -79,7 +79,7 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
     <>
       <View style={[s.card, { borderColor: waiting ? l.amberBorder : l.line }]}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Pressable onPress={() => setOpen(!open)} style={[s.head, { flex: 1, minWidth: 0 }]} accessibilityState={{ expanded: open }}>
+        <Pressable onPress={() => setOpen(!open)} style={s.head} accessibilityState={{ expanded: open }}>
           {waiting ? (
             <Hand size={14} color={l.amberIcon} accessibilityLabel={pending ? "承認待ち" : "答え待ち"} />
           ) : refused ? (
@@ -182,7 +182,8 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
 const s = StyleSheet.create({
   // mt-2 w-fit max-w-full rounded-xl border text-[13px]
   card: { marginTop: 8, alignSelf: "flex-start", maxWidth: "100%", borderWidth: 1, borderRadius: 12 },
-  head: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  // flex: 1 にしない。カードの幅は中身で決まるので、元の幅が 0 になってカードごとつぶれる
+  head: { flexGrow: 1, flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   label: { fontSize: 13, lineHeight: 20, fontWeight: "500", flexShrink: 0 },
   summary: { fontSize: 13, lineHeight: 20, flexShrink: 1, minWidth: 0 },
   mark: { marginLeft: "auto", paddingLeft: 8, fontSize: 12, flexShrink: 0 },
