@@ -1,6 +1,7 @@
 {
   "name": "karakuri",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.15.0",
   "engines": {
