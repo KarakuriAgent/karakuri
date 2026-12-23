@@ -2,14 +2,16 @@ import { useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { api, MAIN_GROUP_ID, type BotGroup } from "../lib/api";
 import { useApp } from "../lib/store";
-import { Button, Field, Input, Modal } from "../components/ui";
+import { Button, Field, Input, Modal, Select } from "../components/ui";
 
 export function GroupForm({ initial, onClose, onSaved, onDeleted }: { initial?: BotGroup; onClose(): void; onSaved?(g: BotGroup): void; onDeleted?(): void }) {
   const { groups, bots, reloadConfig, report } = useApp();
   const [name, setName] = useState(initial?.name ?? "");
+  const [lead, setLead] = useState(initial?.leadBotId ?? "");
   const [busy, setBusy] = useState(false);
   const index = groups.findIndex((g) => g.id === initial?.id);
-  const members = bots.filter((b) => b.groupId === initial?.id).length;
+  const members = bots.filter((b) => b.groupId === initial?.id);
+  const canLead = !!initial && initial.id !== MAIN_GROUP_ID;
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -23,7 +25,7 @@ export function GroupForm({ initial, onClose, onSaved, onDeleted }: { initial?: 
   };
   const save = () =>
     run(async () => {
-      const g = initial ? await api.updateGroup(initial.id, { name: name.trim() }) : await api.createGroup(name.trim());
+      const g = initial ? await api.updateGroup(initial.id, { name: name.trim(), ...(canLead ? { leadBotId: lead || null } : {}) }) : await api.createGroup(name.trim());
       await reloadConfig();
       onSaved?.(g);
       onClose();
@@ -61,6 +63,18 @@ export function GroupForm({ initial, onClose, onSaved, onDeleted }: { initial?: 
       <Field label="グループの名前" hint={initial ? undefined : "Bot がやりとりできるのは、同じグループの Bot だけです"}>
         <Input autoFocus maxLength={50} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && name.trim() && !busy && void save()} placeholder="開発" />
       </Field>
+      {canLead && (
+        <Field label="代表の Bot（任意）" hint="左メニューの上に、メインの Bot と並べて出します">
+          <Select value={lead} onChange={(e) => setLead(e.target.value)}>
+            <option value="">なし</option>
+            {members.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
       {initial && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" icon={<ArrowUp className="size-3.5" />} disabled={busy || index <= 0} onClick={() => void move(-1)}>
@@ -71,11 +85,11 @@ export function GroupForm({ initial, onClose, onSaved, onDeleted }: { initial?: 
           </Button>
           <div className="flex-1" />
           {initial.id !== MAIN_GROUP_ID && (
-            <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} disabled={busy || members > 0} onClick={() => void remove()}>
+            <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} disabled={busy || members.length > 0} onClick={() => void remove()}>
               削除
             </Button>
           )}
-          {initial.id !== MAIN_GROUP_ID && members > 0 && <p className="w-full text-right text-xs text-zinc-500">削除するには、先に中の Bot を移動するか削除してください</p>}
+          {initial.id !== MAIN_GROUP_ID && members.length > 0 && <p className="w-full text-right text-xs text-zinc-500">削除するには、先に中の Bot を移動するか削除してください</p>}
         </div>
       )}
     </Modal>

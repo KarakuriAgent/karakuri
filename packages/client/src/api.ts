@@ -411,7 +411,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
 
     groups: () => json<BotGroup[]>("GET", "/v1/groups"),
     createGroup: (name: string) => json<BotGroup>("POST", "/v1/groups", { name }),
-    updateGroup: (id: string, b: { name?: string; order?: number }) => json<BotGroup>("PATCH", `/v1/groups/${enc(id)}`, b),
+    updateGroup: (id: string, b: { name?: string; order?: number; leadBotId?: string | null }) => json<BotGroup>("PATCH", `/v1/groups/${enc(id)}`, b),
     deleteGroup: (id: string) => json<void>("DELETE", `/v1/groups/${enc(id)}`),
 
     bots: () => json<BotView[]>("GET", "/v1/bots"),

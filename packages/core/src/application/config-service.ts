@@ -279,6 +279,7 @@ export class ConfigService {
       messaging: input.messaging ?? prev?.messaging ?? true,
       notify: input.notify ?? prev?.notify,
     });
+    if (prev?.groupId && prev.groupId !== next.groupId) await this.clearGroupLead(prev.groupId, next.id);
     await this.tools?.agentChanged(prev, next);
     return next;
   }
@@ -322,8 +323,22 @@ export class ConfigService {
     return this.stores.groups.upsert({ id: randomIds.next("grp"), name, order, createdAt: new Date().toISOString() });
   }
 
-  async updateGroup(id: string, patch: { name?: string; order?: number }): Promise<BotGroup> {
-    return this.stores.groups.upsert({ ...(await this.getGroup(id)), ...patch });
+  async updateGroup(id: string, patch: { name?: string; order?: number; leadBotId?: string | null }): Promise<BotGroup> {
+    const { leadBotId: prevLead, ...group } = await this.getGroup(id);
+    const { leadBotId: wanted, ...rest } = patch;
+    if (wanted) {
+      if (id === MAIN_GROUP_ID) throw invalid("メイングループに代表は決められません。メインの Bot を使ってください");
+      const bot = await this.stores.agents.get(wanted);
+      if (bot?.kind !== "bot") throw notFound("bot", wanted);
+      if (bot.groupId !== id) throw invalid("代表にできるのは、そのグループの Bot だけです");
+    }
+    const leadBotId = wanted === undefined ? prevLead : wanted;
+    return this.stores.groups.upsert({ ...group, ...rest, ...(leadBotId ? { leadBotId } : {}) });
+  }
+
+  /** Bot が別のグループに移ったとき。その Bot が代表なら未指定に戻す */
+  private async clearGroupLead(groupId: string, botId: string): Promise<void> {
+    if ((await this.stores.groups.get(groupId))?.leadBotId === botId) await this.updateGroup(groupId, { leadBotId: null });
   }
 
   /** Bot が残っていれば消さない。勝手に移すと、やりとりできる相手が変わってしまうため */

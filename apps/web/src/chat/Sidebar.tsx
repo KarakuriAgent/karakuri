@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, Eye, EyeOff, Folder, Hand, Loader2, MoreHorizontal, OctagonX, Pencil, Puzzle, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { api, type BotState, type BotView, type Session } from "../lib/api";
-import { botsAsking, hitPath, hitSpeaker, hitTime, visibleSessions, type ConversationHit } from "@karakuri/client";
+import { botsAsking, groupLeads, groupMembers, hitPath, hitSpeaker, hitTime, visibleSessions, type ConversationHit } from "@karakuri/client";
 import { useConversationSearch } from "@karakuri/client/react";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
@@ -149,7 +149,7 @@ function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; o
 
 const Asking = ({ className }: { className?: string }) => <Hand className={cx("size-3.5 shrink-0 text-amber-500", className)} aria-label="返事待ち" />;
 
-function BotItem({ bot, active, star, label, onNavigate }: { bot: BotView; active: boolean; star?: boolean; label?: string; onNavigate(): void }) {
+function BotItem({ bot, active, star, note, onNavigate }: { bot: BotView; active: boolean; star?: boolean; note?: string; onNavigate(): void }) {
   const path = `/b/${encodeURIComponent(bot.id)}`;
   return (
     <a
@@ -163,7 +163,8 @@ function BotItem({ bot, active, star, label, onNavigate }: { bot: BotView; activ
       className={cx(row, active ? "bg-zinc-300/70 font-medium dark:bg-[#262626]" : "text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/60")}
     >
       <Avatar agent={bot} working={bot.state.running} className="size-7 text-xs" />
-      <span className="min-w-0 flex-1 truncate">{label ?? bot.name}</span>
+      <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+      {note && <span className="max-w-[40%] shrink-0 truncate text-xs font-normal text-zinc-500">{note}</span>}
       {star && <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="メイン" />}
       <StateMark bots={[bot]} hideUnread={active} />
     </a>
@@ -222,6 +223,9 @@ export function Sidebar({
   const [form, setForm] = useState<"new-group" | "edit-group" | "new-bot" | null>(null);
   const group = groups.find((g) => g.id === groupId);
   const main = bots.find((b) => b.id === settings.mainBotId);
+  const leads = groupLeads(groups, bots);
+  /** 最初のメニューの上に出している Bot。グループの行の印には重ねて出さない */
+  const pinned = new Set([main?.id, ...leads.map((l) => l.bot.id)]);
   /** 開いている Bot の新着は数えない */
   const marked = (list: BotView[]) => list.map((b) => (b.id === botId ? { ...b, state: { ...b.state, unread: false } } : b));
   const busy = bots.some((b) => b.state.running || b.state.waiting > 0);
@@ -293,12 +297,9 @@ export function Sidebar({
               </button>
             </div>
             <div className="space-y-0.5">
-              {bots
-                .filter((b) => b.groupId === group.id)
-                .sort((a, b) => Number(b.id === main?.id) - Number(a.id === main?.id) || a.name.localeCompare(b.name, "ja"))
-                .map((b) => (
-                  <BotItem key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onNavigate={onClose} />
-                ))}
+              {groupMembers(group, bots, main?.id).map((b) => (
+                <BotItem key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onNavigate={onClose} />
+              ))}
               <button className={cx(row, hover, "text-zinc-500")} onClick={() => setForm("new-bot")}>
                 <SquarePlus className="mx-1 size-5 shrink-0" /> Bot を追加
               </button>
@@ -307,14 +308,19 @@ export function Sidebar({
         </>
       ) : (
         <nav className="flex-1 overflow-y-auto px-3 pb-3">
-          <h1 className="truncate px-3 pt-6 pb-5 text-2xl font-bold">{main?.name ?? "karakuri"}</h1>
-          {main ? (
-            <BotItem bot={main} label="メインチャット" active={main.id === botId} onNavigate={onClose} />
-          ) : (
-            <button className={cx(row, hover, "text-zinc-500")} onClick={() => go("/")}>
-              <Star className="mx-1 size-5 shrink-0" /> メインの Bot を設定
-            </button>
-          )}
+          <h1 className="truncate px-3 pt-6 pb-5 text-2xl font-bold">karakuri</h1>
+          <div className="space-y-0.5">
+            {main ? (
+              <BotItem bot={main} star active={main.id === botId} onNavigate={onClose} />
+            ) : (
+              <button className={cx(row, hover, "text-zinc-500")} onClick={() => go("/")}>
+                <Star className="mx-1 size-5 shrink-0" /> メインの Bot を設定
+              </button>
+            )}
+            {leads.map(({ group: g, bot }) => (
+              <BotItem key={bot.id} bot={bot} note={g.name} active={bot.id === botId} onNavigate={onClose} />
+            ))}
+          </div>
           <hr className={line} />
           <div className={heading}>グループ</div>
           <div className="space-y-0.5">
@@ -322,8 +328,8 @@ export function Sidebar({
               <button key={g.id} className={cx(row, hover)} onClick={() => onGroup(g.id)}>
                 <Folder className="mx-1 size-5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{g.name}</span>
-                {/* メインの Bot の印は、上の「メインチャット」に出ている */}
-                <StateMark bots={marked(bots.filter((b) => b.groupId === g.id && b.id !== main?.id))} />
+                {/* メインと代表の Bot の印は、上の行に出ている */}
+                <StateMark bots={marked(bots.filter((b) => b.groupId === g.id && !pinned.has(b.id)))} />
                 <ChevronRight className="size-4 shrink-0 text-zinc-400" />
               </button>
             ))}

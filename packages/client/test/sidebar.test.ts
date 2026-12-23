@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { BotView, Session } from "../src/api";
-import { anyBotBusy, botMark, searchSidebar, sessionAsking } from "../src/sidebar";
+import type { BotGroup, BotView, Session } from "../src/api";
+import { anyBotBusy, botMark, groupLeads, groupMembers, initialGroupId, searchSidebar, sessionAsking } from "../src/sidebar";
 import { toolLoginMessage, toolLoginOutcome } from "../src/toolLogin";
 
 const bot = (id: string, name: string, state: Partial<BotView["state"]> = {}, description?: string) =>
@@ -17,6 +17,25 @@ describe("sidebar search", () => {
   it("treats untitled chats as 新しいチャット and an empty query as no search", () => {
     expect(searchSidebar("新しい", [], [chat("1"), chat("2", "x")])?.sessions.map((s) => s.id)).toEqual(["1"]);
     expect(searchSidebar("  ", [bot("a", "a")], [])).toBeNull();
+  });
+});
+
+describe("group leads", () => {
+  const at = (id: string, groupId: string) => ({ ...bot(id, id), groupId }) as BotView;
+  const grp = (id: string, order: number, leadBotId?: string) => ({ id, name: id, order, leadBotId, createdAt: "" }) as BotGroup;
+  const bots = [at("m", "main"), at("a", "dev"), at("b", "dev"), at("c", "home"), at("d", "home")];
+  const groups = [grp("home", 2, "c"), grp("main", 0), grp("dev", 1, "b"), grp("empty", 3), grp("stale", 4, "a")];
+
+  it("lists leads in group order and skips a bot that is not in the group", () => {
+    expect(groupLeads(groups, bots).map((l) => [l.group.id, l.bot.id])).toEqual([["dev", "b"], ["home", "c"]]);
+  });
+
+  it("opens the group only for bots not shown at the top", () => {
+    expect(["m", "b", "a", undefined].map((id) => initialGroupId(id, groups, bots, "m"))).toEqual([undefined, undefined, "dev", undefined]);
+  });
+
+  it("puts the lead first in its group", () => {
+    expect(groupMembers(groups[2]!, bots, "m").map((b) => b.id)).toEqual(["b", "a"]);
   });
 });
 

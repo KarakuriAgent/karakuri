@@ -1,5 +1,5 @@
 // 左のメニュー。Web の左メニュー（chat/Sidebar.tsx）と同じ並び・見た目・動き
-// 最初はメインの Bot・グループ・拡張・チャット。グループを押すと、その中の Bot に切り替わる。下に設定・検索・新しいチャット
+// 最初はメインの Bot・グループの代表・グループ・拡張・チャット。グループを押すと、その中の Bot に切り替わる。下に設定・検索・新しいチャット
 // 開くときは、メニューを後ろに置いたまま、画面を右にずらす（Web のスマホと同じ。重ねるのではない）
 import {
   ChevronLeft,
@@ -39,7 +39,7 @@ import {
 } from "react-native";
 import { router, usePathname } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { anyBotBusy, botsAsking, hitPath, hitSpeaker, hitTime, searchSidebar, sessionAsking, UNTITLED_CHAT, visibleSessions, type BotView, type ConversationHit, type Session } from "@karakuri/client";
+import { anyBotBusy, botsAsking, groupLeads, groupMembers, initialGroupId, hitPath, hitSpeaker, hitTime, searchSidebar, sessionAsking, UNTITLED_CHAT, visibleSessions, type BotView, type ConversationHit, type Session } from "@karakuri/client";
 import { useApp, useClient, useConversationSearch } from "@karakuri/client/react";
 import { Avatar } from "../ui/Avatar";
 import { confirmAsk } from "../ui/kit";
@@ -84,7 +84,7 @@ function useRowBg() {
   return (active: boolean, pressed: boolean) => (active ? { backgroundColor: c.active } : pressed ? { backgroundColor: c.press } : null);
 }
 
-function BotRow({ bot, active, star, label, onGo }: { bot: BotView; active: boolean; star?: boolean; label?: string; onGo(path: string): void }) {
+function BotRow({ bot, active, star, note, onGo }: { bot: BotView; active: boolean; star?: boolean; note?: string; onGo(path: string): void }) {
   const t = useTheme();
   const c = useMenuColors();
   const bg = useRowBg();
@@ -96,8 +96,13 @@ function BotRow({ bot, active, star, label, onGo }: { bot: BotView; active: bool
     >
       <Avatar agent={bot} size={28} />
       <Text numberOfLines={1} style={[s.rowText, { color: active ? t.text : c.item, fontWeight: active ? "500" : "400" }]}>
-        {label ?? bot.name}
+        {bot.name}
       </Text>
+      {note && (
+        <Text numberOfLines={1} style={[s.rowNote, { color: c.muted }]}>
+          {note}
+        </Text>
+      )}
       {star && <Star size={14} color={MARK.star} fill={MARK.star} accessibilityLabel="メイン" />}
       <StateMark bots={[bot]} hideUnread={active} />
     </Pressable>
@@ -277,6 +282,9 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
   const group = groups.find((g) => g.id === groupId);
   const main = bots.find((b) => b.id === settings.mainBotId);
   const mainActive = !!main && (path === "/" || botId === main.id);
+  const leads = groupLeads(groups, bots);
+  /** 最初のメニューの上に出している Bot。グループの行の印には重ねて出さない */
+  const pinned = new Set([main?.id, ...leads.map((l) => l.bot.id)]);
   /** 開いている Bot の新着は数えない */
   const marked = (list: BotView[]) => list.map((b) => (b.id === botId ? { ...b, state: { ...b.state, unread: false } } : b));
   const busy = anyBotBusy(bots);
@@ -386,12 +394,9 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
               </Pressable>
             </View>
             <View style={s.list}>
-              {bots
-                .filter((b) => b.groupId === group.id)
-                .sort((a, b) => Number(b.id === main?.id) - Number(a.id === main?.id) || a.name.localeCompare(b.name, "ja"))
-                .map((b) => (
-                  <BotRow key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onGo={go} />
-                ))}
+              {groupMembers(group, bots, main?.id).map((b) => (
+                <BotRow key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onGo={go} />
+              ))}
               <Pressable onPress={() => setForm("new-bot")} style={({ pressed }) => [s.row, pressed && { backgroundColor: c.pressButton }]}>
                 <SquarePlus size={20} color={c.muted} style={s.icon} />
                 <Text style={[s.rowText, { color: c.muted }]}>Bot を追加</Text>
@@ -402,16 +407,21 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
       ) : (
         <ScrollView style={s.nav} contentContainerStyle={s.navBody}>
           <Text numberOfLines={1} style={[s.title, { color: t.text }]}>
-            {main?.name ?? "karakuri"}
+            karakuri
           </Text>
-          {main ? (
-            <BotRow bot={main} label="メインチャット" active={mainActive} onGo={go} />
-          ) : (
-            <Pressable onPress={() => go("/")} style={({ pressed }) => [s.row, pressed && { backgroundColor: c.pressButton }]}>
-              <Star size={20} color={c.muted} style={s.icon} />
-              <Text style={[s.rowText, { color: c.muted }]}>メインの Bot を設定</Text>
-            </Pressable>
-          )}
+          <View style={s.list}>
+            {main ? (
+              <BotRow bot={main} star active={mainActive} onGo={go} />
+            ) : (
+              <Pressable onPress={() => go("/")} style={({ pressed }) => [s.row, pressed && { backgroundColor: c.pressButton }]}>
+                <Star size={20} color={c.muted} style={s.icon} />
+                <Text style={[s.rowText, { color: c.muted }]}>メインの Bot を設定</Text>
+              </Pressable>
+            )}
+            {leads.map(({ group: g, bot }) => (
+              <BotRow key={bot.id} bot={bot} note={g.name} active={bot.id === botId} onGo={go} />
+            ))}
+          </View>
           {line}
           {heading("グループ")}
           <View style={s.list}>
@@ -421,8 +431,8 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
                 <Text numberOfLines={1} style={[s.rowText, { color: t.text }]}>
                   {g.name}
                 </Text>
-                {/* メインの Bot の印は、上の「メインチャット」に出ている */}
-                <StateMark bots={marked(bots.filter((b) => b.groupId === g.id && b.id !== main?.id))} />
+                {/* メインと代表の Bot の印は、上の行に出ている */}
+                <StateMark bots={marked(bots.filter((b) => b.groupId === g.id && !pinned.has(b.id)))} />
                 <ChevronRight size={16} color={c.faint} />
               </Pressable>
             ))}
@@ -520,7 +530,7 @@ export function MenuProvider({ children }: { children: ReactNode }) {
   const t = useTheme();
   const c = useMenuColors();
   const path = usePathname();
-  const { bots, settings } = useApp();
+  const { bots, groups, settings } = useApp();
   const { width: screen } = useWindowDimensions();
   // メニューの幅。w-[82vw] max-w-80
   const width = Math.min(screen * 0.82, 320);
@@ -533,15 +543,15 @@ export function MenuProvider({ children }: { children: ReactNode }) {
   // 開いているグループ。最初に開いたときだけ今の Bot に合わせ、その後はユーザーが選んだときだけ変える
   const [groupId, setGroupId] = useState<string>();
   const chosen = useRef(false);
-  const where = useRef({ path, bots, mainBotId: settings.mainBotId });
-  where.current = { path, bots, mainBotId: settings.mainBotId };
+  const where = useRef({ path, bots, groups, mainBotId: settings.mainBotId });
+  where.current = { path, bots, groups, mainBotId: settings.mainBotId };
 
   const slide = useRef({
     open() {
       if (!chosen.current) {
         chosen.current = true;
-        const { botId } = current(where.current.path);
-        setGroupId(botId && botId !== where.current.mainBotId ? where.current.bots.find((b) => b.id === botId)?.groupId : undefined);
+        const w = where.current;
+        setGroupId(initialGroupId(current(w.path).botId, w.groups, w.bots, w.mainBotId));
       }
       live.current.open = true;
       setShown(true);
@@ -641,6 +651,7 @@ const s = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12 },
   sessionRow: { paddingRight: 36, gap: 8 },
   rowText: { flex: 1, minWidth: 0, fontSize: 15, lineHeight: 22.5 },
+  rowNote: { maxWidth: "40%", flexShrink: 0, fontSize: 12 },
   icon: { marginHorizontal: 4 },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: MARK.unread },
   moreWrap: { position: "absolute", top: 0, bottom: 0, right: 4, justifyContent: "center" },

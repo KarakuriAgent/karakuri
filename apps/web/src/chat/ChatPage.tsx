@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, FolderOpen, Menu, Pencil, SquarePen } from "lucide-react";
 import { api, type ModelOverride, type UserInput } from "../lib/api";
-import { resolveEffectiveModel, workDirOf } from "@karakuri/client";
+import { initialGroupId, resolveEffectiveModel, workDirOf } from "@karakuri/client";
 import { navigate, type Route } from "../lib/router";
 import { useClearNotifications } from "../lib/push";
 import { useApp } from "../lib/store";
@@ -20,13 +20,13 @@ import { pendingSends, useChat } from "@karakuri/client/react";
 import { useVoiceCall, type VoiceCallController } from "./useVoiceCall";
 
 export function ChatPage({ route }: { route: Exclude<Route, { name: "settings" }> }) {
-  const { settings, bots, plugins, toast, report } = useApp();
+  const { settings, bots, groups, plugins, toast, report } = useApp();
   const voice = useVoiceCall({ onError: report, onToast: (m) => toast(m, "info") });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const botId = route.name === "bot" ? route.botId : undefined;
   const pluginPage = route.name === "plugin" ? { pluginId: route.pluginId, pageId: route.pageId } : undefined;
   // 左に開いているグループ。最初だけ今の Bot に合わせ、その後はユーザーが選んだときだけ変える
-  const [groupId, setGroupId] = useState(() => (botId && botId !== settings.mainBotId ? bots.find((b) => b.id === botId)?.groupId : undefined));
+  const [groupId, setGroupId] = useState(() => initialGroupId(botId, groups, bots, settings.mainBotId));
 
   const main = settings.mainBotId;
   const lost = !!botId && !bots.some((b) => b.id === botId);

@@ -376,7 +376,12 @@ export const toolSecretSchema = z.object({ value: z.string().min(1) });
 
 const groupName = z.string().trim().min(1).max(50);
 export const groupCreateSchema = z.object({ name: groupName });
-export const groupUpdateSchema = z.object({ name: groupName.optional(), order: z.number().int().optional() });
+export const groupUpdateSchema = z.object({
+  name: groupName.optional(),
+  order: z.number().int().optional(),
+  /** null で未指定に戻す */
+  leadBotId: id.nullable().optional(),
+});
 
 export const settingsInputSchema = z.object({
   /** null で未指定に戻す */

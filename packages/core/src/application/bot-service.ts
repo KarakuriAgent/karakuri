@@ -123,6 +123,11 @@ export class BotService {
       await this.d.stores.agents.delete(id);
       await this.d.tools?.agentChanged(a, null);
       if ((await this.d.stores.settings.get()).mainBotId === id) await this.d.stores.settings.update({ mainBotId: undefined });
+      const group = a.groupId ? await this.d.stores.groups.get(a.groupId) : null;
+      if (group?.leadBotId === id) {
+        const { leadBotId: _gone, ...rest } = group;
+        await this.d.stores.groups.upsert(rest);
+      }
       for (const item of await this.d.stores.inbox.listOpen(id)) await this.settle(item, { error: "宛先の Bot が削除されました" });
       const chat = await this.findChat(id);
       if (chat) {

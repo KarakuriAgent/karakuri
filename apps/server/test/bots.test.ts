@@ -328,6 +328,30 @@ describe.each([
     expect((await t.call("DELETE", `/v1/groups/${dev.id}`)).status).toBe(204);
   });
 
+  it("keeps one lead per group and clears it when the bot moves or is deleted", async () => {
+    const dev = (await t.call("POST", "/v1/groups", { name: "開発" })).json;
+    const patch = (id: string, b: object) => t.call("PATCH", `/v1/groups/${id}`, b);
+    const lead = async () => (await t.call("GET", "/v1/groups")).json.find((g: any) => g.id === dev.id).leadBotId;
+    expect((await patch(dev.id, { leadBotId: "bob" })).status).toBe(400); // まだメイングループにいる
+    expect((await patch("main", { leadBotId: "bob" })).status).toBe(400);
+    expect((await patch(dev.id, { leadBotId: "nope" })).status).toBe(404);
+    await put("bob", { groupId: dev.id });
+    expect((await patch(dev.id, { leadBotId: "bob" })).json.leadBotId).toBe("bob");
+    await patch(dev.id, { name: "開発部" }); // 省略したら今のまま
+    await put("bob");
+    expect(await lead()).toBe("bob");
+    await patch(dev.id, { leadBotId: null });
+    expect(await lead()).toBeUndefined();
+
+    await patch(dev.id, { leadBotId: "bob" });
+    await put("bob", { groupId: "main" });
+    expect(await lead()).toBeUndefined();
+    await put("bob", { groupId: dev.id });
+    await patch(dev.id, { leadBotId: "bob" });
+    expect((await t.call("DELETE", "/v1/bots/bob")).status).toBe(204);
+    expect(await lead()).toBeUndefined();
+  });
+
   it("uses the current group even when it changes during a run, but still delivers promised replies", async () => {
     const dev = (await t.call("POST", "/v1/groups", { name: "開発" })).json;
     const g = gate();
