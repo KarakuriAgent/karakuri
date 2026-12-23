@@ -16,6 +16,8 @@ export const PARTS_LIMITS = {
   minRefresh: 5,
   maxRefresh: 86_400,
 } as const;
+/** 選択肢 1 つの長さ */
+export const MAX_CHOICE_CHARS = 200;
 
 const FIELD_TYPES = new Set<UiField["type"]>(["text", "url", "number", "boolean", "secret", "select", "list"]);
 const TONES = new Set<UiTone>(["zinc", "green", "blue", "amber", "red"]);
@@ -98,8 +100,8 @@ function formValues(v: unknown, fields: UiField[]): Record<string, unknown> | un
 
 interface Budget {
   left: number;
-  /** ユーザーの発言として送るボタンを残すか */
-  say?: boolean;
+  /** ユーザーの発言として送る選択肢を残すか */
+  choices?: boolean;
 }
 
 function block(v: unknown, depth: number, budget: Budget): UiBlock | undefined {
@@ -166,14 +168,21 @@ function block(v: unknown, depth: number, budget: Budget): UiBlock | undefined {
       const buttons = arr(v.buttons, PARTS_LIMITS.items).flatMap((b) => {
         if (!isObj(b)) return [];
         const label = str(b.label, 200);
-        const say = b.say === true;
-        const action = say ? undefined : str(b.action, 200);
-        if (!label || (say ? !budget.say : !action)) return [];
+        const action = str(b.action, 200);
+        if (!label || !action) return [];
         const style = pick(b.style, ["primary", "secondary", "danger"] as const);
         const confirm = str(b.confirm, 1000);
-        return [{ label, ...(say ? { say: true as const } : { action: action! }), ...(style ? { style } : {}), ...(confirm ? { confirm } : {}) }];
+        return [{ label, action, ...(style ? { style } : {}), ...(confirm ? { confirm } : {}) }];
       });
       return buttons.length ? one({ type: "buttons", buttons }) : undefined;
+    }
+    case "choices": {
+      if (!budget.choices) return undefined;
+      // 押すと文字がそのまま発言になるので、切り詰めずに捨てる
+      const options = [...new Set(arr(v.options, PARTS_LIMITS.items).flatMap((o) => (typeof o === "string" && o.trim() && o.length <= MAX_CHOICE_CHARS ? [o.trim()] : [])))];
+      if (!options.length) return undefined;
+      const answer = pick(v.answer, options);
+      return one({ type: "choices", options, ...(answer ? { answer } : {}), ...(answer || v.closed === true ? { closed: true as const } : {}) });
     }
     case "form": {
       const id = str(v.id, 100);
@@ -230,7 +239,7 @@ const MAX_CARD_CHARS = 2_500_000;
 export function sanitizeCard(raw: unknown): MessageCard {
   if (!isObj(raw) || !Array.isArray(raw.blocks)) throw new Error("カードは { blocks: [...] } の形で渡してください");
   const title = str(raw.title, 200);
-  const card: MessageCard = { ...(title ? { title } : {}), blocks: blocks(raw.blocks, 1, { left: PARTS_LIMITS.blocks, say: true }), ...(raw.waiting === true ? { waiting: true } : {}) };
+  const card: MessageCard = { ...(title ? { title } : {}), blocks: blocks(raw.blocks, 1, { left: PARTS_LIMITS.blocks, choices: true }), ...(raw.waiting === true ? { waiting: true } : {}) };
   if (!card.blocks.length) throw new Error("カードに出せる部品がありません");
   if (JSON.stringify(card).length > MAX_CARD_CHARS) throw new Error("カードが大きすぎます");
   return card;
@@ -240,23 +249,26 @@ export function sanitizeCard(raw: unknown): MessageCard {
 export function cardAccepts(blocks: UiBlock[], req: CardActionRequest): boolean {
   return blocks.some((b) => {
     if (b.type === "card") return cardAccepts(b.blocks, req);
-    if (b.type === "buttons") return b.buttons.some((x) => ("say" in req ? x.say === true && x.label === req.say : !x.say && x.action === req.action));
-    if ("say" in req) return false;
+    if ("say" in req) return b.type === "choices" && !b.closed && b.options.includes(req.say);
+    if (b.type === "buttons") return b.buttons.some((x) => x.action === req.action);
     if (b.type === "list") return b.items.some((x) => x.action === req.action);
     if (b.type === "form") return b.submit.action === req.action;
     return b.type === "toggle" && b.action === req.action;
   });
 }
 
-/** 答えたカード。発言として送るボタンをなくし、何と答えたかを残す */
-export function answeredCard(card: MessageCard, label: string): MessageCard {
-  const strip = (list: UiBlock[]): UiBlock[] =>
-    list.flatMap((b): UiBlock[] => {
-      if (b.type === "card") return [{ ...b, blocks: strip(b.blocks) }];
-      if (b.type !== "buttons") return [b];
-      const buttons = b.buttons.filter((x) => !x.say);
-      return buttons.length ? [{ ...b, buttons }] : [];
+/** 選択肢を閉じたカード。text（ユーザーの発言）が選択肢のどれかなら、それを選んだことにする。開いた選択肢がなければ undefined */
+export function closeChoices(card: MessageCard, text: string): MessageCard | undefined {
+  let found = false;
+  const close = (list: UiBlock[]): UiBlock[] =>
+    list.map((b): UiBlock => {
+      if (b.type === "card") return { ...b, blocks: close(b.blocks) };
+      if (b.type !== "choices" || b.closed) return b;
+      found = true;
+      const answer = b.options.find((o) => o === text.trim());
+      return { ...b, ...(answer ? { answer } : {}), closed: true };
     });
+  const blocks = close(card.blocks);
   const { waiting: _, ...rest } = card;
-  return { ...rest, blocks: [...strip(card.blocks), { type: "text", text: `「${label}」と答えました`, style: "muted" }] };
+  return found ? { ...rest, blocks } : undefined;
 }

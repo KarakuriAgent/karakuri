@@ -270,7 +270,7 @@ export function createPluginBotsFacade(
       if (!allowed(botId)) return { messages: [] };
       const r = await rt().bots.listPosted(botId, pluginId, { limit: HISTORY_PAGE, ...(before ? { before } : {}) });
       return {
-        messages: r.messages.map((m) => ({ id: m.id, text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(""), at: m.createdAt })).reverse(),
+        messages: r.messages.map((m) => ({ id: m.id, text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(""), at: m.createdAt, ...(m.meta.card ? { card: m.meta.card } : {}) })).reverse(),
         ...(r.next ? { next: r.next } : {}),
       };
     },

@@ -4,7 +4,7 @@ import { isPosted, type CardActionRequest, type MessageCard, closestThinkingLeve
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolContext, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { isLoopback } from "../util/loopback.js";
-import { answeredCard, cardAccepts } from "../util/ui-parts.js";
+import { cardAccepts, closeChoices } from "../util/ui-parts.js";
 import { fitHistoryInMemory, planContext } from "./context-window.js";
 import type { EventHub } from "./event-hub.js";
 import { forModel } from "./message-format.js";
@@ -58,6 +58,8 @@ interface ActiveRun {
   notify: boolean;
   /** 途中でユーザーが発言した */
   joined?: boolean;
+  /** 選択肢を出した */
+  asked?: boolean;
 }
 
 /** Bot と、一覧に出す状態 */
@@ -388,7 +390,7 @@ export class BotService {
       if (!m) return false;
       const { card: old, ...meta } = m.meta;
       const card = patch.card === undefined ? old : (patch.card ?? undefined);
-      await this.savePosted(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}) } });
+      await this.saveCard(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}) } });
       return true;
     });
   }
@@ -415,22 +417,43 @@ export class BotService {
 
   private readonly answering = new Set<string>();
 
-  /** カードの操作を確かめる。発言として送るボタンはここで送り、ほかはプラグインに渡す分を返す */
+  /** 選択肢を出せない理由。出せるなら undefined（1 回の実行で 1 つだけなので、出したことにする） */
+  async claimChoices(botId: string): Promise<string | undefined> {
+    const a = this.active.get(botId);
+    if (!a) return "この会話では選択肢のボタンを出せません。文章で聞いてください";
+    if (this.activeCalls.has(botId) || a.item.voice) return "音声通話では選択肢のボタンを出せません。言葉で聞いてください";
+    if (a.item.author.type === "agent" && !a.item.author.reply) return "ほかの Bot からの依頼では選択肢のボタンを出せません。聞きたいことは、返信の文章に書いてください";
+    if ((await this.origin(botId))?.type === "channel") return "この相手には選択肢のボタンが見えません。文章で聞いてください";
+    if (a.asked) return "選択肢はもう出しています。一度に出せるのは 1 つだけです";
+    a.asked = true;
+    return undefined;
+  }
+
+  /** ユーザーが発言したので、待っていた選択肢を閉じる */
+  private async closeChoices(botId: string, sessionId: string, text: string): Promise<void> {
+    for (const id of (await this.d.stores.sessions.get(sessionId))?.waitingCards ?? []) {
+      const m = await this.d.stores.messages.get(id);
+      const card = m?.meta.card && closeChoices(m.meta.card, text);
+      if (m && card) await this.saveCard(botId, { ...m, meta: { ...m.meta, card } });
+    }
+  }
+
+  /** カードの操作を確かめる。選択肢はここで送り、ほかはプラグインに渡す分を返す */
   async cardAction(messageId: string, req: CardActionRequest): Promise<{ pluginId: string; botId: string } | undefined> {
     const m = await this.d.stores.messages.get(messageId);
     const card = m?.meta.card;
     const chat = m && (await this.d.stores.sessions.get(m.sessionId));
-    if (!m || !card || !chat || m.author?.type !== "event" || !m.author.pluginId) throw notFound("card", messageId);
+    if (!m || !card || chat?.kind !== "bot") throw notFound("card", messageId);
     if (!cardAccepts(card.blocks, req) || this.answering.has(messageId)) throw conflict("このカードの操作は、もう使えません");
-    const { pluginId } = m.author;
-    if (!("say" in req)) return { pluginId, botId: chat.agentId };
+    if (!("say" in req)) {
+      if (m.author?.type !== "event" || !m.author.pluginId) throw notFound("card", messageId);
+      return { pluginId: m.author.pluginId, botId: chat.agentId };
+    }
     this.answering.add(messageId);
     try {
       await this.send(chat.agentId, { text: req.say });
-      await this.lock.run(chat.agentId, async () => {
-        const now = await this.posted(chat.agentId, pluginId, messageId);
-        if (now?.meta.card) await this.savePosted(chat.agentId, { ...now, meta: { ...now.meta, card: answeredCard(now.meta.card, req.say) } });
-      });
+      // 実行中で順番待ちになったときも、すぐに閉じる
+      await this.lock.run(chat.agentId, () => this.closeChoices(chat.agentId, chat.id, req.say));
     } finally {
       this.answering.delete(messageId);
     }
@@ -444,10 +467,13 @@ export class BotService {
     return (await this.findChat(botId))?.id === m.sessionId ? m : undefined;
   }
 
-  private async savePosted(botId: string, message: ChatMessage): Promise<void> {
+  private async saveCard(botId: string, message: ChatMessage): Promise<void> {
     await this.d.stores.messages.append([message]); // 同じ ID なら、元の位置のまま置き換わる
     await this.setWaiting(message.sessionId, message.id, !!message.meta.card?.waiting);
-    this.d.hub.publish({ agentId: botId, event: { type: "message.updated", sessionId: message.sessionId, message } });
+    // 実行中なら、その実行のイベントと順番が入れ替わらないよう、同じ流れに載せる
+    const run = this.d.runs.activeRunOf(message.sessionId);
+    if (run) run.publish({ type: "message.updated", runId: run.runId, message });
+    else this.d.hub.publish({ agentId: botId, event: { type: "message.updated", sessionId: message.sessionId, message } });
     this.publishState(botId);
   }
 
@@ -528,7 +554,7 @@ export class BotService {
       this.cancelMaintenance(botId);
       await this.stopAndSettle(botId);
       await this.d.stores.messages.deleteBySession(chat.id);
-      await this.d.stores.sessions.patch(chat.id, { context: undefined, lastRun: undefined, updatedAt: this.now() });
+      await this.d.stores.sessions.patch(chat.id, { context: undefined, lastRun: undefined, waitingCards: undefined, updatedAt: this.now() });
       await this.d.memory.clear(botId);
       this.d.hub.publish({ agentId: botId, event: { type: "chat.reset", sessionId: chat.id } });
       this.publishState(botId);
@@ -584,6 +610,7 @@ export class BotService {
       // 連鎖のはじめまでたどって、本人以外が発端かを決める
       const root = ((await this.d.stores.inbox.get(item.chainId)) ?? item).author;
       const temporaryModel = target.modelId !== bot.modelId;
+      if (item.author.type === "user") await this.closeChoices(botId, chat.id, item.text);
       const run = await this.d.executor.start({
         session: chat,
         agent: bot,
@@ -609,7 +636,11 @@ export class BotService {
                 },
               },
             }),
-        onInputConsumed: (id) => this.consume(id, active),
+        onInputConsumed: (id) => this.consume(id, active, chat.id),
+        onCard: async (m) => {
+          await this.setWaiting(chat.id, m.id, true);
+          this.publishState(botId);
+        },
       });
       active.run = run;
       active.settled = run.done
@@ -636,13 +667,14 @@ export class BotService {
   }
 
   /** steer した入力が会話に入った */
-  private async consume(inboxId: string, active: ActiveRun): Promise<{ input: UserInput; receivedAt: string; voice?: boolean } | undefined> {
+  private async consume(inboxId: string, active: ActiveRun, sessionId: string): Promise<{ input: UserInput; receivedAt: string; voice?: boolean } | undefined> {
     const asked = this.asked.get(inboxId);
     if (asked) {
       this.asked.delete(inboxId);
       active.askedIds?.delete(inboxId);
       active.notify = true;
       active.joined = true;
+      await this.closeChoices(active.item.agentId, sessionId, asked.input.text);
       return asked;
     }
     const item = await this.d.stores.inbox.get(inboxId);
@@ -651,6 +683,7 @@ export class BotService {
     active.notify = true;
     active.joined = true;
     await this.save([{ ...rest, status: "done", runId: active.run?.runId }]);
+    await this.closeChoices(item.agentId, sessionId, item.text);
     return { input: { text: item.text, images }, receivedAt: item.createdAt, ...(item.voice ? { voice: true } : {}) };
   }
 
@@ -911,5 +944,7 @@ function outcomeOf(r: { messages: ChatMessage[]; events: RunEvent[] }): { text?:
   const end = r.events.at(-1);
   if (end?.type === "run.failed") return { error: end.aborted ? "ユーザーが中断しました" : end.error, aborted: end.aborted };
   const last = r.messages.filter((m) => m.role === "assistant").at(-1);
-  return { text: last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").trim() };
+  // 選択肢を出して終えたときは、質問も伝える（通知の本文になる）
+  const asked = last?.meta.card?.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])) ?? [];
+  return { text: [...(last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])) ?? []), ...asked].join("\n").trim() };
 }

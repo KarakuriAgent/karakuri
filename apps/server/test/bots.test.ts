@@ -102,6 +102,71 @@ describe.each([
     expect((await t.call("PATCH", `/v1/sessions/${s.id}`, { agentId: "bob" })).status).toBe(400);
   });
 
+  it("asks with choice buttons, ends the turn, and marks what the user said", async () => {
+    await t.c.tools.registerSystem();
+    const tools = [{ providerId: "choices", include: ["ask_choice"] }];
+    for (const id of ["alice", "bob"]) expect((await t.call("PUT", `/v1/agents/${id}`, { name: id, modelId: "faux/faux-1", tools })).status).toBe(200);
+    const ask = (question: string, options: unknown = ["赤", "青"]) => fauxAssistantMessage([fauxText("ふむ"), fauxToolCall("ask_choice", { question, options })], { stopReason: "toolUse" });
+    const card = async (n: number) => (await history("alice")).filter((m) => m.meta.card)[n]?.meta.card;
+    const asking = async () => (await t.call("GET", "/v1/bots")).json.find((b: any) => b.id === "alice").state.asking;
+    const events: string[] = [];
+    const ac = new AbortController();
+    void (async () => {
+      for await (const e of t.c.hub.subscribe(ac.signal)) if (e.event.type === "message.updated") events.push((e.event.message.meta.card as any).blocks[1].answer ?? "-");
+    })();
+
+    // 出したら番を終える。モデルは続けて呼ばれない
+    faux.setResponses([ask("どっち？"), fauxAssistantMessage("赤ですね"), ask("次は？"), fauxAssistantMessage("緑ですね")]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "選んで" });
+    await idle("alice");
+    expect(faux.state.callCount).toBe(1);
+    expect(await card(0)).toEqual({ waiting: true, blocks: [{ type: "text", text: "どっち？" }, { type: "choices", options: ["赤", "青"] }] });
+    expect((await history("alice")).map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+    expect((await history("alice"))[2].parts[0].card).toBeUndefined();
+    expect(await asking()).toBe(true);
+
+    // 押すと、本人の発言になる
+    const id = (await history("alice"))[1].id;
+    expect((await t.call("POST", `/v1/messages/${id}/card`, { say: "黒" })).status).toBe(409);
+    expect((await t.call("POST", `/v1/messages/${id}/card`, { say: "赤" })).status).toBe(200);
+    await idle("alice");
+    expect((await card(0)).blocks[1]).toEqual({ type: "choices", options: ["赤", "青"], answer: "赤", closed: true });
+    expect((await t.call("POST", `/v1/messages/${id}/card`, { say: "青" })).status).toBe(409);
+    expect((await summary("alice")).slice(3)).toEqual(["user:赤", "assistant:赤ですね"]);
+    expect(await asking()).toBeUndefined();
+
+    // 自由に書いて答えてもよい
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "次" });
+    await idle("alice");
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "緑" });
+    await idle("alice");
+    expect((await card(1)).blocks[1]).toEqual({ type: "choices", options: ["赤", "青"], closed: true });
+    expect(await asking()).toBeUndefined();
+    expect(events).toEqual(["-", "赤", "-", "-"]);
+    ac.abort();
+
+    // 選択肢が足りない・ボタンを見る人がいないときは断り、モデルに続けさせる
+    const refused: string[] = [];
+    faux.setResponses(
+      Array.from({ length: 12 }, () => (ctx: any) => {
+        const last = ctx.messages.at(-1);
+        const text = textOf(last);
+        if (last.role === "toolResult") return text.includes("送信しました") ? fauxAssistantMessage("頼みました") : (refused.push(text), fauxAssistantMessage("文章で聞きます"));
+        if (text.includes("Bob に頼んで")) return fauxAssistantMessage([sendTo("bob", "調べて", { expects_reply: false })], { stopReason: "toolUse" });
+        return ask("x", text.includes("1 つだけ") ? ["赤", "赤"] : undefined);
+      }),
+    );
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "1 つだけ" });
+    await idle("alice");
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "Bob に頼んで" });
+    await idle("alice", "bob");
+    expect((await t.call("PUT", "/v1/agents/chat", { name: "chat", modelId: "faux/faux-1", tools })).status).toBe(200);
+    const s = (await t.call("POST", "/v1/sessions", {})).json;
+    await t.request("POST", `/v1/sessions/${s.id}/messages`, { text: "選んで" }).then((r) => r.text());
+    expect(refused).toEqual([expect.stringContaining("options"), expect.stringContaining("ほかの Bot からの依頼"), expect.stringContaining("この会話では")]);
+    expect((await t.call("GET", "/v1/bots")).json.every((b: any) => !b.state.asking)).toBe(true);
+  });
+
   it("continues one chat per bot, separate from sessions", async () => {
     faux.setResponses([
       fauxAssistantMessage("1"),

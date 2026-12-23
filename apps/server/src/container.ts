@@ -51,7 +51,7 @@ import { webPush } from "@karakuri/push-web";
 import { fcmPush } from "@karakuri/push-fcm";
 import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
-import { basicTools, conversationTools, scheduleTools } from "@karakuri/tools-basic";
+import { basicTools, choiceTools, conversationTools, scheduleTools } from "@karakuri/tools-basic";
 import { commandTools } from "@karakuri/tools-command";
 import { imageTools } from "@karakuri/tools-image";
 import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
@@ -172,6 +172,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const baseDrivers = o.toolDrivers ?? [
     basicTools({ timezone: async () => (await stores.settings.get()).timezone }),
     scheduleTools({ service: () => schedules }),
+    choiceTools({ claim: (id) => bots.claimChoices(id) }),
     conversationTools({ search, origin: (id) => bots.origin(id), timezone: async () => (await stores.settings.get()).timezone }),
     webTools(),
     imageTools(),

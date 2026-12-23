@@ -307,7 +307,7 @@ rt.bots.post({ botId, sourceName, text, dedupeKey?, card? }): Promise<{ accepted
 ```ts
 rt.bots.update({ botId, messageId, text?, card? }): Promise<boolean>   // card: null でカードを外す。並びは変わらない
 rt.bots.remove(botId, messageId): Promise<boolean>
-rt.bots.posted(botId, before?): Promise<{ messages: { id; text; at }[]; next? }>   // 新しい順
+rt.bots.posted(botId, before?): Promise<{ messages: { id; text; at; card? }[]; next? }>   // 新しい順
 ```
 
 ### モデルを 1 回使う（`rt.models.list()` / `rt.models.generate(input)`、`models`）
@@ -504,13 +504,15 @@ ctx.registerCardHandler(async ({ botId, messageId, action, values }) => {
 
 await rt.bots.post({
   botId, sourceName: "外", text: "どちらにしますか？ A / B",
-  card: { waiting: true, blocks: [{ type: "buttons", buttons: [{ label: "A", say: true }, { label: "B", say: true }] }] },
+  card: { waiting: true, blocks: [{ type: "choices", options: ["A", "B"] }] },
 });
 ```
 
 - モデル・通知・検索が使うのは `text` だけ。カードがなくても分かる文にする
-- ボタンは 2 種類。`action` はプラグインの `registerCardHandler` に届き、モデルは動かない。`say: true` は、**見えている `label` の文字を、そのままユーザーの発言として送る**（本人が書いて送ったのと同じ）。別の文は送れない。送った後は、そのボタンをなくして「「A」と答えました」と残す
-- `waiting: true` の間は枠の色を変え、Bot の一覧に返事待ちの印を出す。`say` で答えたら自動で外れる。ほかは `update` で外す
+- ボタンの `action` はプラグインの `registerCardHandler` に届き、モデルは動かない
+- 部品 `choices` は、1 つ選んでもらう質問の選択肢（カードだけで使える。1 つ 200 文字まで）。押すと、**見えている文字を、そのままユーザーの発言として送る**（本人が書いて送ったのと同じ）。別の文は送れない
+- 選択肢は、ユーザーが次に発言したら本体が閉じ、選んだものに印を付ける（`{ options, answer?, closed: true }`）。入力欄に自由に書いたときは `answer` なしで閉じる。karakuri の外で答えたときは、プラグインが `update` でこの形にする
+- `waiting: true` の間は枠の色を変え、Bot の一覧に返事待ちの印を出す。選択肢を閉じたら自動で外れる。ほかは `update` で外す
 - 押せるのは、今のカードにある操作だけ。古い画面から押すと 409
 - カードの操作は、本体の道具の承認とは別のもの。承認の決まりには影響しない
 - 画面と同じ決まりでそろえる。`refreshSeconds` は使えない。そろえた後の JSON は 250 万文字まで（`data:` の画像 1 枚が入る大きさ）

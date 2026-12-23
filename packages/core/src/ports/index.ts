@@ -18,6 +18,7 @@ import type { AppView, AppViewData, UiPage,
   ProviderConfig,
   PushDevice,
   PushTarget,
+  MessageCard,
   QuestionAnswer,
   QuestionRequest,
   RunEvent,
@@ -139,6 +140,8 @@ export interface ToolResultMeta {
   /** 道具が作ったファイル */
   files?: ToolFileRef[];
   approval?: ApprovalMark;
+  /** 道具を呼んだ応答に添えるカード（そろえ済み） */
+  card?: MessageCard;
 }
 
 export type JSONSchema = Record<string, unknown>;
@@ -185,6 +188,10 @@ export interface ToolResult {
   ui?: UiPage;
   /** ユーザーに見せるファイル（生成した画像など）。モデルには渡さず、保存した ID だけを伝える */
   files?: { name: string; mimeType: string; data: Uint8Array }[];
+  /** ユーザーに選んでもらう質問。道具を呼んだ応答にボタンで出し、そこで番を終える。Bot の会話だけ */
+  choices?: { question: string; options: string[] };
+  /** この結果をモデルに渡して続けさせず、番を終える。core が付ける */
+  endTurn?: boolean;
 }
 
 export interface RunHooks {

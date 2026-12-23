@@ -73,6 +73,9 @@ export function useRunView() {
             setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
             setDraft((d) => (d?.id === e.message.id ? null : d));
             break;
+          case "message.updated":
+            setMessages((m) => m.map((x) => (x.id === e.message.id ? e.message : x)));
+            break;
           case "run.completed":
             ended = true;
             setRunId(null);

@@ -969,6 +969,8 @@ export type RunEvent =
   | { type: "question.asked"; runId: string; question: ToolQuestion }
   | { type: "question.resolved"; runId: string; questionId: string }
   | { type: "message.completed"; runId: string; message: ChatMessage }
+  /** 会話のメッセージに添えたカードが変わった */
+  | { type: "message.updated"; runId: string; message: ChatMessage }
   /** 会話が長くなったので、古い部分を要約している（チャットだけ） */
   | { type: "context.compacting"; runId: string }
   /** 要約が終わった。startMessageId より前を summary に置き換えた。summary がなければ要約できず、古い道具の結果を省いて続けた */
@@ -1035,7 +1037,7 @@ export type ServerEvent =
   | { agentId: string; event: { type: "call.marker"; sessionId: string; message: ChatMessage } }
   /** プラグインが Bot の発言を足した */
   | { agentId: string; event: { type: "message.posted"; sessionId: string; message: ChatMessage } }
-  /** プラグインが、足した発言を書き換えた・消した */
+  /** プラグインが、足した発言を書き換えた・消した。選択肢に答えたときも */
   | { agentId: string; event: { type: "message.updated"; sessionId: string; message: ChatMessage } }
   | { agentId: string; event: { type: "message.removed"; sessionId: string; messageId: string } }
   | { agentId: string; event: { type: "memory.updating" } }
@@ -1135,8 +1137,10 @@ export type UiBlock =
   | { type: "list"; items: { title: string; subtitle?: string; badge?: { text: string; tone?: UiTone }; action?: string }[] }
   | { type: "table"; columns: string[]; rows: string[][] }
   | { type: "stats"; items: { label: string; value: string }[] }
-  /** action はプラグインに届く。say は label の文字を、ユーザーの発言として送る（会話のカードだけ。action は要らない） */
-  | { type: "buttons"; buttons: { label: string; action?: string; say?: true; style?: "primary" | "secondary" | "danger"; confirm?: string }[] }
+  /** 1 つ選ぶ質問の選択肢（会話のカードだけ）。押すと、その文字をユーザーの発言として送る。answer は選んだもの。closed なら、もう押せない */
+  | { type: "choices"; options: string[]; answer?: string; closed?: true }
+  /** action はプラグインに届く */
+  | { type: "buttons"; buttons: { label: string; action: string; style?: "primary" | "secondary" | "danger"; confirm?: string }[] }
   /** 送ると { action: submit.action, values } が届く。secret の値は画面に返さない */
   | { type: "form"; id: string; fields: UiField[]; values?: Record<string, unknown>; submit: { label: string; action: string } }
   /** 切り替えると { action, value } が届く */
@@ -1156,7 +1160,7 @@ export interface UiPage {
 /** 会話の発言に添えるカード。waiting なら、答えを待っている印を出す */
 export type MessageCard = Pick<UiPage, "title" | "blocks"> & { waiting?: true };
 
-/** 会話のカードへの操作。say は、押したボタンの label */
+/** 会話のカードへの操作。say は、押した選択肢の文字 */
 export type CardActionRequest = UiActionRequest | { say: string };
 
 /** 部品で作る画面への操作 */

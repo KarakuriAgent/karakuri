@@ -72,8 +72,13 @@ function withResultMeta<E extends { type: string }>(e: E | RunEvent, meta: Reado
     return approval ? { ...ev, approval } : ev;
   }
   if (ev.type !== "message.completed" || ev.message.role !== "tool") return e;
-  const parts = ev.message.parts.map((p) => (p.type === "toolResult" ? { ...p, ...meta.get(p.callId) } : p));
+  const parts = ev.message.parts.map((p) => (p.type === "toolResult" ? { ...p, ...shown(meta.get(p.callId)) } : p));
   return { ...ev, message: { ...ev.message, parts } };
+}
+
+/** カードは、結果ではなく呼び出した応答に付ける */
+function shown({ card: _, ...rest }: ToolResultMeta = {}): Omit<ToolResultMeta, "card"> {
+  return rest;
 }
 
 /** モデルに渡す直前の状態 */
@@ -112,6 +117,8 @@ export interface RunStartRequest {
   origin?: MessageAuthor;
   /** 音声通話モードでの発言か */
   voice?: boolean;
+  /** 道具が、呼び出した応答にカードを添えたとき。なければカードは付けない */
+  onCard?(message: ChatMessage): Promise<void>;
   /** steer した入力が会話に入ったとき。戻り値を履歴に保存する */
   onInputConsumed?(inputId: string): Promise<{ input: UserInput; receivedAt: string; voice?: boolean } | undefined>;
 }
@@ -329,6 +336,15 @@ export class RunExecutor {
           saved.push(message);
           if (message.meta.usage) usage = addUsage(usage, message.meta.usage);
           emit(message === e.message ? e : { ...e, message });
+          for (const p of message.role === "tool" && req.onCard ? message.parts : []) {
+            const card = p.type === "toolResult" ? spec.resultMeta.get(p.callId)?.card : undefined;
+            const i = card && p.type === "toolResult" ? saved.findLastIndex((m) => m.parts.some((x) => x.type === "toolCall" && x.callId === p.callId)) : -1;
+            if (!card || i < 0) continue;
+            const asked = (saved[i] = { ...saved[i]!, meta: { ...saved[i]!.meta, card } });
+            await stores.messages.append([asked]); // 同じ ID なら、元の位置のまま置き換わる
+            await req.onCard!(asked);
+            emit({ type: "message.updated", runId, message: asked });
+          }
           if (!stopped && (stopped = guard(e))) {
             logger.warn("run stopped", { runId, reason: stopped });
             handle.abort();

@@ -1,6 +1,6 @@
 // 部品で作るプラグインの画面を、Web の部品で描く
 import { useState } from "react";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { Check, ChevronRight, Loader2 } from "lucide-react";
 import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl } from "@karakuri/client";
 import { useCard, usePartsPage } from "@karakuri/client/react";
 import type { CardActionRequest, MessageCard, UiBlock, UiField, UiPage } from "../lib/api";
@@ -156,6 +156,32 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
           ))}
         </div>
       );
+    case "choices":
+      return (
+        <div className="space-y-2">
+          {b.options.map((o) => (
+            <button
+              key={o}
+              type="button"
+              disabled={busy || b.closed || !act}
+              aria-pressed={b.answer === o}
+              onClick={() => void act?.({ say: o })}
+              className={cx(
+                "flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm [overflow-wrap:anywhere]",
+                b.answer === o
+                  ? "border-(--accent) font-medium"
+                  : b.closed
+                    ? "border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-500"
+                    : "border-zinc-300 hover:bg-zinc-50 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800/60",
+              )}
+            >
+              <span className="min-w-0 flex-1">{o}</span>
+              {b.answer === o && <Check className="size-4 shrink-0 text-(--accent)" aria-label="選んだもの" />}
+            </button>
+          ))}
+          {b.closed ? !b.answer && <p className="text-xs text-zinc-500">選ばずに、会話が進みました</p> : <p className="text-xs text-zinc-500">入力欄に書いて答えることもできます</p>}
+        </div>
+      );
     case "buttons":
       if (!act) return null;
       return (
@@ -166,7 +192,7 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
               size="sm"
               variant={btn.style === "primary" ? "primary" : btn.style === "danger" ? "danger" : "secondary"}
               disabled={busy}
-              onClick={() => (!btn.confirm || confirm(btn.confirm)) && void act(btn.say ? { say: btn.label } : { action: btn.action ?? "" })}
+              onClick={() => (!btn.confirm || confirm(btn.confirm)) && void act({ action: btn.action })}
             >
               {btn.label}
             </Button>

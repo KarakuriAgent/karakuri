@@ -1,5 +1,6 @@
 import { defaultTimezone, formatTimestamp, invalid, systemClock, type Clock, type ToolDriver } from "@karakuri/core";
 
+export { choiceTools } from "./choices.js";
 export { scheduleTools } from "./schedule.js";
 export { conversationTools } from "./conversations.js";
 

@@ -27,6 +27,9 @@ export interface ToolCallView {
   question?: ToolQuestion;
 }
 
+/** 選択肢を出す道具（tools-basic） */
+const ASK_CHOICE = "ask_choice";
+
 const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "appId" | "ui" | "files" | "approval"> => ({
   status: r.isError ? "error" : "done",
   content: r.content,
@@ -50,11 +53,13 @@ export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], run
     if (m.role === "user") last = undefined;
     if (m.role === "assistant") {
       last = m;
-      const calls = m.parts.flatMap((p): ToolCallView[] => (p.type === "toolCall" ? [{ callId: p.callId, name: p.name, args: p.args, status: "missing" }] : []));
+      // 選択肢を出した呼び出しは、選択肢のカードだけで足りる
+      const calls = m.parts.flatMap((p): ToolCallView[] => (p.type === "toolCall" && !(m.meta.card && p.name === ASK_CHOICE) ? [{ callId: p.callId, name: p.name, args: p.args, status: "missing" }] : []));
       if (calls.length) out.set(m.id, calls);
       for (const c of calls) open.set(c.callId, c);
     }
     if (m.role === "tool") {
+      const asked = last?.meta.card && last.parts;
       const orphans: ToolCallView[] = [];
       for (const p of m.parts) {
         if (p.type !== "toolResult") continue;
@@ -62,7 +67,7 @@ export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], run
         if (call) {
           Object.assign(call, fromResult(p));
           open.delete(p.callId);
-        } else orphans.push({ callId: p.callId, name: p.name, ...fromResult(p) });
+        } else if (!asked || !asked.some((x) => x.type === "toolCall" && x.callId === p.callId && x.name === ASK_CHOICE)) orphans.push({ callId: p.callId, name: p.name, ...fromResult(p) });
       }
       if (orphans.length) out.set(m.id, orphans);
     }

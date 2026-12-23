@@ -204,7 +204,7 @@ export function fromPiMessage(msg: Message, ctx: FromPiContext): ChatMessage | u
 // ── tools ───────────────────────────────────────────────────
 
 export function toPiTool(spec: ToolSpec, base: { runId: string; sessionId: string }): AgentTool<TSchema, unknown> {
-  const toPiResult = (r: ToolResult): AgentToolResult<unknown> => ({ content: r.content, details: r.details ?? {} });
+  const toPiResult = (r: ToolResult): AgentToolResult<unknown> => ({ content: r.content, details: r.details ?? {}, ...(r.endTurn ? { terminate: true } : {}) });
   return {
     name: spec.name,
     label: spec.label ?? spec.name,

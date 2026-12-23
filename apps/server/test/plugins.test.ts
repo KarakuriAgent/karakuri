@@ -618,7 +618,8 @@ describe("plugins server integration", () => {
         blocks: [
           { type: "part", name: "hello", data: { name: "花音" }, fallback: "x" },
           { type: "card", blocks: [{ type: "part", name: "broken", fallback: "代わりの文" }, { type: "part", name: "none/x", fallback: "ない" }] },
-          { type: "buttons", buttons: [{ label: "許可", action: "ok" }, { label: "はい", say: true }] },
+          { type: "buttons", buttons: [{ label: "許可", action: "ok" }] },
+          { type: "choices", options: ["はい", "いいえ", "はい", "長".repeat(201)] },
         ],
       },
     });
@@ -628,7 +629,8 @@ describe("plugins server integration", () => {
       blocks: [
         { type: "text", text: "やあ、花音" },
         { type: "card", blocks: [{ type: "text", text: "代わりの文" }, { type: "text", text: "ない" }] },
-        { type: "buttons", buttons: [{ label: "許可", action: "ok" }, { label: "はい", say: true }] },
+        { type: "buttons", buttons: [{ label: "許可", action: "ok" }] },
+        { type: "choices", options: ["はい", "いいえ"] },
       ],
     });
     expect(await asking()).toBe(true);
@@ -647,7 +649,7 @@ describe("plugins server integration", () => {
     await vi.waitFor(async () => expect((await bots.history("alice")).messages.at(-1)?.text).toBe("了解"));
     expect((await bots.history("alice")).messages.map((m) => [m.author.type, m.text])).toEqual([["event", "どうしますか？"], ["user", "はい"], ["assistant", "了解"]]);
     const card = (await call("GET", "/v1/bots/alice/chat/messages")).json.messages[0].meta.card;
-    expect(card.blocks.slice(-2)).toEqual([{ type: "buttons", buttons: [{ label: "許可", action: "ok" }] }, { type: "text", text: "「はい」と答えました", style: "muted" }]);
+    expect(card.blocks.slice(-2)).toEqual([{ type: "buttons", buttons: [{ label: "許可", action: "ok" }] }, { type: "choices", options: ["はい", "いいえ"], answer: "はい", closed: true }]);
     expect(await asking()).toBeUndefined();
     expect((await press(id, { say: "はい" })).status).toBe(409);
     expect(JSON.stringify(lastModelCtx.messages)).not.toContain("やあ、花音"); // カードはモデルに渡さない

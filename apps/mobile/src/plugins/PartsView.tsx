@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChevronRight } from "lucide-react-native";
+import { Check, ChevronRight } from "lucide-react-native";
 import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl, type CardActionRequest, type MessageCard, type UiBlock, type UiField, type UiPage } from "@karakuri/client";
 import { useCard, usePartsPage } from "@karakuri/client/react";
 import { Markdown } from "../ui/Markdown";
@@ -158,6 +158,34 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
         </View>
       );
     }
+    case "choices":
+      return (
+        <View style={{ gap: 8 }}>
+          {b.options.map((o) => {
+            const chosen = b.answer === o;
+            const off = busy || b.closed || !act;
+            return (
+              <Pressable
+                key={o}
+                disabled={off}
+                accessibilityRole="button"
+                accessibilityState={{ selected: chosen, disabled: !!off }}
+                onPress={() => void act?.({ say: o })}
+                style={({ pressed }) => [
+                  s.choice,
+                  { borderColor: chosen ? t.text : t.cardBorder },
+                  pressed ? { backgroundColor: t.secondaryHover } : null,
+                  busy && !b.closed ? { opacity: 0.6 } : null,
+                ]}
+              >
+                <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, fontWeight: chosen ? "600" : "400", color: b.closed && !chosen ? t.subtle : t.text }}>{o}</Text>
+                {chosen ? <Check size={16} color={t.text} accessibilityLabel="選んだもの" /> : null}
+              </Pressable>
+            );
+          })}
+          {b.closed ? b.answer ? null : <Hint small>選ばずに、会話が進みました</Hint> : <Hint small>入力欄に書いて答えることもできます</Hint>}
+        </View>
+      );
     case "buttons":
       if (!act) return null;
       return (
@@ -170,7 +198,7 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
               disabled={busy}
               onPress={async () => {
                 if (btn.confirm && !(await confirmAsk(btn.confirm, { destructive: btn.style === "danger" }))) return;
-                void act(btn.say ? { say: btn.label } : { action: btn.action ?? "" });
+                void act({ action: btn.action });
               }}
             >
               {btn.label}
@@ -347,6 +375,7 @@ const s = StyleSheet.create({
   error: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, fontSize: 12, lineHeight: 16, overflow: "hidden" },
   box: { borderWidth: 1, borderRadius: 12, overflow: "hidden" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  choice: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
   tr: { flexDirection: "row" },
   // px-3 py-2 align-top
   td: { paddingHorizontal: 12, paddingVertical: 8 },

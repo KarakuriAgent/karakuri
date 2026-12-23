@@ -2,7 +2,7 @@
 import type { ToolFileRef } from "../domain/types.js";
 import type { AppViewRepo, Clock, IdGenerator, Logger, ToolContext, ToolFileRepo, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
 import { stopwatch } from "../util/stopwatch.js";
-import { sanitizeUiPage } from "../util/ui-parts.js";
+import { sanitizeCard, sanitizeUiPage } from "../util/ui-parts.js";
 import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
 import type { Interact, Interaction } from "./interactions.js";
 import type { GateCheck } from "./tool-gate.js";
@@ -102,7 +102,9 @@ export class ToolRunner {
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
-        return this.limit(await this.show(spec, this.parts(await this.keep(await this.label(result, ctx), ctx), ctx), ctx), ctx);
+        const asked = this.ask(result, ctx);
+        const r = await this.limit(await this.show(spec, this.parts(await this.keep(await this.label(result, ctx), ctx), ctx), ctx), ctx);
+        return asked ? { ...r, endTurn: true } : r;
       },
     };
   }
@@ -164,6 +166,14 @@ export class ToolRunner {
     }
     if (refs.length) this.resultMeta.set(ctx.callId, { ...this.resultMeta.get(ctx.callId), files: refs });
     return { ...rest, content: [...rest.content, { type: "text", text: notes.join("\n") }] };
+  }
+
+  /** 選んでもらう質問を、応答に添えるカードにする */
+  private ask({ choices: c, isError }: ToolResult, ctx: ToolContext): boolean {
+    if (!c || isError) return false;
+    const card = sanitizeCard({ waiting: true, blocks: [{ type: "text", text: c.question }, { type: "choices", options: c.options }] });
+    this.resultMeta.set(ctx.callId, { ...this.resultMeta.get(ctx.callId), card });
+    return true;
   }
 
   /** 部品で描く結果をそろえて、結果の印に残す。大きすぎれば捨てる */

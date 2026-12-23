@@ -32,6 +32,7 @@ import type {
   UiBlock,
   UiBlockType,
   UiField,
+  MessageCard,
   UiPage,
   UiTone,
   WebPushTarget,
@@ -303,7 +304,7 @@ export interface PluginBotsFacade {
   /** 自分が足した発言を消す。見つからなければ false。"bots:post" が要る */
   remove(botId: string, messageId: string): Promise<boolean>;
   /** 自分が足した発言だけを、会話の新しい方から見る。next があれば、before に渡すと続きを見られる。"bots:post" が要る */
-  posted(botId: string, before?: string): Promise<{ messages: { id: string; text: string; at: string }[]; next?: string }>;
+  posted(botId: string, before?: string): Promise<{ messages: { id: string; text: string; at: string; card?: MessageCard }[]; next?: string }>;
   /** Bot の会話を読む。capabilities に "bots:read" が要り、allowedBots で許可した Bot だけ読める */
   history(botId: string, query?: PluginHistoryQuery): Promise<PluginHistoryResult>;
 }
