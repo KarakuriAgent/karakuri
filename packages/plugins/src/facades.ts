@@ -4,6 +4,7 @@ import {
   externalText,
   invalid,
   isOutsider,
+  isPosted,
   KeyedLock,
   type BotService,
   type CallModel,
@@ -26,6 +27,8 @@ import type {
   PluginCapability,
   PluginEventInput,
   PluginEventResult,
+  PluginPostInput,
+  PluginPostResult,
   PluginEventsFacade,
   PluginHistoryQuery,
   PluginHistoryResult,
@@ -41,6 +44,8 @@ import { resolveInsideDir } from "./manifest.js";
 const MAX_KV_VALUE_BYTES = 1024 * 1024;
 const DEDUPE_TTL_MS = 24 * 60 * 60_000;
 const EVENT_RATE_WINDOW_MS = 60 * 60_000;
+const MAX_POSTS_PER_HOUR = 60;
+const MAX_POST_CHARS = 32_000;
 const MAX_EVENTS_PER_HOUR = 20;
 const HISTORY_PAGE = 100;
 /** 道具の結果ばかりが続いても、読みすぎないための上限 */
@@ -173,7 +178,7 @@ export function createPluginSecrets(
 }
 
 export interface RuntimeServices {
-  bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "sendChannelMessage" | "listMessages">;
+  bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "postMessage" | "sendChannelMessage" | "listMessages">;
   /** 登録したモデルと、それを 1 回だけ使う口 */
   models?: { list(): Promise<ModelConfig[]>; generate: CallModel };
   hub: EventHub;
@@ -196,6 +201,8 @@ export function createPluginBotsFacade(
 ): PluginBotsFacade {
   /** botId -> 過去 1 時間の送信タイムスタンプ */
   const rateHistory = new Map<string, number[]>();
+  /** post の分。同じ形 */
+  const postHistory = new Map<string, number[]>();
 
   const rt = () => {
     const r = getRuntime();
@@ -250,7 +257,7 @@ export function createPluginBotsFacade(
     },
 
     async list(): Promise<PluginBotSummary[]> {
-      requireAnyCap(pluginId, granted, ["bots:event", "bots:channel", "bots:read", "events:read"]);
+      requireAnyCap(pluginId, granted, ["bots:event", "bots:channel", "bots:read", "bots:post", "events:read"]);
       const bots = await rt().bots.listBots();
       return bots.map((b) => ({ id: b.id, name: b.name, ...(b.groupId ? { groupId: b.groupId } : {}) }));
     },
@@ -286,6 +293,22 @@ export function createPluginBotsFacade(
         ),
       );
       return { accepted: true, inboxId };
+    },
+
+    async post(input: PluginPostInput): Promise<PluginPostResult> {
+      requireCap(pluginId, granted, "bots:post");
+      if (!allowedBots || !allowedBots.has(input.botId)) return { accepted: false, reason: "not_allowed" };
+      const text = input.text.trim();
+      if (!text || text.length > MAX_POST_CHARS) throw invalid(`text は 1〜${MAX_POST_CHARS} 字で指定してください`);
+      const r = rt();
+      const nowMs = r.clock.now().getTime();
+      const recent = (postHistory.get(input.botId) ?? []).filter((t) => nowMs - t < EVENT_RATE_WINDOW_MS);
+      postHistory.set(input.botId, recent);
+      if (recent.length >= MAX_POSTS_PER_HOUR) return { accepted: false, reason: "rate_limited" };
+      if (!(await checkDedupe(r, input.botId, input.dedupeKey))) return { accepted: false, reason: "duplicate" };
+      recent.push(nowMs);
+      const messageId = await releasing(r, input.botId, input.dedupeKey, () => r.bots.postMessage(input.botId, { type: "event", pluginId, name: input.sourceName }, text));
+      return { accepted: true, messageId };
     },
 
     async sendChannelMessage(input: ChannelMessageInput): Promise<ChannelMessageResult> {
@@ -330,7 +353,7 @@ function toPluginMessage(m: ChatMessage): PluginMessage | undefined {
   if (!text.trim() && !tools.length && !hasImages) return undefined;
   const a = m.author;
   const author: PluginMessage["author"] =
-    m.role === "assistant"
+    m.role === "assistant" && !isPosted(m)
       ? { type: "assistant" }
       : !a || a.type === "user"
         ? { type: "user" }

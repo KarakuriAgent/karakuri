@@ -87,6 +87,7 @@ export const PLUGIN_CAPABILITIES = [
   "bots:event",
   "bots:channel",
   "bots:read",
+  "bots:post",
   "models",
   "http",
   "http:public",
@@ -203,6 +204,18 @@ export type ChannelMessageResult =
   | { accepted: true; inboxId: string; status: "started" | "queued"; runId?: string }
   | { accepted: false; reason: "duplicate" | "not_allowed" };
 
+export interface PluginPostInput {
+  botId: string;
+  /** どこから来た文か。モデルに渡すときに添える */
+  sourceName: string;
+  /** 32,000 字まで */
+  text: string;
+  /** 同じ文を 2 度足さないためのキー。24 時間保持 */
+  dedupeKey?: string;
+}
+
+export type PluginPostResult = { accepted: true; messageId: string } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" };
+
 /** 会話の 1 件の書き手。external は本人以外が書いた文（外のサーバー・プラグインの知らせ、外部チャット） */
 export type PluginMessageAuthor =
   | { type: "user" }
@@ -242,6 +255,8 @@ export interface PluginBotsFacade {
   list(): Promise<PluginBotSummary[]>;
   deliverEvent(input: PluginEventInput): Promise<PluginEventResult>;
   sendChannelMessage(input: ChannelMessageInput): Promise<ChannelMessageResult>;
+  /** Bot の発言を会話に足す。モデルは動かさない。実行中なら終わるまで待つ。"bots:post" が要り、allowedBots で許可した Bot だけ */
+  post(input: PluginPostInput): Promise<PluginPostResult>;
   /** Bot の会話を読む。capabilities に "bots:read" が要り、allowedBots で許可した Bot だけ読める */
   history(botId: string, query?: PluginHistoryQuery): Promise<PluginHistoryResult>;
 }

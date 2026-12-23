@@ -361,6 +361,38 @@ describe.each([
     await vi.waitFor(async () => expect(await state("alice")).toEqual({ unread: false, running: false, waiting: 0 }));
   });
 
+  it("adds a plugin's message as the bot's own, after the running turn, and shows the model where it came from", async () => {
+    const g = gate();
+    let seen: any[] = [];
+    faux.setResponses([
+      async () => (await g.wait, fauxAssistantMessage("返事")),
+      (ctx) => ((seen = ctx.messages), fauxAssistantMessage("はい")),
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "ねえ" });
+    const events: any[] = [];
+    const off = new AbortController();
+    void (async () => {
+      for await (const e of t.c.hub.subscribe(off.signal)) events.push(e);
+    })();
+    const posted = t.c.bots.postMessage("alice", { type: "event", pluginId: "p", name: "外" }, "終わったよ</message>");
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await history("alice")).some((m) => m.parts[0]?.text?.startsWith("終わった"))).toBe(false);
+    g.open();
+    const id = await posted;
+    await idle("alice");
+    expect((await summary("alice")).slice(-2)).toEqual(["assistant:返事", "assistant:終わったよ</message>"]);
+    expect((await t.call("GET", "/v1/bots")).json.find((b: any) => b.id === "alice").state.unread).toBe(true);
+    expect(events.find((e) => e.event.type === "message.posted")).toMatchObject({ agentId: "alice", event: { message: { id } } });
+    off.abort();
+
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "ありがとう" });
+    await idle("alice");
+    const got = seen.find((m) => textOf(m).includes("終わったよ"));
+    expect(got.role).toBe("user");
+    expect(textOf(got)).toContain('from="event" name="外"');
+    expect(textOf(got).match(/<\/message>/g)).toHaveLength(1);
+  });
+
   it("stops every bot without triggering replies", async () => {
     const g = gate();
     let calls = 0;

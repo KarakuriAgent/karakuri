@@ -1,5 +1,5 @@
 // モデルに渡す会話の範囲を決める（純粋関数のみ）
-import type { ChatMessage, ModelConfig, Part, ProviderConfig, Session } from "../domain/types.js";
+import { isPosted, type ChatMessage, type ModelConfig, type Part, type ProviderConfig, type Session } from "../domain/types.js";
 import type { ResolvedAgentSpec } from "../ports/index.js";
 import { isLoopback } from "../util/loopback.js";
 import { summaryMessageText } from "./chat-compaction.js";
@@ -84,7 +84,8 @@ export function splitExchanges(history: ChatMessage[]): ChatMessage[][] {
   const out: ChatMessage[][] = [];
   for (const m of history) {
     const last = out.at(-1);
-    if (last && last[0]!.meta.runId === m.meta.runId) last.push(m);
+    // プラグインが足した発言は、前のやりとりに含める
+    if (last && (isPosted(m) || last[0]!.meta.runId === m.meta.runId)) last.push(m);
     else out.push([m]);
   }
   return out;

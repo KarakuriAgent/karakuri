@@ -101,7 +101,7 @@ describe("plugins server integration", () => {
             version: "1.0.0",
             apiVersion: 1,
             entry: "./index.mjs",
-            capabilities: ["tools", "prompts", "hooks", "push", "storage", "secrets", "http", "http:public", "bots:event", "bots:channel", "bots:read", "models", "events:read", "ui"],
+            capabilities: ["tools", "prompts", "hooks", "push", "storage", "secrets", "http", "http:public", "bots:event", "bots:channel", "bots:read", "bots:post", "models", "events:read", "ui"],
             ui: {
               pages: [
                 { id: "board", label: "ボード", entry: "./ui/index.html", placement: "sidebar" },
@@ -578,6 +578,19 @@ describe("plugins server integration", () => {
     // allowedBots にない Bot は読めない
     await expect(runtimeRef!.bots.history("bob")).rejects.toThrow(/allowedBots/);
     await expect(runtimeRef!.bots.history("alice", { limit: 0 })).rejects.toThrow(/limit/);
+  });
+
+  it("posts a message as an allowed bot without running its model", async () => {
+    const post = (o: object = {}) => runtimeRef!.bots.post({ botId: "alice", sourceName: "外", text: "調べ終わりました", ...o });
+    expect(await post({ botId: "bob" })).toEqual({ accepted: false, reason: "not_allowed" });
+    await expect(post({ text: " " })).rejects.toThrow();
+    const calls = faux.state.callCount;
+    expect(await post({ dedupeKey: "k" })).toMatchObject({ accepted: true });
+    expect(await post({ dedupeKey: "k" })).toEqual({ accepted: false, reason: "duplicate" });
+    expect(faux.state.callCount).toBe(calls);
+    expect((await runtimeRef!.bots.history("alice")).messages.at(-1)).toMatchObject({ text: "調べ終わりました", author: { type: "event", pluginId: "demo", external: true } });
+    for (let i = 0; i < 59; i++) await post();
+    expect(await post()).toEqual({ accepted: false, reason: "rate_limited" });
   });
 
   it("lets plugins list registered models and call one once", async () => {

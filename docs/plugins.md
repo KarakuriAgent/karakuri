@@ -57,7 +57,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 - `plugins.json` に書いた外部パスも、他のユーザーが書き換えられる権限なら警告または拒否し、起動時にすべて `protectedPaths` に足す（Bot のコマンド実行が開発リポジトリのソースを書き換えて次の起動で任意コードを実行するのを防ぐ）
 - `plugins.json` 自体のパーミッションが他ユーザーから読める／書ける場合は、`mcp.json` と同じく `chmod 600` を促して読み込まない
 - フォルダ配置と `plugins.json` の両方に同じ `id` がある場合は、`plugins.json` の設定（`enabled`・`path`・`denyCapabilities`・`allowedBots`）を優先する
-- `allowedBots` は、`bots:channel` で外部チャットのメッセージを送り込め、`bots:read` で会話を読める Bot の ID の一覧。書いていなければ、どの Bot にも送れず、どの Bot の会話も読めない。設定の「プラグイン」タブで、どちらかの権限を持つプラグインに Bot を選べる
+- `allowedBots` は、`bots:channel` で外部チャットのメッセージを送り込め、`bots:read` で会話を読め、`bots:post` で発言を足せる Bot の ID の一覧。書いていなければ、どの Bot にも使えない。設定の「プラグイン」タブで、いずれかの権限を持つプラグインに Bot を選べる
 - 画面から ZIP・Git で入れたものは `~/.karakuri/plugins/<id>/` に置き、由来（ZIP のファイル名、Git の URL・ブランチ・フォルダ・コミット）を `.karakuri-origin.json` に書く。Git から入れたものは画面から最新に更新できる
 - `~/.karakuri/plugins` の中で、`.` で始まるもの（`.staging-*`・`.backup-*`・`.runtime`）と `node_modules`（SDK の中継）は karakuri が使う。プラグインとしては読まない
 - 外部パス参照のプラグインは、自分で SDK を解決できるようにしておく（例：開発中のリポジトリで karakuri の `packages/plugin-sdk` を `pnpm link` する）。画面から有効・無効を切り替えたあとは、複製を `~/.karakuri/plugins/.runtime` に置いて読むので、中継の SDK も使える
@@ -122,6 +122,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 | `bots:event` | 外部イベントとして Bot を動かす | 要確認 |
 | `bots:channel` | 外部チャット窓口として Bot とやりとりする | 強 |
 | `bots:read` | `allowedBots` で許可した Bot の会話を読む | 強 |
+| `bots:post` | `allowedBots` で許可した Bot の発言を、会話に足す | 強 |
 | `models` | 登録したモデルを、会話とは別に 1 回だけ使う | 通常 |
 | `http` | 認証付き API（`/v1/plugins/:id/api/*`）と WebSocket 中継（`/v1/plugins/:id/ws/*`）の追加 | 通常 |
 | `http:public` | 認証なし API（`/webhooks/plugins/:id/*`）の追加 | 強 |
@@ -258,7 +259,7 @@ interface ChannelMessageInput {
 
 ### Bot 一覧とサーバーイベント購読（`rt.bots.list()` / `rt.events.subscribe(...)`）
 
-- `rt.bots.list()`：`bots:event`・`bots:channel`・`bots:read`・`events:read` のいずれかがあれば呼べる。返すのは `id`・`name`・`groupId` の要約だけ（システムプロンプトやモデル設定・秘密は返さない）
+- `rt.bots.list()`：`bots:event`・`bots:channel`・`bots:read`・`bots:post`・`events:read` のいずれかがあれば呼べる。返すのは `id`・`name`・`groupId` の要約だけ（システムプロンプトやモデル設定・秘密は返さない）
 - `rt.events.subscribe(fn)`（`events:read`）：`EventHub` のイベントを非同期に受け取る。コールバックの例外はログに記録して握りつぶし、本体や他の購読者を止めない
 
 ### Bot の会話を読む（`rt.bots.history(botId, query?)`、`bots:read`）
@@ -286,6 +287,19 @@ interface PluginMessage {
 - 思考・道具の呼び出しの引数と結果・通話の記録は返さない。返すのは、人が画面で読む本文に近いものだけ
 - `external` は本人以外が書いた文（外のサーバー・プラグインの知らせ、外部チャット）。ユーザーの指示や事実の根拠にしないこと
 - 話題ごとのチャットは読めない
+
+### Bot の発言を足す（`rt.bots.post(input)`、`bots:post`）
+
+外のアシスタントを Bot として見せるプラグインが、相手から自発的に届いた文を、その Bot の発言として出すための口。
+
+```ts
+rt.bots.post({ botId, sourceName, text, dedupeKey? }): Promise<{ accepted: true; messageId } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" }>
+```
+
+- **モデルは動かさない。** Bot に考えさせて伝えさせるときは `deliverEvent` を使う
+- 画面では Bot の発言として出し、新着の印と通知も普段の返信と同じ。モデルには、Bot 自身の発言ではなく外から届いた文（`from="event"` と外部文章の囲み）として渡し、記憶の根拠にもしない
+- Bot が実行中なら、終わるのを待ってから足す（道具の呼び出しと結果の間に入れないため）
+- `text` は 32,000 字まで。1 プラグイン × 1 Bot あたり 1 時間に 60 回まで
 
 ### モデルを 1 回使う（`rt.models.list()` / `rt.models.generate(input)`、`models`）
 

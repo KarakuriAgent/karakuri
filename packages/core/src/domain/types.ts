@@ -787,7 +787,7 @@ export interface ChatMessage {
   id: string;
   sessionId: string;
   role: "user" | "assistant" | "tool";
-  /** 省略時はユーザー */
+  /** 省略時はユーザー。role が assistant で event のものは、プラグインが Bot の発言として足した文（isPosted） */
   author?: MessageAuthor;
   parts: Part[];
   meta: {
@@ -1027,6 +1027,8 @@ export type ServerEvent =
   | { agentId: string; event: { type: "session.deleted"; sessionId: string } }
   /** 音声通話の開始・終了を会話履歴に追加した */
   | { agentId: string; event: { type: "call.marker"; sessionId: string; message: ChatMessage } }
+  /** プラグインが Bot の発言を足した */
+  | { agentId: string; event: { type: "message.posted"; sessionId: string; message: ChatMessage } }
   | { agentId: string; event: { type: "memory.updating" } }
   | { agentId: string; event: { type: "memory.updated"; revisionId?: string } }
   | { agentId: string; event: { type: "memory.failed"; error: string } }
@@ -1043,6 +1045,9 @@ export const addUsage = (a: Usage, b: Usage): Usage => ({
   totalTokens: a.totalTokens + b.totalTokens,
   costUsd: a.costUsd + b.costUsd,
 });
+
+/** プラグインが Bot の発言として足した文。画面では Bot の発言、モデルには外から届いた文として見せる */
+export const isPosted = (m: ChatMessage) => m.role === "assistant" && m.author?.type === "event";
 
 export const isTerminalEvent = (e: RunEvent) => e.type === "run.completed" || e.type === "run.failed";
 

@@ -24,6 +24,7 @@ const CAP_LABEL: Record<string, { label: string; warn?: boolean }> = {
   "bots:event": { label: "外部イベント起動", warn: true },
   "bots:channel": { label: "外部チャット窓口", warn: true },
   "bots:read": { label: "Bot の会話を読む", warn: true },
+  "bots:post": { label: "Bot の発言を足す", warn: true },
   models: { label: "モデルを使う" },
   http: { label: "認証付き API" },
   "http:public": { label: "公開 URL（ログインなし）", warn: true },
@@ -298,8 +299,8 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
   );
 }
 
-/** Bot の会話を読む・外部チャットを送り込むプラグインに、使ってよい Bot を選ばせる */
-const BOT_SCOPED_CAPS = ["bots:read", "bots:channel"];
+/** Bot の会話を読む・外部チャットを送り込む・Bot の発言を足すプラグインに、使ってよい Bot を選ばせる */
+const BOT_SCOPED_CAPS = ["bots:read", "bots:channel", "bots:post"];
 
 function AllowedBots({ p }: { p: PluginInfoView }) {
   const { bots, reloadConfig, report } = useApp();

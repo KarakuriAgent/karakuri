@@ -346,6 +346,33 @@ export class BotService {
     });
   }
 
+  /**
+   * プラグインが、Bot の発言を会話に足す。モデルは動かさない。
+   * 実行中は、道具の呼び出しと結果の間に入らないよう、終わるのを待つ
+   */
+  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string): Promise<string> {
+    for (;;) {
+      const r = await this.lock.run(botId, async (): Promise<{ wait: Promise<void> } | { id: string }> => {
+        if (this.stopping) throw busy("サーバーを止めているところです");
+        const chat = await this.ensureChat(botId);
+        const active = this.active.get(botId);
+        if (active) return { wait: active.settled ?? Promise.resolve() };
+        this.cancelMaintenance(botId);
+        const now = this.now();
+        const message: ChatMessage = { id: this.d.ids.next("msg"), sessionId: chat.id, role: "assistant", author, parts: [{ type: "text", text }], meta: {}, createdAt: now };
+        await this.d.stores.messages.append([message]);
+        await this.d.stores.sessions.patch(chat.id, { lastRun: { status: "completed", endedAt: now }, updatedAt: now });
+        this.d.hub.publish({ agentId: botId, event: { type: "message.posted", sessionId: chat.id, message } });
+        this.d.notifications?.finished({ id: message.id, sessionId: chat.id, text });
+        this.publishState(botId);
+        this.maintain(botId, "auto");
+        return { id: message.id };
+      });
+      if ("id" in r) return r.id;
+      await r.wait;
+    }
+  }
+
   /** 外部チャット窓口（プラグイン）から届いたメッセージ */
   async sendChannelMessage(botId: string, author: Extract<MessageAuthor, { type: "channel" }>, input: UserInput): Promise<SendResult> {
     return this.lock.run(botId, async () => {
