@@ -76,6 +76,16 @@ describe("listProviderModels", () => {
     expect(await listProviderModels(provider(undefined, "openai-completions", "http://127.0.0.1/v1"), { fetchFn, apiKey: undefined, env: {} })).toEqual([{ modelId: "my-audio-llm" }]);
   });
 
+  it("turns on the session header when a server asks for it", async () => {
+    const { fetchFn } = fake({
+      "http://127.0.0.1:1/v1/models": { data: [{ id: "a", name: "A", context_length: 200_000, capabilities: { session_affinity_headers: true } }, { id: "b" }] },
+    });
+    expect(await listProviderModels(provider(undefined, "openai-completions", "http://127.0.0.1:1/v1"), { fetchFn, apiKey: undefined, env: {} })).toEqual([
+      { modelId: "a", name: "A", contextWindow: 200_000, compat: { sendSessionAffinityHeaders: true } },
+      { modelId: "b" },
+    ]);
+  });
+
   it("lists on-demand models and inference profiles of Bedrock", async () => {
     const { seen, fetchFn } = fake({
       "https://bedrock.us-east-1.amazonaws.com/foundation-models": { modelSummaries: [{ modelId: "a.one", modelName: "One", inputModalities: ["TEXT"], inferenceTypesSupported: ["ON_DEMAND"] }, { modelId: "a.two", inputModalities: ["TEXT", "IMAGE"], inferenceTypesSupported: ["INFERENCE_PROFILE"] }] },

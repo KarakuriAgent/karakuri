@@ -237,6 +237,12 @@ function readItem(modelId: string, m: Json): DiscoveredModel {
   const reasoning = reasoningOf(m, caps);
   const cost = costOf(m);
   const thinking: Json | undefined = caps.thinking?.types;
+  const compat = {
+    // 思考の長さを数で指定できない Claude。stream.ts が送り方を変える
+    ...(thinking?.adaptive && thinking.enabled ? { adaptiveThinkingOnly: thinking.adaptive.supported === true && thinking.enabled.supported === false } : {}),
+    // 会話の ID をヘッダーで受け取りたいサーバー（プラグインが開くものなど）
+    ...(caps.session_affinity_headers === true ? { sendSessionAffinityHeaders: true } : {}),
+  };
   return {
     modelId,
     ...(name ? { name: String(name) } : {}),
@@ -245,8 +251,7 @@ function readItem(modelId: string, m: Json): DiscoveredModel {
     ...(input ? { input } : {}),
     ...(reasoning !== undefined ? { reasoning } : {}),
     ...(cost ? { cost } : {}),
-    // 思考の長さを数で指定できない Claude。stream.ts が送り方を変える
-    ...(thinking?.adaptive && thinking.enabled ? { compat: { adaptiveThinkingOnly: thinking.adaptive.supported === true && thinking.enabled.supported === false } } : {}),
+    ...(Object.keys(compat).length ? { compat } : {}),
   };
 }
 

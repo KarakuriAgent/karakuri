@@ -124,6 +124,7 @@ pi への変換（engine-pi の `toPiModel`）：
 | `toggle` | `thinkingFormat: "qwen"` | できる | できない |
 | `template` | `thinkingFormat: "qwen-chat-template"` | できる | できない |
 
+- 自前のサーバーが会話の ID を受け取りたいときは、`/v1/models` の項目に `"capabilities": {"session_affinity_headers": true}` を入れる。一覧から足したモデルの `compat` に `sendSessionAffinityHeaders` が付く
 - `thinking` があれば `reasoning: true` とみなす。`compat` に `thinkingFormat` が書かれていれば、そちらを優先する
 - クラウドのモデル（pi のカタログ由来）は今のまま。`thinking` は主に OpenAI 互換サーバー用
 
