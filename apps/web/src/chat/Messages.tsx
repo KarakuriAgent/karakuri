@@ -10,7 +10,7 @@ import { AppView, ToolCard } from "./ToolCard";
 import { ToolFiles } from "./ToolFiles";
 import type { ToolCallView } from "@karakuri/client";
 import type { Draft } from "@karakuri/client";
-import { PartsBlocks } from "../components/PartsView";
+import { MessageCardView, PartsBlocks } from "../components/PartsView";
 import { cx } from "../components/ui";
 
 type Part = ChatMessage["parts"][number];
@@ -171,6 +171,7 @@ function AssistantMessage({ m, calls, model }: { m: ChatMessage; calls?: ToolCal
           <Markdown text={text} />
         </div>
       )}
+      {m.meta.card && <MessageCardView messageId={m.id} card={m.meta.card} />}
       {calls && <ToolCalls calls={calls} />}
       {m.meta.error && m.meta.stopReason !== "aborted" && (
         <div className="mt-2 flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">

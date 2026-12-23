@@ -3,13 +3,13 @@ import { useState } from "react";
 import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronRight } from "lucide-react-native";
-import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl, type UiActionRequest, type UiBlock, type UiField, type UiPage } from "@karakuri/client";
-import { usePartsPage } from "@karakuri/client/react";
+import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl, type CardActionRequest, type MessageCard, type UiBlock, type UiField, type UiPage } from "@karakuri/client";
+import { useCard, usePartsPage } from "@karakuri/client/react";
 import { Markdown } from "../ui/Markdown";
 import { Badge, Button, Card, Checkbox, confirmAsk, Field, Hint, Input, ListInput, mono, Select, Textarea, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 
-type Act = (req: UiActionRequest) => Promise<boolean>;
+type Act = (req: CardActionRequest) => Promise<boolean>;
 
 export function PartsView({ pluginId, pageId }: { pluginId: string; pageId: string }) {
   const t = useTheme();
@@ -48,7 +48,7 @@ export function PartsView({ pluginId, pageId }: { pluginId: string; pageId: stri
     >
       {page.title ? <Text style={[s.title, { color: t.text }]}>{page.title}</Text> : null}
       {error ? <Text style={[s.error, { backgroundColor: t.dangerHover, color: t.tones.red.fg }]}>{error}</Text> : null}
-      <Blocks blocks={page.blocks} act={act} busy={busy} />
+      <Blocks blocks={page.blocks} act={act as Act} busy={busy} />
     </ScrollView>
   );
 }
@@ -60,6 +60,18 @@ export function PartsBlocks({ page }: { page: UiPage }) {
     <View style={{ gap: 12 }}>
       {page.title ? <Text style={[s.small, { color: t.text }]}>{page.title}</Text> : null}
       <Blocks blocks={page.blocks} busy={false} />
+    </View>
+  );
+}
+
+/** 発言に添えたカード。答えを待っている間は、枠の色を変える */
+export function MessageCardView({ messageId, card }: { messageId: string; card: MessageCard }) {
+  const t = useTheme();
+  const { act, busy } = useCard(messageId);
+  return (
+    <View style={{ marginTop: 8, gap: 12, padding: 14, borderWidth: 1, borderRadius: 12, borderColor: card.waiting ? "#f59e0b" : t.cardBorder }}>
+      {card.title ? <Text style={[s.small, { color: t.text }]}>{card.title}</Text> : null}
+      <Blocks blocks={card.blocks} act={act} busy={busy} />
     </View>
   );
 }
@@ -158,7 +170,7 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
               disabled={busy}
               onPress={async () => {
                 if (btn.confirm && !(await confirmAsk(btn.confirm, { destructive: btn.style === "danger" }))) return;
-                void act({ action: btn.action });
+                void act(btn.say ? { say: btn.label } : { action: btn.action ?? "" });
               }}
             >
               {btn.label}

@@ -110,10 +110,14 @@ export interface PluginUiPage {
 /** 部品で作る画面の中身を返す口 */
 export interface PluginPageHandler {
   /** 開いたとき・読み直すときに呼ぶ */
-  render(): UiPage | Promise<UiPage>;
+  render(): PluginPage | Promise<PluginPage>;
   /** ボタン・フォーム・切り替え・一覧の項目が押されたときに呼ぶ。何も返さなければ render() を呼び直す */
-  action?(req: UiActionRequest): UiActionResult | UiPage | void | Promise<UiActionResult | UiPage | void>;
+  action?(req: UiActionRequest): PluginPageResult | void | Promise<PluginPageResult | void>;
 }
+
+/** 部品で作る画面 1 枚。登録した部品も使える */
+export type PluginPage = Omit<UiPage, "blocks"> & { blocks: PluginBlock[] };
+export type PluginPageResult = PluginPage & Pick<UiActionResult, "toast">;
 
 export interface PluginUiSettingsTab {
   label: string;
@@ -212,6 +216,43 @@ export interface PluginPostInput {
   text: string;
   /** 同じ文を 2 度足さないためのキー。24 時間保持 */
   dedupeKey?: string;
+  /** 発言の下に出すカード。"ui" も要る。text は通知・検索・モデル用に、カードがなくても分かる文にする */
+  card?: PluginCard;
+}
+
+/** 登録した部品を使う部品。name は "<プラグイン ID>/<部品>"。自分のものは部品の名前だけでよい。使えないときは fallback を出す */
+export type PluginPartBlock = { type: "part"; name: string; data?: unknown; fallback: string };
+/** 本体の部品と、登録した部品 */
+export type PluginBlock = Exclude<UiBlock, { type: "card" }> | { type: "card"; title?: string; blocks: PluginBlock[] } | PluginPartBlock;
+
+export interface PluginCard {
+  title?: string;
+  blocks: PluginBlock[];
+  /** ユーザーの答えを待っている。Bot の一覧に印が出る。答えが済んだら update で外す */
+  waiting?: boolean;
+}
+
+export interface PluginPartOptions {
+  /** ほかのプラグインにも使わせる */
+  shared?: boolean;
+}
+
+/** データから、部品の並びを作る。中のボタンを押した操作は、部品を使った側のプラグインに届く */
+export type PluginPartRenderer = (data: unknown) => PluginBlock[] | Promise<PluginBlock[]>;
+
+/** 会話のカードが押されたときの操作 */
+export interface PluginCardAction extends UiActionRequest {
+  botId: string;
+  messageId: string;
+}
+export type PluginCardHandler = (req: PluginCardAction) => Pick<UiActionResult, "toast"> | void | Promise<Pick<UiActionResult, "toast"> | void>;
+
+export interface PluginPostUpdate {
+  botId: string;
+  messageId: string;
+  text?: string;
+  /** null ならカードを外す */
+  card?: PluginCard | null;
 }
 
 export type PluginPostResult = { accepted: true; messageId: string } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" };
@@ -257,6 +298,12 @@ export interface PluginBotsFacade {
   sendChannelMessage(input: ChannelMessageInput): Promise<ChannelMessageResult>;
   /** Bot の発言を会話に足す。モデルは動かさない。実行中なら終わるまで待つ。"bots:post" が要り、allowedBots で許可した Bot だけ */
   post(input: PluginPostInput): Promise<PluginPostResult>;
+  /** 自分が足した発言を書き換える。見つからなければ false。"bots:post" が要る */
+  update(input: PluginPostUpdate): Promise<boolean>;
+  /** 自分が足した発言を消す。見つからなければ false。"bots:post" が要る */
+  remove(botId: string, messageId: string): Promise<boolean>;
+  /** 自分が足した発言だけを、会話の新しい方から見る。next があれば、before に渡すと続きを見られる。"bots:post" が要る */
+  posted(botId: string, before?: string): Promise<{ messages: { id: string; text: string; at: string }[]; next?: string }>;
   /** Bot の会話を読む。capabilities に "bots:read" が要り、allowedBots で許可した Bot だけ読める */
   history(botId: string, query?: PluginHistoryQuery): Promise<PluginHistoryResult>;
 }
@@ -407,6 +454,10 @@ export interface PluginContext {
    * 設定タブを部品で作るときは、ui.settingsTab に kind: "parts" を書き、pageId に SETTINGS_PAGE_ID（"settings"）を渡す
    */
   registerPage(pageId: string, handler: PluginPageHandler): void;
+  /** 部品を登録する。"ui" が要る。カードと、部品で作る画面の中で使える */
+  registerPart(name: string, render: PluginPartRenderer, options?: PluginPartOptions): void;
+  /** 会話のカードが押されたときの処理。"ui" が要る。カードを変えるときは rt.bots.update を呼ぶ */
+  registerCardHandler(handler: PluginCardHandler): void;
   /** 部品で作る画面が変わったことを、開いている画面に知らせる（読み直させる） */
   pageChanged(pageId: string): void;
 }

@@ -39,7 +39,7 @@ import {
 } from "react-native";
 import { router, usePathname } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { anyBotBusy, hitPath, hitSpeaker, hitTime, searchSidebar, sessionAsking, UNTITLED_CHAT, visibleSessions, type BotView, type ConversationHit, type Session } from "@karakuri/client";
+import { anyBotBusy, botsAsking, hitPath, hitSpeaker, hitTime, searchSidebar, sessionAsking, UNTITLED_CHAT, visibleSessions, type BotView, type ConversationHit, type Session } from "@karakuri/client";
 import { useApp, useClient, useConversationSearch } from "@karakuri/client/react";
 import { Avatar } from "../ui/Avatar";
 import { confirmAsk } from "../ui/kit";
@@ -63,7 +63,7 @@ const Asking = () => <Hand size={14} color={MARK.asking} accessibilityLabel="返
 function StateMark({ bots, hideUnread }: { bots: BotView[]; hideUnread?: boolean }) {
   const c = useMenuColors();
   const { approvals, questions } = useApp();
-  const asking = [...approvals, ...questions].some((a) => bots.some((b) => b.id === a.agentId));
+  const asking = botsAsking(bots, [...approvals, ...questions]);
   const unread = !hideUnread && bots.some((b) => b.state.unread);
   const failed = unread && bots.some((b) => b.state.unread && b.state.error);
   return (

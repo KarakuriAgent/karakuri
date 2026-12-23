@@ -24,6 +24,7 @@ describe("bot marks", () => {
   it("shows asking before running, and counts the queue as running", () => {
     expect(botMark([bot("a", "a", { waiting: 2 })], [])).toMatchObject({ asking: false, running: true });
     expect(botMark([bot("a", "a", { running: true })], [{ agentId: "a" }])).toMatchObject({ asking: true, running: false });
+    expect(botMark([bot("a", "a", { asking: true, running: true })], [])).toMatchObject({ asking: true, running: false });
   });
 
   it("shows the error only for unread failures, and hides unread for the open bot", () => {

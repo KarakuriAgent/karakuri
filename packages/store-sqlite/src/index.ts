@@ -288,6 +288,13 @@ class SqliteMessageRepo implements MessageRepo {
       throw e;
     }
   }
+  async get(id: string): Promise<ChatMessage | null> {
+    const r = this.db.prepare("SELECT doc FROM messages WHERE id = ?").get(id) as { doc: string } | undefined;
+    return r ? JSON.parse(r.doc) : null;
+  }
+  async delete(id: string): Promise<void> {
+    this.db.prepare("DELETE FROM messages WHERE id = ?").run(id);
+  }
   async listBySession(sessionId: string): Promise<ChatMessage[]> {
     return (this.db.prepare("SELECT doc FROM messages WHERE session_id = ? ORDER BY seq").all(sessionId) as { doc: string }[]).map((r) => JSON.parse(r.doc));
   }

@@ -559,6 +559,8 @@ export interface ToolApprovalRepo {
 }
 
 export interface MessageRepo {
+  get(id: string): Promise<ChatMessage | null>;
+  delete(id: string): Promise<void>;
   append(messages: ChatMessage[]): Promise<void>;
   listBySession(sessionId: string): Promise<ChatMessage[]>;
   /** 新しい方から limit 件（返す並びは古い順）。before はその ID より前。before が無ければ null */

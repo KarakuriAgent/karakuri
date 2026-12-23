@@ -110,6 +110,12 @@ export function useBotChat(botId: string) {
         case "message.posted":
           setMessages((cur) => (cur.some((m) => m.id === ev.message.id) ? cur : [...cur, ev.message]));
           break;
+        case "message.updated":
+          setMessages((cur) => cur.map((m) => (m.id === ev.message.id ? ev.message : m)));
+          break;
+        case "message.removed":
+          setMessages((cur) => cur.filter((m) => m.id !== ev.messageId));
+          break;
         case "inbox.updated": {
           const { item } = ev;
           const isNew = !seen.current.has(item.id);

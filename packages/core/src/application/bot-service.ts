@@ -1,9 +1,10 @@
 import { busy, conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
 import { isOutsider } from "../domain/outsider.js";
-import { closestThinkingLevel, normalizeModelOverride, type AgentProfile, type BotState, type ChatMessage, type InboxItem, type InputImage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type ThinkingLevel, type UserInput } from "../domain/types.js";
+import { isPosted, type CardActionRequest, type MessageCard, closestThinkingLevel, normalizeModelOverride, type AgentProfile, type BotState, type ChatMessage, type InboxItem, type InputImage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type ThinkingLevel, type UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolContext, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { isLoopback } from "../util/loopback.js";
+import { answeredCard, cardAccepts } from "../util/ui-parts.js";
 import { fitHistoryInMemory, planContext } from "./context-window.js";
 import type { EventHub } from "./event-hub.js";
 import { forModel } from "./message-format.js";
@@ -147,7 +148,7 @@ export class BotService {
     const waiting = (await this.d.stores.inbox.listOpen(botId)).filter((i) => i.status === "queued").length;
     const last = chat?.lastRun;
     const unread = !!last && (!chat.readAt || last.endedAt > chat.readAt);
-    return { unread, running: this.active.has(botId), waiting, ...(unread && last.error ? { error: last.error } : {}) };
+    return { unread, running: this.active.has(botId), waiting, ...(unread && last.error ? { error: last.error } : {}), ...(chat?.waitingCards?.length ? { asking: true as const } : {}) };
   }
 
   private publishState(botId: string): void {
@@ -350,7 +351,7 @@ export class BotService {
    * プラグインが、Bot の発言を会話に足す。モデルは動かさない。
    * 実行中は、道具の呼び出しと結果の間に入らないよう、終わるのを待つ
    */
-  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string): Promise<string> {
+  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string, card?: MessageCard): Promise<string> {
     for (;;) {
       const r = await this.lock.run(botId, async (): Promise<{ wait: Promise<void> } | { id: string }> => {
         if (this.stopping) throw busy("サーバーを止めているところです");
@@ -359,8 +360,9 @@ export class BotService {
         if (active) return { wait: active.settled ?? Promise.resolve() };
         this.cancelMaintenance(botId);
         const now = this.now();
-        const message: ChatMessage = { id: this.d.ids.next("msg"), sessionId: chat.id, role: "assistant", author, parts: [{ type: "text", text }], meta: {}, createdAt: now };
+        const message: ChatMessage = { id: this.d.ids.next("msg"), sessionId: chat.id, role: "assistant", author, parts: [{ type: "text", text }], meta: card ? { card } : {}, createdAt: now };
         await this.d.stores.messages.append([message]);
+        await this.setWaiting(chat.id, message.id, !!card?.waiting);
         await this.d.stores.sessions.patch(chat.id, { lastRun: { status: "completed", endedAt: now }, updatedAt: now });
         this.d.hub.publish({ agentId: botId, event: { type: "message.posted", sessionId: chat.id, message } });
         this.d.notifications?.finished({ id: message.id, sessionId: chat.id, text });
@@ -371,6 +373,88 @@ export class BotService {
       if ("id" in r) return r.id;
       await r.wait;
     }
+  }
+
+  /** プラグインが足した発言を、新しい方から見る */
+  async listPosted(botId: string, pluginId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; next?: string }> {
+    const page = await this.listMessages(botId, q);
+    return { messages: page.messages.filter((m) => isPosted(m) && m.author?.type === "event" && m.author.pluginId === pluginId), ...(page.hasMore && page.messages[0] ? { next: page.messages[0].id } : {}) };
+  }
+
+  /** プラグインが足した発言を書き換える。省いた項目は変えない。card が null ならカードを外す */
+  async updatePosted(botId: string, pluginId: string, messageId: string, patch: { text?: string; card?: MessageCard | null }): Promise<boolean> {
+    return this.lock.run(botId, async () => {
+      const m = await this.posted(botId, pluginId, messageId);
+      if (!m) return false;
+      const { card: old, ...meta } = m.meta;
+      const card = patch.card === undefined ? old : (patch.card ?? undefined);
+      await this.savePosted(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}) } });
+      return true;
+    });
+  }
+
+  /** プラグインが足した発言を消す */
+  async removePosted(botId: string, pluginId: string, messageId: string): Promise<boolean> {
+    return this.lock.run(botId, async () => {
+      const m = await this.posted(botId, pluginId, messageId);
+      if (!m) return false;
+      const chat = (await this.d.stores.sessions.get(m.sessionId))!;
+      // モデルに渡す先頭がこの発言なら、次の発言に移す。なければ消さない
+      if (chat.context?.startMessageId === messageId) {
+        const next = (await this.d.stores.messages.around(chat.id, messageId, { before: 0, after: 1 }))?.[1];
+        if (!next) return false;
+        await this.d.stores.sessions.patch(chat.id, { context: { ...chat.context, startMessageId: next.id } });
+      }
+      await this.d.stores.messages.delete(messageId);
+      await this.setWaiting(chat.id, messageId, false);
+      this.d.hub.publish({ agentId: botId, event: { type: "message.removed", sessionId: chat.id, messageId } });
+      this.publishState(botId);
+      return true;
+    });
+  }
+
+  private readonly answering = new Set<string>();
+
+  /** カードの操作を確かめる。発言として送るボタンはここで送り、ほかはプラグインに渡す分を返す */
+  async cardAction(messageId: string, req: CardActionRequest): Promise<{ pluginId: string; botId: string } | undefined> {
+    const m = await this.d.stores.messages.get(messageId);
+    const card = m?.meta.card;
+    const chat = m && (await this.d.stores.sessions.get(m.sessionId));
+    if (!m || !card || !chat || m.author?.type !== "event" || !m.author.pluginId) throw notFound("card", messageId);
+    if (!cardAccepts(card.blocks, req) || this.answering.has(messageId)) throw conflict("このカードの操作は、もう使えません");
+    const { pluginId } = m.author;
+    if (!("say" in req)) return { pluginId, botId: chat.agentId };
+    this.answering.add(messageId);
+    try {
+      await this.send(chat.agentId, { text: req.say });
+      await this.lock.run(chat.agentId, async () => {
+        const now = await this.posted(chat.agentId, pluginId, messageId);
+        if (now?.meta.card) await this.savePosted(chat.agentId, { ...now, meta: { ...now.meta, card: answeredCard(now.meta.card, req.say) } });
+      });
+    } finally {
+      this.answering.delete(messageId);
+    }
+    return undefined;
+  }
+
+  /** 今の会話にある、そのプラグインの発言 */
+  private async posted(botId: string, pluginId: string, messageId: string): Promise<ChatMessage | undefined> {
+    const m = await this.d.stores.messages.get(messageId);
+    if (!m || !isPosted(m) || m.author?.type !== "event" || m.author.pluginId !== pluginId) return undefined;
+    return (await this.findChat(botId))?.id === m.sessionId ? m : undefined;
+  }
+
+  private async savePosted(botId: string, message: ChatMessage): Promise<void> {
+    await this.d.stores.messages.append([message]); // 同じ ID なら、元の位置のまま置き換わる
+    await this.setWaiting(message.sessionId, message.id, !!message.meta.card?.waiting);
+    this.d.hub.publish({ agentId: botId, event: { type: "message.updated", sessionId: message.sessionId, message } });
+    this.publishState(botId);
+  }
+
+  private async setWaiting(sessionId: string, messageId: string, waiting: boolean): Promise<void> {
+    const old = (await this.d.stores.sessions.get(sessionId))?.waitingCards ?? [];
+    if (old.includes(messageId) === waiting) return;
+    await this.d.stores.sessions.patch(sessionId, { waitingCards: waiting ? [...old, messageId] : old.filter((x) => x !== messageId) });
   }
 
   /** 外部チャット窓口（プラグイン）から届いたメッセージ */

@@ -167,6 +167,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | POST | `/v1/bots/:id/chat/draft` | 入力中の下書き `{"text"}`。長期記憶を先に探しておく。応答は 204 で、結果は返さない |
 | POST | `/v1/bots/:id/chat/abort` | 今の実行だけを止める。順番待ちは続けて実行される |
 | POST | `/v1/bots/:id/chat/read` | 既読にする |
+| POST | `/v1/messages/:id/card` | プラグインが発言に添えたカードの操作。`{action, values?, value?}` はプラグインに渡し、`{say}` はそのボタンの文字をユーザーの発言として送る。カードにない操作は 409 |
 | POST | `/v1/bots/:id/chat/reset` | 会話を最初からにする。中期記憶も外れる（設定と順番待ちは残る） |
 | GET / POST | `/v1/bots/:id/memory` | 中期記憶（今やっていること）。`?status=archived` で外れたものを取得。追加は `{"text","due"?}` |
 | PATCH / DELETE | `/v1/bots/:id/memory/:itemId` | 編集した項目は自動で書き換わらず、消した項目は同じ根拠から復活しない |
@@ -240,7 +241,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 - 実行イベント（`/v1/sessions/:id/messages`・`/v1/runs/:runId/events`）：
   `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `approval.requested` / `approval.updated`（要約が付いた） / `approval.resolved` / `question.asked` / `question.resolved`（答えは含まない） / `message.completed` / `context.compacting` / `context.compacted`（チャットだけ。`startMessageId` と `summary` が付く。要約できなかったときは付かない） / `run.completed` / `run.failed`
 - 全チャット共通の SSE（`GET /v1/events`）：
-  データ形式は `{agentId, sessionId?, event}` です。上記の実行イベントに加えて `inbox.updated` / `bot.state` / `chat.reset` / `memory.updating` / `memory.updated` / `memory.failed` が流れます。リプレイしないため、`ready` を受け取ってから `/v1/bots/:id/chat` や `/v1/bots` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつきます。
+  データ形式は `{agentId, sessionId?, event}` です。上記の実行イベントに加えて `inbox.updated` / `bot.state` / `message.posted` / `message.updated` / `message.removed` / `chat.reset` / `memory.updating` / `memory.updated` / `memory.failed` が流れます。リプレイしないため、`ready` を受け取ってから `/v1/bots/:id/chat` や `/v1/bots` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつきます。
 
 ## チャットと Bot の違い
 

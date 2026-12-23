@@ -153,6 +153,14 @@ class MemoryMessageRepo implements MessageRepo {
       else this.items.push(clone(m));
     }
   }
+  async get(id: string) {
+    const m = this.items.find((x) => x.id === id);
+    return m ? clone(m) : null;
+  }
+  async delete(id: string) {
+    const i = this.items.findIndex((x) => x.id === id);
+    if (i >= 0) this.items.splice(i, 1);
+  }
   async listBySession(sessionId: string) {
     return this.items.filter((m) => m.sessionId === sessionId).map(clone);
   }

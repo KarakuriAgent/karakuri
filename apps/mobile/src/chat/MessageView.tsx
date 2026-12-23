@@ -22,6 +22,7 @@ import {
 import { useApp } from "@karakuri/client/react";
 import { SavedSchedule } from "../bots/SchedulesPanel";
 import { Avatar } from "../ui/Avatar";
+import { MessageCardView } from "../plugins/PartsView";
 import { Markdown } from "../ui/Markdown";
 import { useVoice } from "../voice/VoiceCall";
 import { Dots, Fade, Pulse, Spinner, useLook } from "./look";
@@ -160,6 +161,7 @@ function AssistantMessage({ m, calls }: { m: ChatMessage; calls?: ToolCallView[]
       {images.map((p, i) => (
         <Image key={i} source={{ uri: `data:${p.mimeType};base64,${p.data}` }} style={s.image} resizeMode="contain" />
       ))}
+      {m.meta.card ? <MessageCardView messageId={m.id} card={m.meta.card} /> : null}
       {calls && <ToolCalls calls={calls} />}
       {m.meta.error && !aborted ? (
         <View style={[s.error, { backgroundColor: l.redBox }]}>

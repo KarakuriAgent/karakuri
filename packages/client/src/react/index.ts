@@ -6,5 +6,6 @@ export * from "./useChat";
 export * from "./useRunView";
 export * from "./useVoiceCall";
 export * from "./usePartsPage";
+export * from "./useCard";
 export * from "./useConversationSearch";
 export * from "./useFocusVoices";

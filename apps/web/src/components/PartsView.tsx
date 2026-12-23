@@ -2,12 +2,12 @@
 import { useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl } from "@karakuri/client";
-import { usePartsPage } from "@karakuri/client/react";
-import type { UiActionRequest, UiBlock, UiField, UiPage } from "../lib/api";
+import { useCard, usePartsPage } from "@karakuri/client/react";
+import type { CardActionRequest, MessageCard, UiBlock, UiField, UiPage } from "../lib/api";
 import { Markdown } from "../chat/Messages";
 import { Badge, Button, Card, Checkbox, cx, Field, Input, ListInput, Select, Textarea } from "./ui";
 
-type Act = (req: UiActionRequest) => Promise<boolean>;
+type Act = (req: CardActionRequest) => Promise<boolean>;
 
 export function PartsView({ pluginId, pageId }: { pluginId: string; pageId: string }) {
   const { page, error, busy, act, reload } = usePartsPage(pluginId, pageId);
@@ -32,7 +32,7 @@ export function PartsView({ pluginId, pageId }: { pluginId: string; pageId: stri
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-5">
         {page.title && <h2 className="text-lg font-semibold">{page.title}</h2>}
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300">{error}</p>}
-        <Blocks blocks={page.blocks} act={act} busy={busy} />
+        <Blocks blocks={page.blocks} act={act as Act} busy={busy} />
       </div>
     </div>
   );
@@ -44,6 +44,17 @@ export function PartsBlocks({ page }: { page: UiPage }) {
     <div className="space-y-3">
       {page.title && <h3 className="text-sm font-semibold">{page.title}</h3>}
       <Blocks blocks={page.blocks} busy={false} />
+    </div>
+  );
+}
+
+/** 発言に添えたカード。答えを待っている間は、枠の色を変える */
+export function MessageCardView({ messageId, card }: { messageId: string; card: MessageCard }) {
+  const { act, busy } = useCard(messageId);
+  return (
+    <div className={cx("mt-2 w-fit max-w-full min-w-0 space-y-3 rounded-xl border p-3.5 sm:max-w-[85%]", card.waiting ? "border-amber-400 dark:border-amber-600" : "border-zinc-200 dark:border-zinc-800")}>
+      {card.title && <h3 className="text-sm font-semibold">{card.title}</h3>}
+      <Blocks blocks={card.blocks} act={act} busy={busy} />
     </div>
   );
 }
@@ -155,7 +166,7 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
               size="sm"
               variant={btn.style === "primary" ? "primary" : btn.style === "danger" ? "danger" : "secondary"}
               disabled={busy}
-              onClick={() => (!btn.confirm || confirm(btn.confirm)) && void act({ action: btn.action })}
+              onClick={() => (!btn.confirm || confirm(btn.confirm)) && void act(btn.say ? { say: btn.label } : { action: btn.action ?? "" })}
             >
               {btn.label}
             </Button>

@@ -55,10 +55,13 @@ export interface BotMark {
   unread: boolean;
 }
 
+/** 承認・質問・会話のカードの、どれかの返事を待っている Bot があるか */
+export const botsAsking = (bots: BotView[], asking: Asking[]) => bots.some((b) => b.state.asking || asking.some((a) => a.agentId === b.id));
+
 /** 何体かの Bot をまとめた印。開いている Bot の新着は hideUnread で消す */
 export function botMark(bots: BotView[], asking: Asking[], hideUnread = false): BotMark {
   const states = bots.map((b) => b.state);
-  const isAsking = asking.some((a) => bots.some((b) => b.id === a.agentId));
+  const isAsking = botsAsking(bots, asking);
   const unread = !hideUnread && states.some((s) => s.unread);
   const failed = unread && states.some((s) => s.unread && !!s.error);
   return { asking: isAsking, running: !isAsking && states.some((s) => s.running || s.waiting > 0), failed, unread: unread && !failed };

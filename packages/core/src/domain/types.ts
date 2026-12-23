@@ -546,6 +546,8 @@ export interface Session {
   context?: { startMessageId: string; trimmedAt: string; summary?: string };
   /** Bot Chat だけ。新着の対象になる最後の実行（ほかの Bot からの依頼と、ユーザーが止めたものは含めない） */
   lastRun?: { runId?: string; status: "completed" | "failed"; endedAt: string; error?: string };
+  /** Bot Chat だけ。答えを待っているカードの付いたメッセージの ID */
+  waitingCards?: string[];
   /** Bot Chat だけ。ユーザーが最後に読んだ日時 */
   readAt?: string;
   createdAt: string;
@@ -803,6 +805,8 @@ export interface ChatMessage {
     voiceGuide?: VoiceGuideKind;
     /** 画面タイムライン表示用の通話開始・終了レコード（モデルや記憶には渡さない） */
     call?: { event: "started" } | { event: "ended"; durationSeconds: number };
+    /** プラグインが発言に添えたカード（モデルや記憶には渡さない） */
+    card?: MessageCard;
     /** 古い部分を置き換えた要約（チャットの compact）。モデルに渡すときだけ作り、保存しない */
     compacted?: true;
   };
@@ -1015,6 +1019,8 @@ export interface BotState {
   waiting: number;
   /** まだ読んでいない失敗 */
   error?: string;
+  /** 答えを待っているカードがある */
+  asking?: true;
 }
 
 /** 全チャット共通のイベント（GET /v1/events） */
@@ -1029,6 +1035,9 @@ export type ServerEvent =
   | { agentId: string; event: { type: "call.marker"; sessionId: string; message: ChatMessage } }
   /** プラグインが Bot の発言を足した */
   | { agentId: string; event: { type: "message.posted"; sessionId: string; message: ChatMessage } }
+  /** プラグインが、足した発言を書き換えた・消した */
+  | { agentId: string; event: { type: "message.updated"; sessionId: string; message: ChatMessage } }
+  | { agentId: string; event: { type: "message.removed"; sessionId: string; messageId: string } }
   | { agentId: string; event: { type: "memory.updating" } }
   | { agentId: string; event: { type: "memory.updated"; revisionId?: string } }
   | { agentId: string; event: { type: "memory.failed"; error: string } }
@@ -1126,7 +1135,8 @@ export type UiBlock =
   | { type: "list"; items: { title: string; subtitle?: string; badge?: { text: string; tone?: UiTone }; action?: string }[] }
   | { type: "table"; columns: string[]; rows: string[][] }
   | { type: "stats"; items: { label: string; value: string }[] }
-  | { type: "buttons"; buttons: { label: string; action: string; style?: "primary" | "secondary" | "danger"; confirm?: string }[] }
+  /** action はプラグインに届く。say は label の文字を、ユーザーの発言として送る（会話のカードだけ。action は要らない） */
+  | { type: "buttons"; buttons: { label: string; action?: string; say?: true; style?: "primary" | "secondary" | "danger"; confirm?: string }[] }
   /** 送ると { action: submit.action, values } が届く。secret の値は画面に返さない */
   | { type: "form"; id: string; fields: UiField[]; values?: Record<string, unknown>; submit: { label: string; action: string } }
   /** 切り替えると { action, value } が届く */
@@ -1142,6 +1152,12 @@ export interface UiPage {
   /** 見えている間、この秒数ごとに読み直す（5 以上） */
   refreshSeconds?: number;
 }
+
+/** 会話の発言に添えるカード。waiting なら、答えを待っている印を出す */
+export type MessageCard = Pick<UiPage, "title" | "blocks"> & { waiting?: true };
+
+/** 会話のカードへの操作。say は、押したボタンの label */
+export type CardActionRequest = UiActionRequest | { say: string };
 
 /** 部品で作る画面への操作 */
 export interface UiActionRequest {

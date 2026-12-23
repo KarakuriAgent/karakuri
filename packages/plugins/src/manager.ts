@@ -32,7 +32,11 @@ import {
   type PluginLogLine,
   type PluginManifest,
   type PluginOrigin,
+  type PluginCardAction,
+  type PluginCardHandler,
   type PluginPageHandler,
+  type PluginPartOptions,
+  type PluginPartRenderer,
   type PluginPublicRouter,
   type PluginRouteOptions,
   type PluginRuntime,
@@ -48,7 +52,7 @@ import { createPluginBotsFacade, createPluginEventsFacade, createPluginModelsFac
 import { discardBackup, discardStage, placeStaged, readOrigin, restoreBackup, stageGit, stageZip, type StagedPlugin, type StageOptions } from "./installer.js";
 import { clearRuntimeDir, ensureSdkShim, snapshotPluginDir } from "./runtime-files.js";
 import { PluginLogBuffer } from "./log-buffer.js";
-import { sanitizeUiPage } from "./parts.js";
+import { PARTS_LIMITS, sanitizeUiPage } from "./parts.js";
 import {
   assertNotGroupOrWorldWritable,
   isNamespaced,
@@ -61,9 +65,18 @@ import {
   type PluginsConfigFile,
 } from "./manifest.js";
 
+interface PluginPart {
+  render: PluginPartRenderer;
+  shared: boolean;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 const SETUP_TIMEOUT_MS = 15_000;
 /** 部品で作る画面の render / action の時間の上限 */
 const PAGE_TIMEOUT_MS = 15_000;
+/** 1 つの画面・カードの中で展開する、登録した部品の数 */
+const MAX_PARTS = 50;
 const START_TIMEOUT_MS = 15_000;
 const STOP_TIMEOUT_MS = 3_000;
 const SETTINGS_CHANGE_TIMEOUT_MS = 15_000;
@@ -166,6 +179,8 @@ interface ManagedPlugin {
   wsProxy?: PluginWebSocketResolver;
   /** 部品で作る画面（ページ ID ごと） */
   pages: Map<string, PluginPageHandler>;
+  parts: Map<string, PluginPart>;
+  cardHandler?: PluginCardHandler;
   runtime?: PluginRuntime;
   eventAborts: Set<AbortController>;
 }
@@ -302,6 +317,7 @@ export class PluginManager {
         hooks: [],
         pushSenders: [],
         pages: new Map(),
+        parts: new Map(),
         eventAborts: new Set(),
       });
     }
@@ -327,6 +343,7 @@ export class PluginManager {
       hooks: [],
       pushSenders: [],
       pages: new Map(),
+      parts: new Map(),
       eventAborts: new Set(),
     };
 
@@ -433,6 +450,8 @@ export class PluginManager {
     let stagedPublic: PublicRouteMount | undefined;
     let stagedWs: PluginWebSocketResolver | undefined;
     const stagedPages = new Map<string, PluginPageHandler>();
+    const stagedParts = new Map<string, PluginPart>();
+    let stagedCard: PluginCardHandler | undefined;
     const pageChanged = (pageId: string) => this.pageChanged(item.id, pageId);
 
     const requireCap = (cap: PluginCapability) => {
@@ -450,7 +469,7 @@ export class PluginManager {
 
     const storage = createPluginStorage(item.id, granted, () => this.stores?.pluginKv, this.opts.dataDir, this.clock);
     const secrets = createPluginSecrets(item.id, granted, () => this.stores?.secrets, () => this.stores?.pluginKv, this.clock);
-    const bots = createPluginBotsFacade(item.id, granted, item.allowedBots, () => this.runtimeServices);
+    const bots = createPluginBotsFacade(item.id, granted, item.allowedBots, () => this.runtimeServices, (blocks) => this.expandParts(item.id, blocks));
     const events = createPluginEventsFacade(item.id, granted, () => this.runtimeServices, logger, item.eventAborts);
     const models = createPluginModelsFacade(item.id, granted, () => this.runtimeServices, item.eventAborts);
 
@@ -556,6 +575,19 @@ export class PluginManager {
         if (stagedPages.has(pageId)) throw invalid(`ページ '${pageId}' は既に登録されています`);
         stagedPages.set(pageId, handler);
       },
+      registerPart(name: string, render: PluginPartRenderer, options?: PluginPartOptions) {
+        requireCap("ui");
+        if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) throw invalid(`部品の名前 '${name}' は、英小文字・数字・ハイフンにしてください`);
+        if (typeof render !== "function") throw invalid("部品には、並びを返す関数を渡してください");
+        if (stagedParts.has(name)) throw invalid(`部品 '${name}' は既に登録されています`);
+        stagedParts.set(name, { render, shared: options?.shared === true });
+      },
+      registerCardHandler(handler: PluginCardHandler) {
+        requireCap("ui");
+        if (typeof handler !== "function") throw invalid("カードの処理には関数を渡してください");
+        if (stagedCard) throw invalid("カードの処理は 1 つだけ登録できます");
+        stagedCard = handler;
+      },
       pageChanged,
     };
 
@@ -591,6 +623,8 @@ export class PluginManager {
       item.publicRoute = stagedPublic;
       item.wsProxy = stagedWs;
       item.pages = stagedPages;
+      item.parts = stagedParts;
+      item.cardHandler = stagedCard;
       item.runtime = {
         pluginId: item.id,
         manifest: Object.freeze({ ...item.manifest }),
@@ -626,6 +660,8 @@ export class PluginManager {
       item.publicRoute = undefined;
       item.wsProxy = undefined;
       item.pages = new Map();
+    item.parts = new Map();
+    item.cardHandler = undefined;
       if (item.runtimeDir) rmSync(item.runtimeDir, { recursive: true, force: true });
       item.runtimeDir = undefined;
       logger.error("plugin setup failed", { error: item.error });
@@ -684,6 +720,8 @@ export class PluginManager {
     item.publicRoute = undefined;
     item.wsProxy = undefined;
     item.pages = new Map();
+    item.parts = new Map();
+    item.cardHandler = undefined;
     if (!item.inline) item.plugin = undefined;
     if (item.runtimeDir) rmSync(item.runtimeDir, { recursive: true, force: true });
     item.runtimeDir = undefined;
@@ -1071,12 +1109,55 @@ export class PluginManager {
   private async callPage(item: ManagedPlugin, label: string, fn: () => unknown): Promise<UiActionResult> {
     try {
       const raw = await withTimeout(Promise.resolve().then(fn), PAGE_TIMEOUT_MS, `プラグイン '${item.id}' の画面`);
-      return sanitizeUiPage(raw);
+      return sanitizeUiPage(isObj(raw) ? { ...raw, blocks: await this.expandParts(item.id, raw.blocks) } : raw);
     } catch (e) {
       item.logBuffer.logger().warn(`page ${label} failed`, { error: String(e) });
       if (e instanceof KarakuriError) throw e;
       throw upstream(`プラグインの画面でエラーが起きました: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /** 登録した部品を、本体の部品に直す。使えないものは fallback の文字にする */
+  private async expandParts(pluginId: string, blocks: unknown, depth = 0, budget = { left: MAX_PARTS }): Promise<unknown> {
+    if (!Array.isArray(blocks)) return blocks;
+    const out: unknown[] = [];
+    for (const b of blocks.slice(0, PARTS_LIMITS.blocks)) {
+      if (!isObj(b)) continue;
+      if (b.type === "card") {
+        // 入れ子が深すぎるものは、この後でそろえるときに捨てられる
+        if (depth <= PARTS_LIMITS.depth) out.push({ ...b, blocks: await this.expandParts(pluginId, b.blocks, depth + 1, budget) });
+        continue;
+      }
+      if (b.type !== "part") {
+        out.push(b);
+        continue;
+      }
+      const full = String(b.name).includes("/") ? String(b.name) : `${pluginId}/${String(b.name)}`;
+      const [owner, name] = full.split("/", 2) as [string, string];
+      const item = this.items.get(owner);
+      const part = item && (item.status === "active" || item.status === "degraded") && item.capabilities.includes("ui") ? item.parts.get(name) : undefined;
+      try {
+        if (!item || !part || (owner !== pluginId && !part.shared)) throw new Error("この部品は使えません");
+        if (depth > PARTS_LIMITS.depth || budget.left-- <= 0) throw new Error("部品の入れ子が深いか、数が多すぎます");
+        const made = await withTimeout(Promise.resolve().then(() => part.render(b.data)), PAGE_TIMEOUT_MS, `部品 '${full}'`);
+        if (!Array.isArray(made)) throw new Error("部品は並び（配列）で返してください");
+        // 部品の中の短い名前は、部品を登録したプラグインのもの
+        out.push(...((await this.expandParts(owner, made, depth + 1, budget)) as unknown[]));
+      } catch (e) {
+        this.items.get(pluginId)?.logBuffer.logger().warn("part failed", { part: full, error: String(e) });
+        if (typeof b.fallback === "string" && b.fallback) out.push({ type: "text", text: b.fallback });
+      }
+    }
+    return out;
+  }
+
+  /** 会話のカードが押された。プラグインに渡す */
+  async cardAction(pluginId: string, req: PluginCardAction): Promise<Pick<UiActionResult, "toast">> {
+    const item = this.items.get(pluginId);
+    const handler = item && (item.status === "active" || item.status === "degraded") && item.capabilities.includes("ui") ? item.cardHandler : undefined;
+    if (!item || !handler) throw invalid("このカードを受け付けるプラグインが動いていません");
+    const { toast } = await this.callPage(item, "card", async () => ({ blocks: [], ...((await handler(req)) ?? {}) }));
+    return toast ? { toast } : {};
   }
 
   /** 部品で作る画面を作る */

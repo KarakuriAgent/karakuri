@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, Eye, EyeOff, Folder, Hand, Loader2, MoreHorizontal, OctagonX, Pencil, Puzzle, Search, Settings, SquarePen, SquarePlus, Star, Trash2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { api, type BotState, type BotView, type Session } from "../lib/api";
-import { hitPath, hitSpeaker, hitTime, visibleSessions, type ConversationHit } from "@karakuri/client";
+import { botsAsking, hitPath, hitSpeaker, hitTime, visibleSessions, type ConversationHit } from "@karakuri/client";
 import { useConversationSearch } from "@karakuri/client/react";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
@@ -174,7 +174,7 @@ function BotItem({ bot, active, star, label, onNavigate }: { bot: BotView; activ
 function StateMark({ bots, hideUnread }: { bots: BotView[]; hideUnread?: boolean }) {
   const { approvals, questions } = useApp();
   const states: BotState[] = bots.map((b) => b.state);
-  const asking = [...approvals, ...questions].some((a) => bots.some((b) => b.id === a.agentId));
+  const asking = botsAsking(bots, [...approvals, ...questions]);
   const unread = !hideUnread && states.some((s) => s.unread);
   const failed = unread && states.some((s) => s.unread && s.error);
   return (

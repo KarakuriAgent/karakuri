@@ -188,6 +188,7 @@ const toolLoginSchema = z.object({ returnTo: z.enum(["web", "app"]).optional() }
 
 const pluginUiTicketSchema = z.object({ path: z.string().min(1).max(500) });
 const pluginPageActionSchema = z.object({ action: z.string().min(1).max(200), values: z.record(z.string(), z.unknown()).optional(), value: z.unknown().optional() });
+const cardActionSchema = z.union([z.strictObject({ say: z.string().min(1).max(200) }), pluginPageActionSchema]);
 
 export function createApp(d: AppDeps) {
   const pluginUi = d.pluginUi ?? new PluginUiAccess();
@@ -728,6 +729,13 @@ export function createApp(d: AppDeps) {
     return c.json(await d.bots.send(c.req.param("id"), input, { override }), 202);
   });
   // 入力中の下書き。長期記憶を先に探しておく。結果は返さない
+  // 会話のカードが押された。発言として送るボタンのほかは、カードを出したプラグインに渡す
+  app.post("/v1/messages/:id/card", async (c) => {
+    const req = await body(c, cardActionSchema);
+    const messageId = c.req.param("id");
+    const to = await d.bots.cardAction(messageId, req);
+    return c.json(to && !("say" in req) ? await requirePlugins().cardAction(to.pluginId, { ...req, botId: to.botId, messageId }) : {});
+  });
   app.post("/v1/bots/:id/chat/draft", async (c) => {
     await d.bots.draft(c.req.param("id"), (await body(c, draftSchema)).text);
     return c.body(null, 204);

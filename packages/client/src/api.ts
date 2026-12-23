@@ -1,12 +1,12 @@
 // karakuri の HTTP API。Web とアプリで共有する。通信と認証は ports から受け取る
-import type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceConfigPatch, FocusVoice, FocusVoicesState, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
+import type { CardActionRequest, MessageCard, UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceConfigPatch, FocusVoice, FocusVoicesState, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 import type { AuthPort, HttpPort } from "./ports";
 import { parseSSE } from "./sse";
 
 export { DEFAULT_MAX_TURNS, MAIN_GROUP_ID } from "@karakuri/core/types";
 export type { UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone };
-export type { AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceConfigPatch, FocusVoice, FocusVoicesState, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus };
+export type { CardActionRequest, MessageCard, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, InboxItem, MemoryItem, MemoryRevision, ServerEvent, AgentProfile, ChatMessage, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRunView, ScheduleView, Session, Settings, CatalogProvider, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceConfigPatch, FocusVoice, FocusVoicesState, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus };
 export type DecidedApproval = ToolApproval & { remembered?: string; rememberError?: string };
 export type ToolKind = { kind: string; label: string; description: string; multiple: boolean; fields: ToolField[] };
 export type ModelCandidate = Omit<ModelConfig, "id" | "providerId"> & { registered: boolean; contextGuessed?: true };
@@ -345,6 +345,8 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     deletePlugin: (id: string) => json<void>("DELETE", `/v1/plugins/${enc(id)}`),
     pluginPage: (id: string, page: string) => json<UiActionResult>("GET", `/v1/plugins/${enc(id)}/ui/${enc(page)}`),
     pluginPageAction: (id: string, page: string, req: UiActionRequest) => json<UiActionResult>("POST", `/v1/plugins/${enc(id)}/ui/${enc(page)}`, req),
+    /** 会話のカードの操作 */
+    cardAction: (messageId: string, req: CardActionRequest) => json<Pick<UiActionResult, "toast">>("POST", `/v1/messages/${enc(messageId)}/card`, req),
     pluginLogs: (id: string) => json<{ logs: PluginLogLine[] }>("GET", `/v1/plugins/${enc(id)}/logs`),
     appView: (id: string) => json<AppViewInfo>("GET", `/v1/apps/${enc(id)}`),
     /** 画面の中身。Web は iframe で直接読むので、アプリ（WebView）だけが使う */

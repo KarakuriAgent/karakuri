@@ -427,6 +427,41 @@ describe("PluginManager discovery, validation, isolation", () => {
     await pm.stopAll();
   });
 
+  it("lets plugins use parts that other plugins share", async () => {
+    const ui = { pages: [{ id: "pg", label: "画面", kind: "parts" as const, placement: "sidebar" as const }] };
+    const manifest = (id: string) => ({ id, name: id, version: "1", apiVersion: 1, entry: "x.mjs", capabilities: ["ui" as const], ui });
+    const part = (name: string) => ({ type: "part" as const, name, data: "D", fallback: `代わり:${name}` });
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      inline: [
+        {
+          manifest: manifest("pdf"),
+          plugin: {
+            setup: (ctx) => {
+              ctx.registerPart("inner", (d) => [{ type: "text", text: `中:${String(d)}` }]);
+              ctx.registerPart("preview", () => [part("inner"), { type: "buttons", buttons: [{ label: "開く", action: "open" }] }], { shared: true });
+              ctx.registerPart("loop", () => [part("loop")], { shared: true });
+            },
+          },
+        },
+        { manifest: manifest("user"), plugin: { setup: (ctx) => ctx.registerPage("pg", { render: () => ({ blocks: [part("pdf/preview"), part("pdf/inner"), part("pdf/loop"), part("inner")] }) }) } },
+      ],
+    });
+    await pm.load();
+    // 公開した部品は使え、その中では登録した側の部品も使える。公開していないもの・終わらないものは代わりの文にする
+    expect((await pm.renderPage("user", "pg")).blocks).toEqual([
+      { type: "text", text: "中:D" },
+      { type: "buttons", buttons: [{ label: "開く", action: "open" }] },
+      ...["代わり:pdf/inner", "代わり:loop", "代わり:inner"].map((text) => ({ type: "text", text })),
+    ]);
+    await pm.updateConfig("pdf", { enabled: false });
+    expect((await pm.renderPage("user", "pg")).blocks[0]).toEqual({ type: "text", text: "代わり:pdf/preview" });
+    await pm.stopAll();
+  });
+
   it("lets the settings tab be a parts page under the id 'settings'", async () => {
     const tab = (id: string, ui: Record<string, unknown>) =>
       writePlugin(join(pluginsDir, id), { id, name: id, version: "1.0.0", apiVersion: 1, entry: "./index.mjs", capabilities: ["ui"], ui }, "export default { setup() {} };", { "ui/index.html": "<html></html>" });

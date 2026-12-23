@@ -5,7 +5,10 @@ import {
   invalid,
   isOutsider,
   isPosted,
+  KarakuriError,
   KeyedLock,
+  sanitizeCard,
+  type MessageCard,
   type BotService,
   type CallModel,
   type ChatMessage,
@@ -27,8 +30,10 @@ import type {
   PluginCapability,
   PluginEventInput,
   PluginEventResult,
+  PluginCard,
   PluginPostInput,
   PluginPostResult,
+  PluginPostUpdate,
   PluginEventsFacade,
   PluginHistoryQuery,
   PluginHistoryResult,
@@ -178,7 +183,7 @@ export function createPluginSecrets(
 }
 
 export interface RuntimeServices {
-  bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "postMessage" | "sendChannelMessage" | "listMessages">;
+  bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "postMessage" | "updatePosted" | "removePosted" | "listPosted" | "sendChannelMessage" | "listMessages">;
   /** 登録したモデルと、それを 1 回だけ使う口 */
   models?: { list(): Promise<ModelConfig[]>; generate: CallModel };
   hub: EventHub;
@@ -198,6 +203,8 @@ export function createPluginBotsFacade(
   granted: ReadonlySet<PluginCapability>,
   allowedBots: ReadonlySet<string> | undefined,
   getRuntime: () => RuntimeServices | undefined,
+  /** 登録した部品を、本体の部品に直す */
+  expand: (blocks: unknown) => Promise<unknown>,
 ): PluginBotsFacade {
   /** botId -> 過去 1 時間の送信タイムスタンプ */
   const rateHistory = new Map<string, number[]>();
@@ -227,7 +234,47 @@ export function createPluginBotsFacade(
     }
   };
 
+  const allowed = (botId: string) => !!allowedBots?.has(botId);
+  const toCard = async (card: PluginCard): Promise<MessageCard> => {
+    requireCap(pluginId, granted, "ui");
+    try {
+      return sanitizeCard({ ...card, blocks: await expand(card?.blocks) });
+    } catch (e) {
+      throw e instanceof KarakuriError ? e : invalid(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const postText = (raw: string): string => {
+    const text = raw.trim();
+    if (!text || text.length > MAX_POST_CHARS) throw invalid(`text は 1〜${MAX_POST_CHARS} 字で指定してください`);
+    return text;
+  };
+
   return {
+    async update(input: PluginPostUpdate): Promise<boolean> {
+      requireCap(pluginId, granted, "bots:post");
+      if (!allowed(input.botId)) return false;
+      const patch = {
+        ...(input.text !== undefined ? { text: postText(input.text) } : {}),
+        ...(input.card !== undefined ? { card: input.card && (await toCard(input.card)) } : {}),
+      };
+      return rt().bots.updatePosted(input.botId, pluginId, input.messageId, patch);
+    },
+
+    async remove(botId: string, messageId: string): Promise<boolean> {
+      requireCap(pluginId, granted, "bots:post");
+      return allowed(botId) && rt().bots.removePosted(botId, pluginId, messageId);
+    },
+
+    async posted(botId: string, before?: string) {
+      requireCap(pluginId, granted, "bots:post");
+      if (!allowed(botId)) return { messages: [] };
+      const r = await rt().bots.listPosted(botId, pluginId, { limit: HISTORY_PAGE, ...(before ? { before } : {}) });
+      return {
+        messages: r.messages.map((m) => ({ id: m.id, text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(""), at: m.createdAt })).reverse(),
+        ...(r.next ? { next: r.next } : {}),
+      };
+    },
+
     async history(botId: string, query: PluginHistoryQuery = {}): Promise<PluginHistoryResult> {
       requireCap(pluginId, granted, "bots:read");
       if (!allowedBots || !allowedBots.has(botId)) throw invalid(`プラグイン '${pluginId}' には Bot '${botId}' の会話を読む許可がありません（allowedBots）`);
@@ -298,8 +345,8 @@ export function createPluginBotsFacade(
     async post(input: PluginPostInput): Promise<PluginPostResult> {
       requireCap(pluginId, granted, "bots:post");
       if (!allowedBots || !allowedBots.has(input.botId)) return { accepted: false, reason: "not_allowed" };
-      const text = input.text.trim();
-      if (!text || text.length > MAX_POST_CHARS) throw invalid(`text は 1〜${MAX_POST_CHARS} 字で指定してください`);
+      const text = postText(input.text);
+      const card = input.card ? await toCard(input.card) : undefined;
       const r = rt();
       const nowMs = r.clock.now().getTime();
       const recent = (postHistory.get(input.botId) ?? []).filter((t) => nowMs - t < EVENT_RATE_WINDOW_MS);
@@ -307,7 +354,7 @@ export function createPluginBotsFacade(
       if (recent.length >= MAX_POSTS_PER_HOUR) return { accepted: false, reason: "rate_limited" };
       if (!(await checkDedupe(r, input.botId, input.dedupeKey))) return { accepted: false, reason: "duplicate" };
       recent.push(nowMs);
-      const messageId = await releasing(r, input.botId, input.dedupeKey, () => r.bots.postMessage(input.botId, { type: "event", pluginId, name: input.sourceName }, text));
+      const messageId = await releasing(r, input.botId, input.dedupeKey, () => r.bots.postMessage(input.botId, { type: "event", pluginId, name: input.sourceName }, text, card));
       return { accepted: true, messageId };
     },
 

@@ -33,6 +33,7 @@ describe("plugins server integration", () => {
   let pageCount = 0;
   let pageMode: "ok" | "junk" | "throw" = "ok";
   let pageCtx: any;
+  let cardActions: any[] = [];
   let modelReply: (ctx: any) => any;
   let lastModelCtx: any;
 
@@ -203,6 +204,14 @@ describe("plugins server integration", () => {
                   ],
                 };
               };
+              ctx.registerPart("hello", (d) => [{ type: "text", text: `やあ、${(d as { name: string }).name}` }]);
+              ctx.registerPart("broken", () => {
+                throw new Error("だめ");
+              });
+              ctx.registerCardHandler((req) => {
+                cardActions.push(req);
+                return { toast: { text: "受け取りました" } };
+              });
               ctx.registerPage("status", {
                 render: statusPage,
                 action: (req) => {
@@ -591,6 +600,70 @@ describe("plugins server integration", () => {
     expect((await runtimeRef!.bots.history("alice")).messages.at(-1)).toMatchObject({ text: "調べ終わりました", author: { type: "event", pluginId: "demo", external: true } });
     for (let i = 0; i < 59; i++) await post();
     expect(await post()).toEqual({ accepted: false, reason: "rate_limited" });
+  });
+
+  it("shows a card under a posted message, routes its buttons, and lets the plugin rewrite or remove it", async () => {
+    cardActions = [];
+    const { bots } = runtimeRef!;
+    const last = async () => (await call("GET", "/v1/bots/alice/chat/messages")).json.messages.at(-1);
+    const asking = async () => (await call("GET", "/v1/bots")).json.find((b: any) => b.id === "alice").state.asking;
+    const press = (id: string, req: object) => call("POST", `/v1/messages/${id}/card`, req);
+    const calls = faux.state.callCount;
+    const r = await bots.post({
+      botId: "alice",
+      sourceName: "外",
+      text: "どうしますか？",
+      card: {
+        waiting: true,
+        blocks: [
+          { type: "part", name: "hello", data: { name: "花音" }, fallback: "x" },
+          { type: "card", blocks: [{ type: "part", name: "broken", fallback: "代わりの文" }, { type: "part", name: "none/x", fallback: "ない" }] },
+          { type: "buttons", buttons: [{ label: "許可", action: "ok" }, { label: "はい", say: true }] },
+        ],
+      },
+    });
+    const id = (r as { messageId: string }).messageId;
+    expect((await last()).meta.card).toEqual({
+      waiting: true,
+      blocks: [
+        { type: "text", text: "やあ、花音" },
+        { type: "card", blocks: [{ type: "text", text: "代わりの文" }, { type: "text", text: "ない" }] },
+        { type: "buttons", buttons: [{ label: "許可", action: "ok" }, { label: "はい", say: true }] },
+      ],
+    });
+    expect(await asking()).toBe(true);
+
+    // プラグインに渡るのは、カードにある操作だけ
+    expect((await press(id, { action: "ok" })).json).toEqual({ toast: { text: "受け取りました" } });
+    expect(cardActions).toEqual([{ action: "ok", botId: "alice", messageId: id }]);
+    for (const bad of [{ action: "other" }, { say: "許可" }, { action: "はい" }]) expect((await press(id, bad)).status).toBe(409);
+    expect((await press("none", { action: "ok" })).status).toBe(404);
+    expect((await call("POST", `/v1/messages/${id}/card`, { action: "ok" }, { auth: false })).status).toBe(401);
+    expect(faux.state.callCount).toBe(calls);
+
+    // 見えている文字を、本人の発言として送る。送った後は押せない
+    modelReply = () => fauxAssistantMessage("了解");
+    expect((await press(id, { say: "はい" })).status).toBe(200);
+    await vi.waitFor(async () => expect((await bots.history("alice")).messages.at(-1)?.text).toBe("了解"));
+    expect((await bots.history("alice")).messages.map((m) => [m.author.type, m.text])).toEqual([["event", "どうしますか？"], ["user", "はい"], ["assistant", "了解"]]);
+    const card = (await call("GET", "/v1/bots/alice/chat/messages")).json.messages[0].meta.card;
+    expect(card.blocks.slice(-2)).toEqual([{ type: "buttons", buttons: [{ label: "許可", action: "ok" }] }, { type: "text", text: "「はい」と答えました", style: "muted" }]);
+    expect(await asking()).toBeUndefined();
+    expect((await press(id, { say: "はい" })).status).toBe(409);
+    expect(JSON.stringify(lastModelCtx.messages)).not.toContain("やあ、花音"); // カードはモデルに渡さない
+
+    // 書き換えても、並びは変わらない
+    expect(await bots.update({ botId: "alice", messageId: id, text: "済み", card: null })).toBe(true);
+    expect((await bots.posted("alice")).messages).toEqual([{ id, text: "済み", at: expect.any(String) }]);
+    const first = (await call("GET", "/v1/bots/alice/chat/messages")).json.messages[0];
+    expect([first.id, first.meta]).toEqual([id, {}]);
+    const own = (await call("GET", "/v1/bots/alice/chat/messages")).json.messages[1].id;
+    expect(await bots.remove("alice", own)).toBe(false); // 自分が足したものだけ
+    expect(await bots.remove("alice", id)).toBe(true);
+    expect(await bots.remove("alice", id)).toBe(false);
+    expect((await bots.posted("alice")).messages).toEqual([]);
+    expect(receivedEvents.map((e) => e.event.type)).toEqual(expect.arrayContaining(["message.updated", "message.removed"]));
+    await expect(bots.post({ botId: "alice", sourceName: "外", text: "x", card: { blocks: [] } })).rejects.toThrow(/部品/);
   });
 
   it("lets plugins list registered models and call one once", async () => {

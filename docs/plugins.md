@@ -293,13 +293,22 @@ interface PluginMessage {
 外のアシスタントを Bot として見せるプラグインが、相手から自発的に届いた文を、その Bot の発言として出すための口。
 
 ```ts
-rt.bots.post({ botId, sourceName, text, dedupeKey? }): Promise<{ accepted: true; messageId } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" }>
+rt.bots.post({ botId, sourceName, text, dedupeKey?, card? }): Promise<{ accepted: true; messageId } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" }>
 ```
 
 - **モデルは動かさない。** Bot に考えさせて伝えさせるときは `deliverEvent` を使う
 - 画面では Bot の発言として出し、新着の印と通知も普段の返信と同じ。モデルには、Bot 自身の発言ではなく外から届いた文（`from="event"` と外部文章の囲み）として渡し、記憶の根拠にもしない
 - Bot が実行中なら、終わるのを待ってから足す（道具の呼び出しと結果の間に入れないため）
 - `text` は 32,000 字まで。1 プラグイン × 1 Bot あたり 1 時間に 60 回まで
+- `card` を付けると、発言の下に部品のカードを出す（9 章の「会話のカード」）
+
+足した発言は、後から直せる。どれも、そのプラグインが足した、今の会話の発言だけが対象。
+
+```ts
+rt.bots.update({ botId, messageId, text?, card? }): Promise<boolean>   // card: null でカードを外す。並びは変わらない
+rt.bots.remove(botId, messageId): Promise<boolean>
+rt.bots.posted(botId, before?): Promise<{ messages: { id; text; at }[]; next? }>   // 新しい順
+```
 
 ### モデルを 1 回使う（`rt.models.list()` / `rt.models.generate(input)`、`models`）
 
@@ -482,6 +491,45 @@ execute: async () => ({
 - 本体（`ToolRunner`）が画面と同じ決まりでそろえ、結果のメッセージ（`toolResult` の `ui`）に残す。`refreshSeconds` と `toast` は捨てる。そろえた後の JSON が 20 万文字を超えるもの、部品が 1 つも残らないもの、エラーの結果のものは残さない
 - カードの中では見るだけ。ボタンとフォームは出さず、一覧の項目は押せず、切り替えは今の状態を出すだけ。操作が要るなら、部品で作るページに分ける
 
+#### 会話のカード
+
+`rt.bots.post` に `card: { title?, blocks, waiting? }` を付けると、Bot の発言の下に部品で出す（`bots:post` と `ui`）。何が届いたらどのカードにするかはプラグインが決め、本体は渡された部品を描くだけ。
+
+```ts
+ctx.registerCardHandler(async ({ botId, messageId, action, values }) => {
+  await answer(action);
+  await rt.bots.update({ botId, messageId, card: { blocks: [{ type: "text", text: "許可しました" }] } });
+  return { toast: { text: "送りました" } };
+});
+
+await rt.bots.post({
+  botId, sourceName: "外", text: "どちらにしますか？ A / B",
+  card: { waiting: true, blocks: [{ type: "buttons", buttons: [{ label: "A", say: true }, { label: "B", say: true }] }] },
+});
+```
+
+- モデル・通知・検索が使うのは `text` だけ。カードがなくても分かる文にする
+- ボタンは 2 種類。`action` はプラグインの `registerCardHandler` に届き、モデルは動かない。`say: true` は、**見えている `label` の文字を、そのままユーザーの発言として送る**（本人が書いて送ったのと同じ）。別の文は送れない。送った後は、そのボタンをなくして「「A」と答えました」と残す
+- `waiting: true` の間は枠の色を変え、Bot の一覧に返事待ちの印を出す。`say` で答えたら自動で外れる。ほかは `update` で外す
+- 押せるのは、今のカードにある操作だけ。古い画面から押すと 409
+- カードの操作は、本体の道具の承認とは別のもの。承認の決まりには影響しない
+- 画面と同じ決まりでそろえる。`refreshSeconds` は使えない。そろえた後の JSON は 250 万文字まで（`data:` の画像 1 枚が入る大きさ）
+
+#### 部品を登録する・ほかのプラグインの部品を使う
+
+本体の部品を組み合わせたものに名前を付けて登録し、カードと、部品で作る画面で使える。
+
+```ts
+ctx.registerPart("preview", (data) => [{ type: "image", url: thumb(data) }], { shared: true });
+// 使う側。自分の部品なら name は "preview" だけでよい
+{ type: "part", name: "pdf/preview", data: { fileId }, fallback: "資料.pdf" }
+```
+
+- サーバーで本体の部品に直してから画面に渡す。部品が増えても、Web とアプリは直さない
+- ほかのプラグインから使えるのは `shared: true` のものだけ。`data` は、部品を登録したプラグインに渡る
+- 相手が入っていない・止まっている・失敗した・入れ子が深すぎるときは、`fallback` の文字を出す
+- 部品の中のボタンを押した操作は、**部品を使った側**に届く。カードは作ったときの形で残るので、ページめくりのように状態を持つものは、登録した側の画面（`ui.pages`）に作る
+
 ## 10. 画面と API
 
 ### HTTP API
@@ -501,8 +549,9 @@ execute: async () => ({
 | GET | `/plugin-ui/:id/*` | プラグイン UI の静的ファイル配信（ログイン必須、`ui`） |
 | GET | `/v1/plugins/:id/ui/:page` | 部品で作る画面の中身（`ui`） |
 | POST | `/v1/plugins/:id/ui/:page` | 部品で作る画面への操作。新しい画面を返す（`ui`） |
+| POST | `/v1/messages/:id/card` | 会話のカードの操作。`{ action, values?, value? }` か `{ say }` |
 
-部品で作る画面が変わると、`GET /v1/events` に `plugin.page.changed`（`{ event: { type, pluginId, pageId } }`。`agentId` はない）が流れる。
+部品で作る画面が変わると、`GET /v1/events` に `plugin.page.changed`（`{ event: { type, pluginId, pageId } }`。`agentId` はない）が流れる。足した発言の書き換えと削除は、`message.updated`・`message.removed` で流れる。
 
 ### 設定の「プラグイン」タブ（`/settings/plugins`）
 
@@ -539,7 +588,7 @@ Telegram 窓口    v0.2.0   稼働中   外部パス（/Users/me/...）
 - **同期的な無限ループやメモリ消費、未捕捉の致命エラーによるプロセス停止。** `setup`・`start`・コールバックの例外は捕捉して隔離するが、同じ Node.js プロセスを共有する以上、リソース枯渇や意図的な破壊までは防げない
 - **公開 API（`http:public`）の認証漏れ。** karakuri は署名検証のヘルパーとボディ上限を用意するが、検証を行わないルートを書けば外部から誰でも呼べる
 - **外部イベント・外部チャットの中身による誘導。** ユーザー発言と区別し、外部文章の囲みと道具の承認・禁止が効くが、許可済みの道具の範囲でモデルが誘導されるおそれは残る
-- **プラグイン UI の見た目による偽装。** iframe は Cookie や他 API に触れられないが、画面上で誤解を招く文言を出すこと自体は防げない
+- **プラグイン UI の見た目による偽装。** iframe やカードは Cookie や他 API に触れられないが、画面上で誤解を招く文言を出すこと自体は防げない
 - **ログインを盗まれたら、プラグインを入れられる。** 本人だけが使う前提で、Web からの導入を許しているため。ログインの守り（OIDC・Cloudflare Access）が最後の砦になる
 - **読み込み直した古い版のメモリは、再起動まで残る。** 同じプロセスで ESM を読み直すため、古いモジュールは解放されない。`stop()` で止めきれなかったタイマーや接続も残る。気になるときはサーバーを再起動する
 - **手で置いたファイルの変更は、再起動まで反映しない。** 画面や API から操作したときだけ、その場で反映する
