@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BotGroup, BotView, Session } from "../src/api";
-import { anyBotBusy, botMark, groupLeads, groupMembers, initialGroupId, searchSidebar, sessionAsking } from "../src/sidebar";
+import { anyBotBusy, botMark, groupLeads, groupMembers, initialGroupId, saveGroupMain, searchSidebar, sessionAsking } from "../src/sidebar";
 import { toolLoginMessage, toolLoginOutcome } from "../src/toolLogin";
 
 const bot = (id: string, name: string, state: Partial<BotView["state"]> = {}, description?: string) =>
@@ -32,6 +32,19 @@ describe("group leads", () => {
 
   it("opens the group only for bots not shown at the top", () => {
     expect(["m", "b", "a", undefined].map((id) => initialGroupId(id, groups, bots, "m"))).toEqual([undefined, undefined, "dev", undefined]);
+  });
+
+  it("saves the main bot of the chosen group only when it changes", async () => {
+    const calls: unknown[] = [];
+    const api = { updateSettings: async (b: unknown) => void calls.push(b), updateGroup: async (id: string, b: unknown) => void calls.push([id, b]) } as never;
+    const [home, main, dev] = groups;
+    await saveGroupMain(api, main, "x", true, "m");
+    await saveGroupMain(api, main, "m", true, "m");
+    await saveGroupMain(api, main, "x", false, "m");
+    await saveGroupMain(api, dev, "a", true, "m"); // b と入れ替える
+    await saveGroupMain(api, dev, "a", false, "m");
+    await saveGroupMain(api, home, "c", false, "m");
+    expect(calls).toEqual([{ mainBotId: "x" }, ["dev", { leadBotId: "a" }], ["home", { leadBotId: null }]]);
   });
 
   it("puts the lead first in its group", () => {

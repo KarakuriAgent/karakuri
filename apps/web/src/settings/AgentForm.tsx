@@ -5,7 +5,7 @@ import { readAvatar } from "../lib/avatar";
 import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
-import { cleanCommandSettings, DEFAULT_MAX_TURNS, modelsForTask, providersForTask, resolveTtsSelectionMeta, type CommandSettings } from "@karakuri/client";
+import { cleanCommandSettings, DEFAULT_MAX_TURNS, modelsForTask, providersForTask, resolveTtsSelectionMeta, saveGroupMain, type CommandSettings } from "@karakuri/client";
 import { cleanPolicies, toolsByOf } from "@karakuri/client";
 import { closestLevel, thinkingOptions } from "@karakuri/client";
 import { AgentJudge } from "./JudgeCard";
@@ -42,6 +42,7 @@ export function AgentForm({
   const { agents, bots, groups, models, settings, voiceStatus, toolProviders, providers, plugins, reloadConfig, toast, report } = useApp();
   const isBot = kind === "bot";
   const isMain = !!initial && initial.id === settings.mainBotId;
+  const leads = (id?: string) => !!initial && groups.find((g) => g.id === id)?.leadBotId === initial.id;
   const [id, setId] = useState(initial?.id ?? "");
   const [avatar, setAvatar] = useState(initial?.avatar);
   const file = useRef<HTMLInputElement>(null);
@@ -49,7 +50,12 @@ export function AgentForm({
   const [groupId, setGroupId] = useState(initial?.groupId ?? initialGroup);
   const [messaging, setMessaging] = useState(initial?.messaging ?? true);
   const [notify, setNotify] = useState(initial?.notify ?? true);
-  const [main, setMain] = useState(asMain || isMain);
+  const [main, setMain] = useState(asMain || isMain || leads(initial?.groupId));
+  /** 移る先のグループのメインを、黙って入れ替えないように選び直してもらう */
+  const pickGroup = (id: string) => {
+    setGroupId(id);
+    setMain(leads(id));
+  };
   const [name, setName] = useState(initial?.name ?? "");
   const [modelId, setModelId] = useState(initial?.modelId ?? models[0]?.id ?? "");
   const [thinking, setThinking] = useState<AgentProfile["thinkingLevel"]>(initial?.thinkingLevel ?? "off");
@@ -135,7 +141,7 @@ export function AgentForm({
       const failed: string[] = [];
       for (const [name, value] of Object.entries(secrets)) if (value && known.has(name)) await api.setAgentSecret(saved.id, name, value).catch(() => failed.push(name));
       if (failed.length) toast(`秘密の値を保存できませんでした：${failed.join("、")}。編集画面から入れ直してください`, "error");
-      if (isBot && main && !isMain && groupId === MAIN_GROUP_ID) await api.updateSettings({ mainBotId: saved.id });
+      if (isBot) await saveGroupMain(api, groups.find((g) => g.id === groupId), saved.id, !!main, settings.mainBotId);
       await reloadConfig();
       if (isBot && !initial) navigate(`/b/${encodeURIComponent(saved.id)}`);
       toast("保存しました", "success");
@@ -211,7 +217,7 @@ export function AgentForm({
             label="グループ"
             hint={isMain ? "メインの Bot はメイングループから移せません。先に別の Bot をメインにしてください" : undefined}
           >
-            <Select value={groupId} onChange={(e) => setGroupId(e.target.value)} disabled={isMain || asMain}>
+            <Select value={groupId} onChange={(e) => pickGroup(e.target.value)} disabled={isMain || asMain}>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
@@ -224,7 +230,7 @@ export function AgentForm({
           )}
           <div className="flex flex-wrap gap-x-6 gap-y-2">
             <Checkbox label="同じグループの Bot とやりとりする" checked={messaging} onChange={setMessaging} />
-            <Checkbox label="メインの Bot にする" checked={!!main && groupId === MAIN_GROUP_ID} disabled={isMain || asMain || groupId !== MAIN_GROUP_ID} onChange={setMain} />
+            <Checkbox label="メインの Bot にする" checked={!!main} disabled={isMain || asMain} onChange={setMain} />
           </div>
           {messaging && <p className="text-xs text-zinc-500">やりとりできる相手: {peers.map((b) => b.name).join("、") || "まだいません"}</p>}
         </>

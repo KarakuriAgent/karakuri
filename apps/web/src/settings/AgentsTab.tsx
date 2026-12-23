@@ -38,7 +38,7 @@ export function AgentsTab() {
                   <div className="flex items-center gap-2">
                     <span className="truncate font-medium">{a.name}</span>
                     <Badge tone={isChat ? "green" : "zinc"}>{isChat ? "チャット用" : `Bot · ${groups.find((g) => g.id === a.groupId)?.name ?? ""}`}</Badge>
-                    {a.id === settings.mainBotId && <Badge tone="amber">メイン</Badge>}
+                    {(a.id === settings.mainBotId || groups.some((g) => g.leadBotId === a.id)) && <Badge tone="amber">メイン</Badge>}
                   </div>
                   <div className="mt-0.5 font-mono text-xs text-zinc-500">{a.id}</div>
                 </div>

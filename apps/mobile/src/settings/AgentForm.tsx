@@ -15,6 +15,7 @@ import {
   modelsForTask,
   providersForTask,
   resolveTtsSelectionMeta,
+  saveGroupMain,
   thinkingOptions,
   type AgentBody,
   type AgentProfile,
@@ -74,13 +75,19 @@ export function AgentForm({
   const [previewingVoice, setPreviewingVoice] = useState(false);
   const isBot = kind === "bot";
   const isMain = !!initial && initial.id === settings.mainBotId;
+  const leads = (id?: string) => !!initial && groups.find((g) => g.id === id)?.leadBotId === initial.id;
   const [id, setId] = useState(initial?.id ?? "");
   const [avatar, setAvatar] = useState(initial?.avatar);
   const [description, setDescription] = useState(initial?.description ?? "");
   const [groupId, setGroupId] = useState(initial?.groupId ?? initialGroup);
   const [messaging, setMessaging] = useState(initial?.messaging ?? true);
   const [notify, setNotify] = useState(initial?.notify ?? true);
-  const [main, setMain] = useState(asMain || isMain);
+  const [main, setMain] = useState(asMain || isMain || leads(initial?.groupId));
+  /** 移る先のグループのメインを、黙って入れ替えないように選び直してもらう */
+  const pickGroup = (id: string) => {
+    setGroupId(id);
+    setMain(leads(id));
+  };
   const [name, setName] = useState(initial?.name ?? "");
   const [modelId, setModelId] = useState(initial?.modelId ?? models[0]?.id ?? "");
   const [thinking, setThinking] = useState<AgentProfile["thinkingLevel"]>(initial?.thinkingLevel ?? "off");
@@ -165,7 +172,7 @@ export function AgentForm({
       const failed: string[] = [];
       for (const [name, value] of Object.entries(secrets)) if (value && known.has(name)) await api.setAgentSecret(saved.id, name, value).catch(() => failed.push(name));
       if (failed.length) toast(`秘密の値を保存できませんでした：${failed.join("、")}。編集画面から入れ直してください`, "error");
-      if (isBot && main && !isMain && groupId === MAIN_GROUP_ID) await api.updateSettings({ mainBotId: saved.id });
+      if (isBot) await saveGroupMain(api, groups.find((g) => g.id === groupId), saved.id, !!main, settings.mainBotId);
       await reloadConfig();
       if (isBot && !initial) router.push(`/b/${encodeURIComponent(saved.id)}`);
       toast("保存しました", "success");
@@ -238,7 +245,7 @@ export function AgentForm({
             <Input maxLength={1000} value={description} onChangeText={setDescription} placeholder="予定の整理と、調べものの取りまとめ" />
           </Field>
           <Field label="グループ" hint={isMain ? "メインの Bot はメイングループから移せません。先に別の Bot をメインにしてください" : undefined}>
-            <Select title="グループ" value={groupId} onChange={setGroupId} disabled={isMain || asMain} options={groups.map((g) => ({ value: g.id, label: g.name }))} />
+            <Select title="グループ" value={groupId} onChange={pickGroup} disabled={isMain || asMain} options={groups.map((g) => ({ value: g.id, label: g.name }))} />
           </Field>
           {initial?.groupId && groupId !== initial.groupId && (
             <View style={{ borderRadius: 8, backgroundColor: t.tones.amber.bg, paddingHorizontal: 12, paddingVertical: 8 }}>
@@ -247,7 +254,7 @@ export function AgentForm({
           )}
           <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 24, rowGap: 8 }}>
             <Checkbox label="同じグループの Bot とやりとりする" checked={messaging} onChange={setMessaging} />
-            <Checkbox label="メインの Bot にする" checked={!!main && groupId === MAIN_GROUP_ID} disabled={isMain || asMain || groupId !== MAIN_GROUP_ID} onChange={setMain} />
+            <Checkbox label="メインの Bot にする" checked={!!main} disabled={isMain || asMain} onChange={setMain} />
           </View>
           {messaging && <Hint small>やりとりできる相手: {peers.map((b) => b.name).join("、") || "まだいません"}</Hint>}
         </>

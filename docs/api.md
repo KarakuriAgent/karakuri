@@ -43,7 +43,7 @@
 | GET / PUT | `/v1/agents/:id/files/content?path=` | ファイルの中身（50 MB まで）。画像と文字はその場で見せ、ほかと `&download` 付きは保存になる。版は `ETag`。PUT は中身をそのまま送り、親のフォルダがなければ作る。`If-Match` で違う版なら 409、`If-None-Match: *` ですでにあれば 409 |
 | POST | `/v1/agents/:id/files/folder`、`/v1/agents/:id/files/move` | フォルダを作る `{"path"}`／名前の変更と移動 `{"from","to"}`。行き先にすでにあれば 409 |
 | GET / POST | `/v1/groups` | Bot のグループ一覧・作成。やりとりできるのは同じグループの中だけ |
-| PATCH / DELETE | `/v1/groups/:id` | `{"name"?,"order"?,"leadBotId"?}` で更新。`leadBotId` は左メニューの上に並べる代表の Bot（そのグループの Bot だけ。メイングループでは指定できない。`null` で未指定に戻す）。メイングループ（`main`）と、Bot が残っているグループは削除不可（409） |
+| PATCH / DELETE | `/v1/groups/:id` | `{"name"?,"order"?,"leadBotId"?}` で更新。`leadBotId` はそのグループのメインの Bot（左メニューの上に並べる。そのグループの Bot だけ。メイングループは `/v1/settings` の `mainBotId` で指定する。`null` で未指定に戻す）。メイングループ（`main`）と、Bot が残っているグループは削除不可（409） |
 
 ### 道具（ツール）
 

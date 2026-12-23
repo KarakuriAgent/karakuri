@@ -149,7 +149,7 @@ function SessionItem({ s, active, onNavigate }: { s: Session; active: boolean; o
 
 const Asking = ({ className }: { className?: string }) => <Hand className={cx("size-3.5 shrink-0 text-amber-500", className)} aria-label="返事待ち" />;
 
-function BotItem({ bot, active, star, note, onNavigate }: { bot: BotView; active: boolean; star?: boolean; note?: string; onNavigate(): void }) {
+function BotItem({ bot, active, note, onNavigate }: { bot: BotView; active: boolean; note?: string; onNavigate(): void }) {
   const path = `/b/${encodeURIComponent(bot.id)}`;
   return (
     <a
@@ -165,7 +165,6 @@ function BotItem({ bot, active, star, note, onNavigate }: { bot: BotView; active
       <Avatar agent={bot} working={bot.state.running} className="size-7 text-xs" />
       <span className="min-w-0 flex-1 truncate">{bot.name}</span>
       {note && <span className="max-w-[40%] shrink-0 truncate text-xs font-normal text-zinc-500">{note}</span>}
-      {star && <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="メイン" />}
       <StateMark bots={[bot]} hideUnread={active} />
     </a>
   );
@@ -255,7 +254,7 @@ export function Sidebar({
             <div className="space-y-0.5">
               <div className={heading}>Bot</div>
               {foundBots.map((b) => (
-                <BotItem key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onNavigate={onClose} />
+                <BotItem key={b.id} bot={b} active={b.id === botId} onNavigate={onClose} />
               ))}
             </div>
           )}
@@ -298,7 +297,7 @@ export function Sidebar({
             </div>
             <div className="space-y-0.5">
               {groupMembers(group, bots, main?.id).map((b) => (
-                <BotItem key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onNavigate={onClose} />
+                <BotItem key={b.id} bot={b} active={b.id === botId} onNavigate={onClose} />
               ))}
               <button className={cx(row, hover, "text-zinc-500")} onClick={() => setForm("new-bot")}>
                 <SquarePlus className="mx-1 size-5 shrink-0" /> Bot を追加
@@ -311,7 +310,7 @@ export function Sidebar({
           <h1 className="truncate px-3 pt-6 pb-5 text-2xl font-bold">karakuri</h1>
           <div className="space-y-0.5">
             {main ? (
-              <BotItem bot={main} star active={main.id === botId} onNavigate={onClose} />
+              <BotItem bot={main} active={main.id === botId} onNavigate={onClose} />
             ) : (
               <button className={cx(row, hover, "text-zinc-500")} onClick={() => go("/")}>
                 <Star className="mx-1 size-5 shrink-0" /> メインの Bot を設定
@@ -328,7 +327,7 @@ export function Sidebar({
               <button key={g.id} className={cx(row, hover)} onClick={() => onGroup(g.id)}>
                 <Folder className="mx-1 size-5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{g.name}</span>
-                {/* メインと代表の Bot の印は、上の行に出ている */}
+                {/* 各グループのメインの Bot の印は、上の行に出ている */}
                 <StateMark bots={marked(bots.filter((b) => b.groupId === g.id && !pinned.has(b.id)))} />
                 <ChevronRight className="size-4 shrink-0 text-zinc-400" />
               </button>

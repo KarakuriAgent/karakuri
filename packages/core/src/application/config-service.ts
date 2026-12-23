@@ -327,16 +327,16 @@ export class ConfigService {
     const { leadBotId: prevLead, ...group } = await this.getGroup(id);
     const { leadBotId: wanted, ...rest } = patch;
     if (wanted) {
-      if (id === MAIN_GROUP_ID) throw invalid("メイングループに代表は決められません。メインの Bot を使ってください");
+      if (id === MAIN_GROUP_ID) throw invalid("メイングループのメインの Bot は、設定の mainBotId で指定してください");
       const bot = await this.stores.agents.get(wanted);
       if (bot?.kind !== "bot") throw notFound("bot", wanted);
-      if (bot.groupId !== id) throw invalid("代表にできるのは、そのグループの Bot だけです");
+      if (bot.groupId !== id) throw invalid("メインにできるのは、そのグループの Bot だけです");
     }
     const leadBotId = wanted === undefined ? prevLead : wanted;
     return this.stores.groups.upsert({ ...group, ...rest, ...(leadBotId ? { leadBotId } : {}) });
   }
 
-  /** Bot が別のグループに移ったとき。その Bot が代表なら未指定に戻す */
+  /** Bot が別のグループに移ったとき。その Bot が元のグループのメインなら未指定に戻す */
   private async clearGroupLead(groupId: string, botId: string): Promise<void> {
     if ((await this.stores.groups.get(groupId))?.leadBotId === botId) await this.updateGroup(groupId, { leadBotId: null });
   }

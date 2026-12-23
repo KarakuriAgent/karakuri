@@ -1,5 +1,5 @@
 // 左メニューの検索と、Bot の印（実行中・返事待ち・失敗・新着）。Web とアプリで同じにする
-import type { BotGroup, BotView, ConversationHit, Session } from "./api";
+import { MAIN_GROUP_ID, type Api, type BotGroup, type BotView, type ConversationHit, type Session } from "./api";
 import { timeLabel } from "./time";
 
 /** 名前のないチャットの表示 */
@@ -21,7 +21,7 @@ export function searchSidebar(query: string, bots: BotView[], sessions: Session[
   };
 }
 
-/** 左メニューの上に、メインの Bot に続けて並べる代表の Bot。グループの順 */
+/** 左メニューの上に、メイングループのメインの Bot に続けて並べる、ほかのグループのメインの Bot。グループの順 */
 export function groupLeads(groups: BotGroup[], bots: BotView[]): { group: BotGroup; bot: BotView }[] {
   return [...groups]
     .sort((a, b) => a.order - b.order)
@@ -31,16 +31,31 @@ export function groupLeads(groups: BotGroup[], bots: BotView[]): { group: BotGro
     });
 }
 
-/** 開いたときに左メニューで開いておくグループ。メインと代表は最初のメニューに出ているので開かない */
+/** 開いたときに左メニューで開いておくグループ。各グループのメインの Bot は最初のメニューに出ているので開かない */
 export function initialGroupId(botId: string | undefined, groups: BotGroup[], bots: BotView[], mainBotId?: string): string | undefined {
   if (!botId || botId === mainBotId || groupLeads(groups, bots).some((l) => l.bot.id === botId)) return undefined;
   return bots.find((b) => b.id === botId)?.groupId;
 }
 
-/** グループの中の Bot の並び。メインか代表が先頭、あとは名前の順 */
+/** グループの中の Bot の並び。メインが先頭、あとは名前の順 */
 export function groupMembers(group: BotGroup, bots: BotView[], mainBotId?: string): BotView[] {
   const first = (b: BotView) => Number(b.id === mainBotId || b.id === group.leadBotId);
   return bots.filter((b) => b.groupId === group.id).sort((a, b) => first(b) - first(a) || a.name.localeCompare(b.name, "ja"));
+}
+
+/** Bot の編集画面の「メインの Bot にする」を保存する。変わっていなければ何もしない */
+export async function saveGroupMain(
+  api: Pick<Api, "updateSettings" | "updateGroup">,
+  group: BotGroup | undefined,
+  botId: string,
+  main: boolean,
+  mainBotId?: string,
+): Promise<void> {
+  if (!group) return;
+  if (group.id === MAIN_GROUP_ID) {
+    // メイングループのメインは外せない。別の Bot を選んで替える
+    if (main && mainBotId !== botId) await api.updateSettings({ mainBotId: botId });
+  } else if (main !== (group.leadBotId === botId)) await api.updateGroup(group.id, { leadBotId: main ? botId : null });
 }
 
 /** 会話の中の 1 つの発言へ飛ぶ URL の、発言の ID を入れる項目（?m=） */

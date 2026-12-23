@@ -1,5 +1,5 @@
 // 左のメニュー。Web の左メニュー（chat/Sidebar.tsx）と同じ並び・見た目・動き
-// 最初はメインの Bot・グループの代表・グループ・拡張・チャット。グループを押すと、その中の Bot に切り替わる。下に設定・検索・新しいチャット
+// 最初は各グループのメインの Bot・グループ・拡張・チャット。グループを押すと、その中の Bot に切り替わる。下に設定・検索・新しいチャット
 // 開くときは、メニューを後ろに置いたまま、画面を右にずらす（Web のスマホと同じ。重ねるのではない）
 import {
   ChevronLeft,
@@ -84,7 +84,7 @@ function useRowBg() {
   return (active: boolean, pressed: boolean) => (active ? { backgroundColor: c.active } : pressed ? { backgroundColor: c.press } : null);
 }
 
-function BotRow({ bot, active, star, note, onGo }: { bot: BotView; active: boolean; star?: boolean; note?: string; onGo(path: string): void }) {
+function BotRow({ bot, active, note, onGo }: { bot: BotView; active: boolean; note?: string; onGo(path: string): void }) {
   const t = useTheme();
   const c = useMenuColors();
   const bg = useRowBg();
@@ -103,7 +103,6 @@ function BotRow({ bot, active, star, note, onGo }: { bot: BotView; active: boole
           {note}
         </Text>
       )}
-      {star && <Star size={14} color={MARK.star} fill={MARK.star} accessibilityLabel="メイン" />}
       <StateMark bots={[bot]} hideUnread={active} />
     </Pressable>
   );
@@ -346,7 +345,7 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
             <View style={s.list}>
               {heading("Bot")}
               {found.bots.map((b) => (
-                <BotRow key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onGo={go} />
+                <BotRow key={b.id} bot={b} active={b.id === botId} onGo={go} />
               ))}
             </View>
           )}
@@ -395,7 +394,7 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
             </View>
             <View style={s.list}>
               {groupMembers(group, bots, main?.id).map((b) => (
-                <BotRow key={b.id} bot={b} star={b.id === main?.id} active={b.id === botId} onGo={go} />
+                <BotRow key={b.id} bot={b} active={b.id === botId} onGo={go} />
               ))}
               <Pressable onPress={() => setForm("new-bot")} style={({ pressed }) => [s.row, pressed && { backgroundColor: c.pressButton }]}>
                 <SquarePlus size={20} color={c.muted} style={s.icon} />
@@ -411,7 +410,7 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
           </Text>
           <View style={s.list}>
             {main ? (
-              <BotRow bot={main} star active={mainActive} onGo={go} />
+              <BotRow bot={main} active={mainActive} onGo={go} />
             ) : (
               <Pressable onPress={() => go("/")} style={({ pressed }) => [s.row, pressed && { backgroundColor: c.pressButton }]}>
                 <Star size={20} color={c.muted} style={s.icon} />
@@ -431,7 +430,7 @@ function Menu({ open, close, groupId, onGroup }: { open: boolean; close(): void;
                 <Text numberOfLines={1} style={[s.rowText, { color: t.text }]}>
                   {g.name}
                 </Text>
-                {/* メインと代表の Bot の印は、上の行に出ている */}
+                {/* 各グループのメインの Bot の印は、上の行に出ている */}
                 <StateMark bots={marked(bots.filter((b) => b.groupId === g.id && !pinned.has(b.id)))} />
                 <ChevronRight size={16} color={c.faint} />
               </Pressable>

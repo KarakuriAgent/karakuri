@@ -44,7 +44,7 @@ export function AgentsTab() {
                       {a.name}
                     </Txt>
                     <Badge tone={isChat ? "green" : "zinc"}>{isChat ? "チャット用" : `Bot · ${groups.find((g) => g.id === a.groupId)?.name ?? ""}`}</Badge>
-                    {a.id === settings.mainBotId && <Badge tone="amber">メイン</Badge>}
+                    {(a.id === settings.mainBotId || groups.some((g) => g.leadBotId === a.id)) && <Badge tone="amber">メイン</Badge>}
                   </View>
                   <Text style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: t.subtle }}>{a.id}</Text>
                 </View>

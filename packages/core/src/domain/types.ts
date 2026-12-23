@@ -261,7 +261,7 @@ export interface BotGroup {
   name: string;
   /** 小さい順に並べる */
   order: number;
-  /** 代表の Bot。左メニューの上に並べる。このグループの Bot だけで、メイングループでは使わない（メインの Bot がある） */
+  /** このグループのメインの Bot。左メニューの上に並べる。メイングループでは使わない（Settings.mainBotId に持つ） */
   leadBotId?: string;
   createdAt: string;
 }

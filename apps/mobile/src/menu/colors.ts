@@ -74,4 +74,4 @@ const dark: MenuColors = {
 export const useMenuColors = (): MenuColors => (useColorScheme() === "dark" ? dark : light);
 
 /** 状態の印の色（Web と同じく、ライトとダークで変えない） */
-export const MARK = { asking: "#f59e0b", failed: "#ef4444", unread: "#3b82f6", star: "#fbbf24" };
+export const MARK = { asking: "#f59e0b", failed: "#ef4444", unread: "#3b82f6" };
