@@ -6,7 +6,7 @@ import { api, MAIN_GROUP_ID, type AgentBody, type AgentProfile } from "../lib/ap
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
 import { cleanCommandSettings, DEFAULT_MAX_TURNS, modelsForTask, providersForTask, resolveTtsSelectionMeta, type CommandSettings } from "@karakuri/client";
-import { cleanPolicies } from "@karakuri/client";
+import { cleanPolicies, toolsByOf } from "@karakuri/client";
 import { closestLevel, thinkingOptions } from "@karakuri/client";
 import { AgentJudge } from "./JudgeCard";
 import { SkillPicker } from "./SkillPicker";
@@ -39,7 +39,7 @@ export function AgentForm({
   asMain?: boolean;
   onClose(): void;
 }) {
-  const { agents, bots, groups, models, settings, voiceStatus, toolProviders, reloadConfig, toast, report } = useApp();
+  const { agents, bots, groups, models, settings, voiceStatus, toolProviders, providers, plugins, reloadConfig, toast, report } = useApp();
   const isBot = kind === "bot";
   const isMain = !!initial && initial.id === settings.mainBotId;
   const [id, setId] = useState(initial?.id ?? "");
@@ -62,6 +62,8 @@ export function AgentForm({
   const [skills, setSkills] = useState(initial?.skills ?? []);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [judge, setJudge] = useState(initial?.approvalJudge ?? {});
+  /** このモデルの道具を決めるプラグイン */
+  const toolsBy = toolsByOf(modelId, models, providers, plugins.plugins);
   const [customVoice, setCustomVoice] = useState(Boolean(initial?.voice));
   const [voiceProviderId, setVoiceProviderId] = useState(initial?.voice ? (initial.voice.providerId ?? "") : (settings.voice?.tts.providerId ?? voiceStatus?.ttsProviderId ?? ""));
   const [voiceModelId, setVoiceModelId] = useState(initial?.voice ? (initial.voice.modelId ?? "") : (settings.voice?.tts.modelId ?? voiceStatus?.models?.tts?.id ?? ""));
@@ -389,8 +391,17 @@ export function AgentForm({
           )}
         </div>
       )}
-      <ToolPicker value={tools} onChange={setTools} agentId={initial?.id} secrets={secrets} onSecrets={setSecrets} />
-      {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
+      {toolsBy ? (
+        <section className="space-y-1">
+          <h3 className="text-[13px] font-medium text-zinc-700 dark:text-zinc-300">道具</h3>
+          <p className="text-sm text-zinc-500">このモデルが使う道具は、Bot ではなくプラグイン「{toolsBy.name}」で決めます。使う道具はプラグインの画面、権限は設定の「プラグイン」で選べます。{tools.length > 0 && "この Bot に選んだ道具は、ほかのモデルに変えると使えます。"}</p>
+        </section>
+      ) : (
+        <>
+          <ToolPicker value={tools} onChange={setTools} agentId={initial?.id} secrets={secrets} onSecrets={setSecrets} />
+          {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
+        </>
+      )}
       <SkillPicker value={skills} onChange={setSkills} canRun={tools.some((b) => b.include.includes("run_command"))} />
     </Modal>
   );

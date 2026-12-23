@@ -32,7 +32,9 @@ const RESULT = { approve: "許可", deny: "拒否" } as const;
 /** 許可か拒否を選ぶ。キーだけで許可されないよう、最初にフォーカスしない */
 function Decision({ approval }: { approval: ToolApproval }) {
   const { report, toast, reloadApprovals, reloadConfig } = useApp();
-  const ask = useContext(AskContext);
+  const canAsk = useContext(AskContext);
+  // プラグインからの呼び出しは、この会話の AI が決めたものではない
+  const ask = approval.source ? undefined : canAsk;
   const radios = useId();
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [note, setNote] = useState<string>();
@@ -61,7 +63,7 @@ function Decision({ approval }: { approval: ToolApproval }) {
     const list = options[always.decision === "approve" ? "allow" : "deny"];
     return (
       <fieldset className="space-y-2">
-        <legend className="mb-1.5 text-xs text-zinc-500">この Bot では、次から聞かずに{RESULT[always.decision]}するもの</legend>
+        <legend className="mb-1.5 text-xs text-zinc-500">{approval.source ? `${approval.source.name} の呼び出し` : "この Bot "}では、次から聞かずに{RESULT[always.decision]}するもの</legend>
         {list.map((o, i) => (
           <label key={i} className="flex items-start gap-2 [overflow-wrap:anywhere]">
             <input type="radio" name={radios} className="mt-0.5 size-4 shrink-0 accent-zinc-900 dark:accent-zinc-100" checked={always.index === i} onChange={() => setAlways({ ...always, index: i })} />
@@ -82,7 +84,7 @@ function Decision({ approval }: { approval: ToolApproval }) {
 
   return (
     <div className="space-y-2">
-      {note !== undefined && <Input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="拒否の理由（Bot に伝えます）" aria-label="拒否の理由" />}
+      {note !== undefined && <Input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder={`拒否の理由（${approval.source?.name ?? "Bot"} に伝えます）`} aria-label="拒否の理由" />}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" loading={busy === "deny"} disabled={!!busy} onClick={() => void decide("deny")}>
           拒否
@@ -246,6 +248,7 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
       </div>
       {open && (
         <div className="space-y-2 border-t border-zinc-200 p-3 dark:border-zinc-800">
+          {pending?.source && <p className="text-xs text-zinc-500">「{pending.source.name}」からの依頼です。この会話の Bot が呼んだものではありません</p>}
           {pending && <Summary approval={pending} />}
           {command ? (
             <div>

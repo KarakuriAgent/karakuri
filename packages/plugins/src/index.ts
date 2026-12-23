@@ -5,6 +5,7 @@ export {
   PAGE_ID_RE,
   RESERVED_PLUGIN_IDS,
   isNamespaced,
+  pluginJudgeSchema,
   resolveInsideDir,
   assertPrivatePermissions,
   assertNotGroupOrWorldWritable,

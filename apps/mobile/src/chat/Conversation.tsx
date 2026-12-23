@@ -348,7 +348,7 @@ export function Conversation(p: ConversationProps) {
               <View style={s.waitingHead}>
                 <Avatar agent={item.bot} size={20} />
                 <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, color: l.sub }}>
-                  <Text style={{ fontWeight: "500" }}>{item.bot.name}</Text> が{"args" in item.x ? "承認" : "答え"}を待っています
+                  <Text style={{ fontWeight: "500" }}>{"args" in item.x && item.x.source ? `${item.bot.name}（${item.x.source.name}）` : item.bot.name}</Text> が{"args" in item.x ? "承認" : "答え"}を待っています
                 </Text>
                 <Text onPress={() => router.push(`/b/${encodeURIComponent(item.bot.id)}` as never)} style={{ paddingLeft: 8, fontSize: 12, color: l.link }}>
                   会話を開く

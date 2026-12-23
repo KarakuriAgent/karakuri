@@ -102,7 +102,7 @@ describe("plugins server integration", () => {
             version: "1.0.0",
             apiVersion: 1,
             entry: "./index.mjs",
-            capabilities: ["tools", "prompts", "hooks", "push", "storage", "secrets", "http", "http:public", "bots:event", "bots:channel", "bots:read", "bots:post", "models", "events:read", "ui"],
+            capabilities: ["tools", "prompts", "hooks", "push", "storage", "secrets", "http", "http:public", "bots:event", "bots:channel", "bots:read", "bots:post", "models", "tools:call", "events:read", "ui"],
             ui: {
               pages: [
                 { id: "board", label: "ボード", entry: "./ui/index.html", placement: "sidebar" },
@@ -964,5 +964,136 @@ describe("plugins server integration", () => {
     // 道具一覧に echo_cfg が自動で入っている
     const tp = (await call("GET", "/v1/tool-providers/cfgplug")).json;
     expect(tp.tools.map((t: any) => t.name)).toEqual(["echo_cfg"]);
+  });
+
+  describe("tools:call", () => {
+    const light = { tool: "control", args: { domain: "light" }, approvalBotId: "alice" };
+    const pending = async () => (await call("GET", "/v1/approvals")).json as any[];
+    const configure = (body: unknown) => call("PUT", "/v1/plugins/demo", body);
+
+    it("lists what can be called and why the rest cannot", async () => {
+      const list = await runtimeRef!.tools.list();
+      expect(list.find((t) => t.name === "control")).toMatchObject({ provider: "Demo", description: "機器を操作する" });
+      expect(list.find((t) => t.name === "control")!.unavailable).toBeUndefined();
+      expect(list.filter((t) => /schedule|conversation|choice/.test(t.name)).every((t) => t.unavailable)).toBe(true);
+      const view = (await call("GET", "/v1/tool-providers")).json.flatMap((p: any) => p.tools);
+      for (const t of list) expect(!!view.find((v: any) => v.callName === t.name).agentOnly).toBe(!!t.unavailable);
+    });
+
+    it("asks by default even when the tool is allowed for bots, and runs once after approval", async () => {
+      const r = await runtimeRef!.tools.call(light);
+      expect(r).toMatchObject({ status: "pending", reason: "approval" });
+      expect(executedCalls).toEqual([]);
+      const [a] = await pending();
+      expect(a).toMatchObject({ agentId: "alice", tool: "control", source: { pluginId: "demo", name: "Demo Plugin" } });
+      expect(receivedEvents.some((e) => e.event.type === "approval.requested" && e.agentId === "alice")).toBe(true);
+      expect((await call("POST", `/v1/approvals/${a.id}`, { decision: "approve" })).status).toBe(200);
+      const id = (r as any).callId;
+      const done = await runtimeRef!.tools.result(id, { waitMs: 2000 });
+      expect(done).toEqual({ status: "done", content: [{ type: "text", text: 'ok:{"domain":"light"}' }] });
+      expect(await runtimeRef!.tools.result(id)).toEqual(done);
+      expect(executedCalls).toHaveLength(1);
+      expect(await pending()).toEqual([]);
+      await expect(runtimeRef!.tools.result("ptc_other")).rejects.toThrow();
+    });
+
+    it("returns the refusal reason and does not run", async () => {
+      const r: any = await runtimeRef!.tools.call(light);
+      const [a] = await pending();
+      await call("POST", `/v1/approvals/${a.id}`, { decision: "deny", note: "今はだめ" });
+      const out: any = await runtimeRef!.tools.result(r.callId, { waitMs: 2000 });
+      expect(out.status).toBe("refused");
+      expect(out.reason).toContain("今はだめ");
+      expect(executedCalls).toEqual([]);
+    });
+
+    it("refuses when no permitted bot can show the approval", async () => {
+      for (const approvalBotId of [undefined, "bob", "nobody"]) expect(await runtimeRef!.tools.call({ ...light, approvalBotId })).toMatchObject({ status: "refused" });
+      expect(await pending()).toEqual([]);
+    });
+
+    it("applies the plugin policy without reloading, but never beats a common deny or the driver", async () => {
+      const before = runtimeRef;
+      const waiting: any = await runtimeRef!.tools.call(light);
+      expect((await configure({ toolPolicies: { control: { action: "allow", rules: [] } } })).json).toMatchObject({ toolPolicies: { control: { action: "allow" } } });
+      expect(runtimeRef).toBe(before);
+      expect(await runtimeRef!.tools.result(waiting.callId)).toMatchObject({ status: "pending" });
+      expect(await runtimeRef!.tools.call(light)).toMatchObject({ status: "done" });
+      expect(await runtimeRef!.tools.call({ ...light, args: { domain: "lock" } })).toMatchObject({ status: "refused" });
+      await call("PUT", "/v1/tool-providers/demo", { policies: { control: { action: "deny", rules: [] } } });
+      expect(await runtimeRef!.tools.call(light)).toMatchObject({ status: "refused" });
+      expect(executedCalls).toHaveLength(1);
+      // 待っている間に禁止されたら、承認しても動かさない
+      const [a] = await pending();
+      await call("POST", `/v1/approvals/${a.id}`, { decision: "approve" });
+      expect(await runtimeRef!.tools.result(waiting.callId, { waitMs: 2000 })).toMatchObject({ status: "refused" });
+      expect(executedCalls).toHaveLength(1);
+    });
+
+    it("remembers an approval in the plugin, not in the bot", async () => {
+      await runtimeRef!.tools.call(light);
+      const [a] = await pending();
+      expect(a.remember.allow).toHaveLength(1);
+      const r = await call("POST", `/v1/approvals/${a.id}`, { decision: "approve", remember: 0 });
+      expect(r.json.remembered).toBeTruthy();
+      expect((await call("GET", "/v1/plugins")).json.plugins[0].toolPolicies).toEqual({ control: { action: "allow", rules: [] } });
+      expect((await call("GET", "/v1/bots/alice")).json.tools?.[0]?.policies ?? {}).toEqual({});
+      expect(await runtimeRef!.tools.call(light)).toMatchObject({ status: "done" });
+    });
+
+    it("judges automatically only with a chosen model, and falls back to asking", async () => {
+      await configure({ toolPolicies: { control: { action: "auto", rules: [] } } });
+      expect(await runtimeRef!.tools.call(light)).toMatchObject({ status: "pending" });
+      expect((await pending())[0].reasons.join()).toContain("モデルが決まっていない");
+
+      await configure({ toolJudge: { modelId: "m1", guide: "照明は自由" } });
+      let seen: any;
+      modelReply = (ctx) => {
+        if (!ctx.systemPrompt?.includes("審査する係")) return fauxAssistantMessage("要約");
+        const t = ctx.messages[0].content;
+        seen = JSON.parse(typeof t === "string" ? t : t[0].text);
+        return fauxAssistantMessage('{"decision":"allow","reason":"照明だけ"}');
+      };
+      expect(await runtimeRef!.tools.call(light)).toMatchObject({ status: "done" });
+      expect(seen.agent_guide).toBe("照明は自由");
+      expect(seen.messages).toEqual([]);
+      modelReply = () => fauxAssistantMessage('{"decision":"deny","reason":"分からない"}');
+      expect(await runtimeRef!.tools.call(light)).toMatchObject({ status: "pending", reason: "approval" });
+      expect(executedCalls).toHaveLength(1);
+    });
+
+    it("cancels what is waiting when the chat is reset or the plugin stops", async () => {
+      const r: any = await runtimeRef!.tools.call(light);
+      expect((await call("POST", "/v1/bots/alice/chat/reset")).status).toBeLessThan(300);
+      expect(await runtimeRef!.tools.result(r.callId, { waitMs: 2000 })).toMatchObject({ status: "refused" });
+      await runtimeRef!.tools.call(light);
+      expect(await pending()).toHaveLength(1);
+      await configure({ enabled: false });
+      await vi.waitFor(async () => expect(await pending()).toEqual([]));
+      expect(executedCalls).toEqual([]);
+    });
+
+    it("cancels plugin approvals left over from before a restart", async () => {
+      await runtimeRef!.tools.call(light);
+      await c.approvals.recover();
+      expect(await pending()).toEqual([]);
+      expect(executedCalls).toEqual([]);
+      const chat = (await call("GET", "/v1/bots/alice/chat/messages")).json;
+      expect(chat.messages).toEqual([]);
+    });
+
+    it("gives no bot tools to a model whose provider leaves them to the plugin", async () => {
+      const send = async (text: string) => {
+        lastModelCtx = undefined;
+        await call("POST", "/v1/bots/alice/chat/messages", { text });
+        await vi.waitFor(() => expect(lastModelCtx).toBeDefined());
+        return lastModelCtx.tools ?? [];
+      };
+      expect(await send("一")).not.toEqual([]);
+      const p = (await call("GET", "/v1/providers/faux")).json;
+      expect((await call("PUT", "/v1/providers/faux", { kind: p.kind, baseUrl: p.baseUrl, toolsBy: "demo" })).json.toolsBy).toBe("demo");
+      await vi.waitFor(async () => expect((await call("GET", "/v1/bots/alice")).json.state.running).toBe(false));
+      expect((await send("二")).map((t: any) => t.name)).toEqual([]);
+    });
   });
 });

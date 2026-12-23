@@ -68,6 +68,9 @@ export type RunControl = Pick<RunHandle, "abort" | "steer">;
 interface ActiveRun {
   channel: RunChannel;
   handle?: RunControl;
+  agentId: string;
+  /** 使っているモデルのプロバイダー */
+  providerId?: string;
   /** ユーザーの承認を待っている道具の数 */
   held: number;
   /** 承認のカードから届いた質問。会話に入るまでは、新しい承認を求めない */
@@ -90,6 +93,7 @@ export class RunRegistry {
     const cur = this.bySession.get(sessionId);
     if (cur && !cur.channel.isFinished) throw busy(`セッション '${sessionId}' は実行中です（run ${cur.channel.runId}）`);
     const run: ActiveRun = {
+      agentId,
       held: 0,
       channel: new RunChannel(runId, sessionId, (event) => {
         this.hub?.publish({ sessionId, agentId, event });
@@ -101,9 +105,16 @@ export class RunRegistry {
     return run.channel;
   }
 
-  attach(runId: string, handle: RunControl): void {
+  attach(runId: string, handle: RunControl, providerId?: string): void {
     const run = this.byRun.get(runId);
-    if (run) run.handle = handle;
+    if (!run) return;
+    run.handle = handle;
+    if (providerId) run.providerId = providerId;
+  }
+
+  /** モデルが動いている実行 */
+  running(): { runId: string; sessionId: string; agentId: string; providerId: string }[] {
+    return [...this.bySession.values()].flatMap(({ channel, agentId, providerId }) => (channel.isFinished || !providerId ? [] : [{ runId: channel.runId, sessionId: channel.sessionId, agentId, providerId }]));
   }
 
   release(sessionId: string, runId: string): void {

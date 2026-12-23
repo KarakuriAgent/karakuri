@@ -19,6 +19,7 @@ import {
   type AgentBody,
   type AgentProfile,
   type CommandSettings,
+  toolsByOf,
 } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Avatar } from "../ui/Avatar";
@@ -68,7 +69,7 @@ export function AgentForm({
   onClose(): void;
 }) {
   const { api } = useClient();
-  const { agents, bots, groups, models, settings, voiceStatus, toolProviders, reloadConfig, toast, report } = useApp();
+  const { agents, bots, groups, models, settings, voiceStatus, toolProviders, providers, plugins, reloadConfig, toast, report } = useApp();
   const t = useTheme();
   const [previewingVoice, setPreviewingVoice] = useState(false);
   const isBot = kind === "bot";
@@ -92,6 +93,8 @@ export function AgentForm({
   const [skills, setSkills] = useState(initial?.skills ?? []);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [judge, setJudge] = useState(initial?.approvalJudge ?? {});
+  /** このモデルの道具を決めるプラグイン */
+  const toolsBy = toolsByOf(modelId, models, providers, plugins.plugins);
   const [customVoice, setCustomVoice] = useState(Boolean(initial?.voice));
   const [voiceProviderId, setVoiceProviderId] = useState(initial?.voice ? (initial.voice.providerId ?? "") : (settings.voice?.tts.providerId ?? voiceStatus?.ttsProviderId ?? ""));
   const [voiceModelId, setVoiceModelId] = useState(initial?.voice ? (initial.voice.modelId ?? "") : (settings.voice?.tts.modelId ?? voiceStatus?.models?.tts?.id ?? ""));
@@ -392,8 +395,17 @@ export function AgentForm({
           )}
         </View>
       )}
-      <ToolPicker value={tools} onChange={setTools} agentId={initial?.id} secrets={secrets} onSecrets={setSecrets} />
-      {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
+      {toolsBy ? (
+        <View style={{ gap: 4 }}>
+          <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.label }}>道具</Text>
+          <Hint>このモデルが使う道具は、Bot ではなくプラグイン「{toolsBy.name}」で決めます。使う道具はプラグインの画面、権限は設定の「プラグイン」で選べます。{tools.length > 0 ? "この Bot に選んだ道具は、ほかのモデルに変えると使えます。" : ""}</Hint>
+        </View>
+      ) : (
+        <>
+          <ToolPicker value={tools} onChange={setTools} agentId={initial?.id} secrets={secrets} onSecrets={setSecrets} />
+          {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
+        </>
+      )}
       <SkillPicker value={skills} onChange={setSkills} canRun={tools.some((b) => b.include.includes("run_command"))} />
     </Modal>
   );

@@ -10,7 +10,7 @@ import { Composer } from "./Composer";
 import { QuestionCard } from "./QuestionCard";
 import { CompactingNote, CompactionDivider, DraftView, LiveVoiceTranscript, MessageView } from "./Messages";
 import type { VoiceAgentPhase } from "./useVoiceCall";
-import { AskContext } from "./ToolCard";
+import { AskContext, ToolCard } from "./ToolCard";
 import { AppHostContext, withAttached, type AppHost } from "./appContext";
 import { canInnerScroll, createScrollFollow, handleScroll, jumpToBottom, onUserScrollIntent, syncLayout, syncResize } from "./scrollFollow";
 import { timeLabel, toolCallViews } from "@karakuri/client";
@@ -225,7 +225,9 @@ export function Conversation(p: ConversationProps) {
   const calls = useMemo(() => toolCallViews(p.messages, p.tools, p.running, approvals, questions), [p.messages, p.tools, p.running, approvals, questions]);
   const toolRunning = [...calls.values()].some((cs) => cs.some((c) => c.status === "running"));
 
-  const isEmpty = !p.loading && p.messages.length === 0 && !p.running && !p.tail && !inCall;
+  // プラグインからの承認は、どの道具の呼び出しにも結び付かないので、末尾に出す
+  const requested = waiting.filter((a) => a.source);
+  const isEmpty = !p.loading && p.messages.length === 0 && !p.running && !p.tail && !inCall && !requested.length;
   const errorBanner = p.error && (
     <div className="mb-2 flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
       <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -512,6 +514,9 @@ export function Conversation(p: ConversationProps) {
               />
             )}
             {p.tail}
+            {requested.map((a) => (
+              <ToolCard key={a.id} call={{ callId: a.callId, name: a.tool, args: a.args, status: "running", pending: a }} />
+            ))}
             {asked.filter((q) => q.background).map((q) => (
               <div key={q.id} data-waiting={q.id} className="w-fit max-w-full rounded-xl border border-amber-400 p-3 text-[13px] sm:max-w-[85%] dark:border-amber-600">
                 <p className="mb-2 text-xs text-zinc-500">「{q.from}」で続いている処理からの質問</p>
@@ -541,7 +546,7 @@ export function Conversation(p: ConversationProps) {
                 onClick={() => scroller.current?.querySelector(`[data-waiting="${(next ?? p.elsewhere)!.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
               >
                 <Hand className="size-4 shrink-0" />
-                {!next ? p.elsewhere!.label : waiting.length ? `承認待ちです${waiting.length > 1 ? `（${waiting.length} 件）` : ""}。許可か拒否を選ぶか、質問してください` : `「${asked[0]!.from}」が返事を待っています${asked.length > 1 ? `（ほか ${asked.length - 1} 件）` : ""}`}
+                {!next ? p.elsewhere!.label : waiting.length ? `承認待ちです${waiting.length > 1 ? `（${waiting.length} 件）` : ""}。${waiting.every((a) => a.source) ? "許可か拒否を選んでください" : "許可か拒否を選ぶか、質問してください"}` : `「${asked[0]!.from}」が返事を待っています${asked.length > 1 ? `（ほか ${asked.length - 1} 件）` : ""}`}
               </button>
             )}
             {!asking && p.modelControl && <div className="mb-1.5 flex items-center">{p.modelControl}</div>}

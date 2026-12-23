@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
+import { toolPolicySchema } from "@karakuri/core";
 import { PLUGIN_API_VERSION, PLUGIN_CAPABILITIES, SETTINGS_PAGE_ID, type PluginCapability, type PluginManifest } from "@karakuri/plugin-sdk";
 
 export const MANIFEST_FILE = "karakuri-plugin.json";
@@ -76,12 +77,17 @@ export const pluginManifestSchema = z.object({
   ui: uiSchema.optional(),
 });
 
+export const pluginJudgeSchema = z.object({ modelId: z.string().min(1).max(300).optional(), guide: z.string().max(4000).optional() });
+
 export const pluginConfigEntrySchema = z.object({
   enabled: z.boolean().optional(),
   path: z.string().min(1).max(1000).optional(),
   denyCapabilities: z.array(capabilitySchema).optional(),
   /** bots:channel でメッセージを送り込め、bots:read で会話を読め、bots:post で発言を足せる Bot ID の一覧 */
   allowedBots: z.array(z.string().min(1).max(200)).optional(),
+  /** tools:call で呼ぶ道具の決まり（道具の名前ごと）と、自動判定のモデル・目安 */
+  toolPolicies: z.record(z.string(), toolPolicySchema).optional(),
+  toolJudge: pluginJudgeSchema.optional(),
 });
 
 export const pluginsConfigFileSchema = z.object({

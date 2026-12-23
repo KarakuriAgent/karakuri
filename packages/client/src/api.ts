@@ -87,6 +87,8 @@ export type PluginInfoView = {
   capabilities: string[];
   deniedCapabilities: string[];
   allowedBots?: string[];
+  toolPolicies?: Record<string, ToolPolicy>;
+  toolJudge?: { modelId?: string; guide?: string };
   registered: {
     toolDrivers: string[];
     prompts: string[];
@@ -337,7 +339,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
       return json<PluginInfoView>("POST", "/v1/plugins", form);
     },
     installPluginGit: (b: { gitUrl: string; ref?: string; path?: string; replace?: boolean }) => json<PluginInfoView>("POST", "/v1/plugins", b),
-    updatePluginConfig: (id: string, b: { enabled?: boolean; denyCapabilities?: string[]; allowedBots?: string[] }) =>
+    updatePluginConfig: (id: string, b: { enabled?: boolean; denyCapabilities?: string[]; allowedBots?: string[]; toolPolicies?: Record<string, ToolPolicy>; toolJudge?: { modelId?: string; guide?: string } }) =>
       json<PluginInfoView>("PUT", `/v1/plugins/${enc(id)}`, b),
     updatePluginSettings: (id: string, b: { values?: Record<string, unknown>; secrets?: Record<string, string | null> }) =>
       json<{ plugin: PluginInfoView; refreshErrors: string[] }>("PUT", `/v1/plugins/${enc(id)}/settings`, b),

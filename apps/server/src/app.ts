@@ -1,6 +1,6 @@
 import { CLIENT_METADATA_PATH, clientMetadata } from "@karakuri/tools-mcp";
 import { PLUGIN_CAPABILITIES } from "@karakuri/plugin-sdk";
-import { MAX_ZIP_BYTES, type PluginManager } from "@karakuri/plugins";
+import { MAX_ZIP_BYTES, pluginJudgeSchema, type PluginManager } from "@karakuri/plugins";
 import { MAX_WORKSPACE_FILE_BYTES, Workspace } from "@karakuri/tools-command";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
@@ -40,6 +40,7 @@ import {
   modelInputSchema,
   providerFromCatalogSchema,
   providerInputSchema,
+  toolPolicySchema,
   providerSecretSchema,
   sessionCreateSchema,
   sessionUpdateSchema,
@@ -153,6 +154,8 @@ const pluginConfigUpdateSchema = z.object({
   enabled: z.boolean().optional(),
   denyCapabilities: z.array(z.enum(PLUGIN_CAPABILITIES)).optional(),
   allowedBots: z.array(z.string().trim().min(1).max(200)).optional(),
+  toolPolicies: z.record(z.string(), toolPolicySchema).optional(),
+  toolJudge: pluginJudgeSchema.optional(),
 });
 
 const pluginSettingsUpdateSchema = z.object({

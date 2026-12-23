@@ -18,6 +18,7 @@ import {
   type Logger,
   type PluginDedupeRepo,
   type PluginKvRepo,
+  type PluginToolService,
   type SecretStore,
   type ServerEvent,
   type ToolDriver,
@@ -40,6 +41,7 @@ import type {
   PluginKv,
   PluginMessage,
   PluginModelsFacade,
+  PluginToolsFacade,
   PluginModelSummary,
   PluginSecrets,
   PluginStorage,
@@ -186,6 +188,8 @@ export interface RuntimeServices {
   bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "postMessage" | "updatePosted" | "removePosted" | "listPosted" | "sendChannelMessage" | "listMessages">;
   /** 登録したモデルと、それを 1 回だけ使う口 */
   models?: { list(): Promise<ModelConfig[]>; generate: CallModel };
+  /** 登録した道具を、プラグインの権限で呼ぶ口 */
+  pluginTools?: Pick<PluginToolService, "list" | "call" | "result" | "stop">;
   hub: EventHub;
   dedupe?: PluginDedupeRepo;
   clock: Clock;
@@ -306,7 +310,7 @@ export function createPluginBotsFacade(
     async list(): Promise<PluginBotSummary[]> {
       requireAnyCap(pluginId, granted, ["bots:event", "bots:channel", "bots:read", "bots:post", "events:read"]);
       const bots = await rt().bots.listBots();
-      return bots.map((b) => ({ id: b.id, name: b.name, ...(b.groupId ? { groupId: b.groupId } : {}) }));
+      return bots.map((b) => ({ id: b.id, name: b.name, ...(b.groupId ? { groupId: b.groupId } : {}), allowed: !!allowedBots?.has(b.id) }));
     },
 
     async deliverEvent(input: PluginEventInput): Promise<PluginEventResult> {
@@ -456,6 +460,23 @@ export function createPluginModelsFacade(
         aborts.delete(ac);
       }
     },
+  };
+}
+
+export function createPluginToolsFacade(pluginId: string, granted: ReadonlySet<PluginCapability>, getRuntime: () => RuntimeServices | undefined): PluginToolsFacade {
+  const tools = () => {
+    requireCap(pluginId, granted, "tools:call");
+    const t = getRuntime()?.pluginTools;
+    if (!t) throw invalid("サーバーが起動完了する前に道具は使えません");
+    return t;
+  };
+  return {
+    list: async () => tools().list(),
+    call: async (input) => {
+      if (!input?.tool) throw invalid("tool を指定してください");
+      return tools().call(pluginId, input);
+    },
+    result: async (callId, o = {}) => tools().result(pluginId, callId, o.waitMs),
   };
 }
 

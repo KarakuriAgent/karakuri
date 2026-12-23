@@ -194,7 +194,7 @@ function CatalogForm({ onClose, onCustom }: { onClose(): void; onCustom(): void 
 
 function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; onClose(): void; onBack?(): void }) {
   const { api } = useClient();
-  const { reloadConfig, toast, report } = useApp();
+  const { plugins, reloadConfig, toast, report } = useApp();
   const t = useTheme();
   const [id, setId] = useState(initial?.id ?? "");
   const [kind, setKind] = useState(initial?.kind ?? "openai-completions");
@@ -205,6 +205,9 @@ function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; 
   const [maxTok, setMaxTok] = useState(String(initial?.modelDefaults?.maxTokens ?? ""));
   const [reasoning, setReasoning] = useState(initial?.modelDefaults?.reasoning ?? false);
   const [image, setImage] = useState(initial?.modelDefaults?.input?.includes("image") ?? false);
+  const [toolsBy, setToolsBy] = useState(initial?.toolsBy ?? "");
+  const toolPlugins = plugins.plugins.filter((x) => x.capabilities.includes("tools:call")).map((x) => ({ id: x.id, name: x.name }));
+  if (toolsBy && !toolPlugins.some((x) => x.id === toolsBy)) toolPlugins.push({ id: toolsBy, name: toolsBy });
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
@@ -224,6 +227,7 @@ function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; 
         catalog: initial?.catalog,
         apiKeyEnv: apiKeyEnv.trim() || undefined,
         headers: h,
+        toolsBy: toolsBy || undefined,
         modelDefaults: {
           ...initial?.modelDefaults, // この画面にない項目を消さない
           contextWindow: numOrUndef(ctx),
@@ -288,6 +292,11 @@ function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; 
           style={{ fontFamily: mono, fontSize: 12 }}
         />
       </Field>
+      {toolPlugins.length > 0 && (
+      <Field label="道具" hint="任せると、このプロバイダーのモデルには、Bot で選んだ道具を渡しません">
+        <Select title="道具" value={toolsBy} onChange={setToolsBy} options={[{ value: "", label: "Bot ごとに選ぶ" }, ...toolPlugins.map((x) => ({ value: x.id, label: `プラグイン「${x.name}」に任せる` }))]} />
+      </Field>
+      )}
       <View style={{ borderWidth: 1, borderColor: t.cardBorder, borderRadius: 8, padding: 12, gap: 12 }}>
         <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.text }}>モデル取得時の既定値</Text>
         {/* Web と同じく、スマホの幅でも 2 列（grid-cols-2 gap-3） */}

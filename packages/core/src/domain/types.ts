@@ -39,6 +39,8 @@ export interface ProviderConfig {
   modelDefaults?: Partial<Pick<ModelConfig, "contextWindow" | "maxTokens" | "reasoning" | "input" | "compat" | "thinking">>;
   /** 起動時の自動登録で作られたもの */
   autoSeeded?: boolean;
+  /** このプロバイダーのモデルが使う道具を決めるプラグインの ID。あれば、Bot に選んだ道具は渡さない */
+  toolsBy?: string;
 }
 
 /** 利用するモデル */
@@ -185,7 +187,7 @@ export type ToolProviderView = Omit<ToolProviderConfig, "tools"> & {
   /** スキルの取り込みに対応する種類か */
   skills?: boolean;
   logs?: boolean;
-  tools: (ToolDefinition & { /** モデルに見せる名前 */ callName: string; /** 定義の長さの見積もり */ tokens: number })[];
+  tools: (ToolDefinition & { /** モデルに見せる名前 */ callName: string; /** 定義の長さの見積もり */ tokens: number; /** Bot の設定や会話が前提で、プラグインからは呼べない */ agentOnly?: boolean })[];
 };
 
 /** 設定画面の入力欄 */
@@ -585,6 +587,8 @@ export interface ToolApproval {
   /** 承認が必要になった理由（道具の側で見つけたもの） */
   reasons?: string[];
   origin?: { providerId: string; tool: string };
+  /** プラグインからの呼び出し。Bot の実行とは関係がなく、runId と callId はどの実行にも当たらない */
+  source?: { pluginId: string; name: string };
   /** まだなければ、作っている途中 */
   summary?: ApprovalSummary;
   /** 登録できる候補。空なら、登録しても次も承認になる */

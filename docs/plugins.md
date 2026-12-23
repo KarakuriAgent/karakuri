@@ -124,6 +124,7 @@ Home Assistant 連携（[#8](https://github.com/KarakuriAgent/karakuri/issues/8)
 | `bots:read` | `allowedBots` で許可した Bot の会話を読む | 強 |
 | `bots:post` | `allowedBots` で許可した Bot の発言を、会話に足す | 強 |
 | `models` | 登録したモデルを、会話とは別に 1 回だけ使う | 通常 |
+| `tools:call` | karakuri に登録した道具を呼ぶ。道具ごとの権限と承認に従う（6 章） | 強 |
 | `http` | 認証付き API（`/v1/plugins/:id/api/*`）と WebSocket 中継（`/v1/plugins/:id/ws/*`）の追加 | 通常 |
 | `http:public` | 認証なし API（`/webhooks/plugins/:id/*`）の追加 | 強 |
 | `ui` | 独自 Web 画面（サイドバーページ・設定タブ）の追加 | 通常 |
@@ -259,7 +260,7 @@ interface ChannelMessageInput {
 
 ### Bot 一覧とサーバーイベント購読（`rt.bots.list()` / `rt.events.subscribe(...)`）
 
-- `rt.bots.list()`：`bots:event`・`bots:channel`・`bots:read`・`bots:post`・`events:read` のいずれかがあれば呼べる。返すのは `id`・`name`・`groupId` の要約だけ（システムプロンプトやモデル設定・秘密は返さない）
+- `rt.bots.list()`：`bots:event`・`bots:channel`・`bots:read`・`bots:post`・`events:read` のいずれかがあれば呼べる。返すのは `id`・`name`・`groupId`・`allowed`（使ってよい Bot に選ばれているか）の要約だけ（システムプロンプトやモデル設定・秘密は返さない）
 - `rt.events.subscribe(fn)`（`events:read`）：`EventHub` のイベントを非同期に受け取る。コールバックの例外はログに記録して握りつぶし、本体や他の購読者を止めない
 
 ### Bot の会話を読む（`rt.bots.history(botId, query?)`、`bots:read`）
@@ -322,6 +323,44 @@ rt.models.generate({ modelId, system?, text, maxTokens?, signal? }): Promise<{ t
 - 同じプラグインの呼び出しは 1 つずつ順に動く。`maxTokens` は既定 2,000、最大 32,000（モデルの上限で切る）。10 分で止め、プラグインを止めると待っている分も止める
 - 長すぎて入らないときは `invalid`（`details.reason` が `too_long`）、モデルがなければ `invalid`（`no_model`）
 - 手元のモデルは、Bot の返信と取り合う。プラグインは、使われていないときに呼ぶこと
+
+### 登録した道具を呼ぶ（`rt.tools`、`tools:call`）
+
+自分で道具を選んで動く外のアシスタントを、モデルとしてつなぐプラグインのための口。相手が道具を呼ぶとき、どの Bot の会話からかは分からないことがある。そこで Bot の道具の設定は使わず、**プラグインに許した権限**で動かす。
+
+```ts
+rt.tools.list(): Promise<{ name; label?; provider; description; inputSchema; unavailable?: string }[]>
+rt.tools.call({ tool, args, approvalBotId?, waitMs? }): Promise<
+  | { status: "done"; content; isError? }
+  | { status: "pending"; callId; reason: "approval" | "running" }
+  | { status: "refused"; reason }>
+rt.tools.result(callId, { waitMs? }): Promise<同じ形>
+```
+
+| 決めること | 決める側 | 場所 |
+|---|---|---|
+| どの道具を相手に見せるか | プラグイン | プラグインの画面 |
+| 道具ごとの権限、自動判定のモデルと目安 | ユーザー | 設定の「プラグイン」。`allowedBots` と並べる |
+| 承認カードをどの Bot に出すか | プラグイン | `approvalBotId` |
+| 承認するかどうか | ユーザー | 承認カード |
+
+- **権限をプラグインの画面に置かない。** プラグインが自分で「許可」に変えられてしまうため。決まりは [docs/tool-approval.md の 12 章](tool-approval.md#12-プラグインからの呼び出し)
+- **`approvalBotId` は出し先だけを決める。** その Bot に選んである道具・権限・設定は使わない。`allowedBots` にない Bot か、指定なしで承認が要るときは、実行せずに `refused` を返す。黙って別の Bot に出さない
+- **承認を待つ間、プラグインを待たせない。** `pending` と `callId` をすぐ返す。承認が要らないものは、終わるまで `waitMs`（既定 20 秒、最大 2 分）だけ待つ。許可されたらその場で実行し、結果は `result` で取りに来てもらう。`callId` は、呼んだプラグインだけが使える
+- 待っているものと結果はメモリにだけ持つ。再起動したら承認待ちは取り消し、前の `callId` は `not_found` になる（実行中だったものは、終わっていることもある）。自動でやり直さない。終わった結果は 24 時間で消す。終わっていないものは 1 プラグインにつき 20 件まで
+- 呼ばれるたびに提供元と権限を読み直す。`list` の後で外した道具や禁止した道具は動かない
+- 結果の切り詰めと制限時間は、Bot が呼んだときと同じ
+- 次の道具は対象外にする（`unavailable` に理由を入れる）
+  - Bot ごとの設定や秘密が要るもの（`ToolDriver.binding`。コマンド実行など）
+  - Bot の会話が前提のもの（選択肢つきの質問、予定、会話の検索、長期記憶、画像の生成など。`ToolDriver.needsAgent`）
+
+#### 道具を Bot ごとに選ばないプロバイダー
+
+`ProviderConfig` の `toolsBy?: <pluginId>` で決める。画面で選べるのは、`tools:call` を持つプラグインだけ。単位をモデルにしないのは、別のモデルでも中身が同じアシスタントなら、どちらから呼ばれたか分からないため。
+
+- そのプロバイダーのモデルで動くときは、Bot に選んだ道具をモデルに渡さない。選択は消さずに残し、ほかのモデルに戻したらまた使える
+- Bot の編集画面では、道具の欄の代わりに、どのプラグインで決めるかを案内する。Web とモバイルの両方
+- プラグインを外したら、印だけが残る。画面には名前の代わりに ID を出し、道具は渡さないままにする
 
 ## 7. データの保存と秘密の保管
 

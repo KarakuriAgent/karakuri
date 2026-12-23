@@ -10,6 +10,7 @@ export * from "./form";
 export * from "./modelOverride";
 export * from "./parts";
 export * from "./plugin-bridge";
+export * from "./pluginTools";
 export * from "./policy";
 export * from "./ports";
 export * from "./routes";

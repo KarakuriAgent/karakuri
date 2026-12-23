@@ -85,6 +85,7 @@ export function scheduleTools(o: { service: () => Service; clock?: Clock }): Too
 
   return {
     kind: "schedule",
+    needsAgent: true,
     label: "予定",
     description: "決まった時刻に Bot を動かす。リマインドと定期実行",
     multiple: false,

@@ -51,6 +51,7 @@ export function imageTools(o: Partial<ImageEnv> = {}): ToolDriver {
   };
   return {
     kind: "image",
+    needsAgent: true,
     label: "画像の生成",
     description: "説明から画像を作り、会話に出す。Antigravity CLI・Codex CLI のサブスクか、Gemini・OpenAI の API を使う",
     multiple: true,

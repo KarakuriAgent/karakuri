@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, ExternalLink, GitBranch, Power, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { hasSettingsTab } from "@karakuri/client";
+import { PluginTools } from "./PluginTools";
 import { api, type PluginInfoView, type PluginLogLine, type PluginSettingsView } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
@@ -26,6 +27,7 @@ const CAP_LABEL: Record<string, { label: string; warn?: boolean }> = {
   "bots:read": { label: "Bot の会話を読む", warn: true },
   "bots:post": { label: "Bot の発言を足す", warn: true },
   models: { label: "モデルを使う" },
+  "tools:call": { label: "道具を呼ぶ", warn: true },
   http: { label: "認証付き API" },
   "http:public": { label: "公開 URL（ログインなし）", warn: true },
   ui: { label: "独自画面" },
@@ -300,7 +302,7 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
 }
 
 /** Bot の会話を読む・外部チャットを送り込む・Bot の発言を足すプラグインに、使ってよい Bot を選ばせる */
-const BOT_SCOPED_CAPS = ["bots:read", "bots:channel", "bots:post"];
+const BOT_SCOPED_CAPS = ["bots:read", "bots:channel", "bots:post", "tools:call"];
 
 function AllowedBots({ p }: { p: PluginInfoView }) {
   const { bots, reloadConfig, report } = useApp();
@@ -324,7 +326,7 @@ function AllowedBots({ p }: { p: PluginInfoView }) {
   return (
     <div className="mt-3 border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">
       <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">使ってよい Bot</p>
-      <p className="mt-0.5 text-xs text-zinc-500">選んだ Bot の会話だけを読み、外部チャットを送り込めます。変えるとプラグインを読み込み直します。</p>
+      <p className="mt-0.5 text-xs text-zinc-500">読み書きや、承認のカードを出す先を、選んだ Bot の会話だけにします。変えるとプラグインを読み込み直します。</p>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
         {bots.map((b) => (
           <Checkbox key={b.id} label={b.name} checked={allowed.has(b.id)} disabled={busy} onChange={(v) => void toggle(b.id, v)} />
@@ -512,6 +514,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
       {regParts.length > 0 && <p className="mt-2 text-xs text-zinc-500">{regParts.join(" · ")}</p>}
 
       <AllowedBots p={p} />
+      <PluginTools p={p} />
 
       {p.settings && p.settings.fields.length > 0 && (
         <div className="mt-3 border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">

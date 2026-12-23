@@ -34,6 +34,7 @@ export const providerInputSchema = z.object({
   apiKeyEnv: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional(),
   headers: z.record(z.string(), z.string()).optional(),
   modelDefaults: modelDefaultsSchema.optional(),
+  toolsBy: z.string().min(1).max(100).optional(),
 });
 export type ProviderInput = z.infer<typeof providerInputSchema>;
 
@@ -80,7 +81,7 @@ export const avatarSchema = z.object({
 });
 
 const toolActionSchema = z.enum(["allow", "auto", "ask", "deny"]);
-const toolPolicySchema = z.object({
+export const toolPolicySchema = z.object({
   action: toolActionSchema,
   rules: z
     .array(

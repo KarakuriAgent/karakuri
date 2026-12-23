@@ -44,6 +44,17 @@ export interface ToolServiceDeps {
 const canonical = (v: unknown): string =>
   JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 
+/** Bot の設定・会話・記録がないと動かない道具か */
+const agentOnly = (d: ToolDriver, tool: string): boolean => !!d.binding || !!d.needsAgent || tool === d.tasks?.tool;
+
+export interface PluginToolEntry {
+  provider: ToolProviderConfig;
+  def: ToolDefinition;
+  /** モデルに見せる名前。どの提供元でも重ならない */
+  name: string;
+  unavailable?: string;
+}
+
 /**
  * 取り直した一覧を、今のものに重ねる。道具の定義は会話より前に置かれ、1 文字でも変わるとキャッシュが消える。
  * 中身が同じなら前のものをそのまま使い、keep なら、変わったもの・なくなったものも前のまま残して名前だけを返す。
@@ -509,6 +520,40 @@ export class ToolService {
     return [...specs.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
   }
 
+  /** プラグインから呼べるかを添えた一覧。Bot の設定や会話が前提のものは unavailable に理由を入れる */
+  async forPlugins(): Promise<PluginToolEntry[]> {
+    const out = new Map<string, PluginToolEntry>();
+    for (const p of await this.d.stores.toolProviders.list()) {
+      const driver = this.drivers.get(p.kind);
+      if (!p.enabled || !driver) continue;
+      for (const def of p.tools) {
+        const name = toolCallName(p.id, def.name, driver.multiple);
+        if (!isExposed(p, def.name) || out.has(name)) continue;
+        const unavailable = driver.binding ? "Bot ごとの設定が要るため、使えません" : agentOnly(driver, def.name) ? "Bot の会話や記録が前提のため、使えません" : undefined;
+        out.set(name, { provider: p, def, name, ...(unavailable ? { unavailable } : {}) });
+      }
+    }
+    return [...out.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+  }
+
+  /** プラグインに代わって動かす道具。Bot の設定・秘密・スキルは渡さない */
+  pluginSpec(e: PluginToolEntry, pluginId: string): ToolSpec {
+    const { provider: p, def } = e;
+    return {
+      name: e.name,
+      label: def.label,
+      description: def.description,
+      inputSchema: def.inputSchema,
+      timeoutMs: this.driver(p.kind).timeoutMs,
+      origin: { providerId: p.id, tool: def.name },
+      execute: async (args, ctx) => {
+        const now = await this.d.stores.toolProviders.get(p.id);
+        if (!now?.enabled || now.kind !== p.kind || !isExposed(now, def.name)) throw invalid("この道具は今は使えません");
+        return this.driver(p.kind).execute(this.runtime(now), def.name, args, { ...ctx, agentId: `plugin:${pluginId}`, settings: {}, agentSecret: async () => undefined });
+      },
+    };
+  }
+
   // ── 予定のスクリプト ───────────────────────────────────
 
   /** その Bot がスクリプトに使う道具。使えなければ理由の文 */
@@ -736,6 +781,7 @@ export class ToolService {
       tools: p.tools.map((t) => ({
         ...t,
         callName: toolCallName(p.id, t.name, driver?.multiple ?? true),
+        ...(driver && agentOnly(driver, t.name) ? { agentOnly: true } : {}),
         tokens: estimateTokens(JSON.stringify([t.name, t.description, t.inputSchema])),
       })),
     };

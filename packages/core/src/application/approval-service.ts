@@ -1,6 +1,7 @@
 import { conflict, invalid, notFound } from "../domain/errors.js";
-import type { ApprovalSummary, ChatMessage, RememberOption, ToolApproval } from "../domain/types.js";
+import type { ApprovalSummary, ChatMessage, RememberOption, RunEvent, ToolApproval } from "../domain/types.js";
 import type { Clock, IdGenerator, Logger, Stores, ToolContext } from "../ports/index.js";
+import type { EventHub } from "./event-hub.js";
 import type { RunRegistry } from "./run-registry.js";
 
 /** これを過ぎたら実行しない。待っている間、その Bot は次の仕事を始められない */
@@ -12,6 +13,8 @@ export interface ApprovalServiceDeps {
   ids: IdGenerator;
   clock: Clock;
   logger: Logger;
+  /** 実行の外で求める承認（プラグインからの呼び出し）を知らせる先 */
+  hub?: EventHub;
   /** 質問を実行中の会話に足し、その ID を返す */
   ask?: (approval: ToolApproval, text: string) => Promise<string>;
   /** その Bot の決まりに足す */
@@ -40,9 +43,10 @@ export class ApprovalService {
   }
 
   /** 決まるまで待つ。保存できなければ例外になり、呼び出し側は実行しない */
-  async request(req: Pick<ToolApproval, "agentId" | "tool" | "args" | "reasons" | "origin" | "remember">, ctx: ToolContext, summarize?: (signal: AbortSignal) => Promise<ApprovalSummary>): Promise<ToolApproval> {
+  async request(req: Pick<ToolApproval, "agentId" | "tool" | "args" | "reasons" | "origin" | "remember" | "source">, ctx: ToolContext, summarize?: (signal: AbortSignal) => Promise<ApprovalSummary>): Promise<ToolApproval> {
     const channel = this.d.runs.getRun(ctx.runId);
-    if (!channel || channel.isFinished) throw new Error("実行中ではないため、承認を求められません");
+    if (!req.source && (!channel || channel.isFinished)) throw new Error("実行中ではないため、承認を求められません");
+    const publish = (event: RunEvent) => (req.source ? this.d.hub?.publish({ sessionId: ctx.sessionId, agentId: req.agentId, event }) : channel!.publish(event));
     const now = this.d.clock.now();
     const approval: ToolApproval = {
       id: this.d.ids.next("apr"),
@@ -75,13 +79,13 @@ export class ApprovalService {
       await this.d.stores.approvals.save(approval);
       this.d.runs.hold(ctx.runId);
       try {
-        channel.publish({ type: "approval.requested", runId: ctx.runId, approval });
+        publish({ type: "approval.requested", runId: ctx.runId, approval });
         // カードは先に出し、要約を待たずに決められるようにする
         void summarize?.(summary.signal)
           .catch((e): ApprovalSummary => ({ error: (e as Error)?.message || String(e) }))
           .then(async (s) => {
             const row = summary.signal.aborted ? null : await this.d.stores.approvals.summarize(id, s);
-            if (row) channel.publish({ type: "approval.updated", runId: ctx.runId, approval: row });
+            if (row) publish({ type: "approval.updated", runId: ctx.runId, approval: row });
           })
           .catch((e) => this.d.logger.warn("approval summary not saved", { id, error: String(e) }));
         timer = setTimeout(() => giveUp("expired"), APPROVAL_TTL_MS);
@@ -89,7 +93,7 @@ export class ApprovalService {
         if (ctx.signal?.aborted) onAbort();
         if (this.d.runs.hasQuestion(ctx.runId)) await this.settle(id, "questioned"); // 保存している間に質問が来た
         const result = await decided;
-        channel.publish({ type: "approval.resolved", runId: ctx.runId, approval: result });
+        publish({ type: "approval.resolved", runId: ctx.runId, approval: result });
         return result;
       } finally {
         this.d.runs.resume(ctx.runId);
@@ -123,7 +127,7 @@ export class ApprovalService {
   /** 実行せずに、Bot に質問する。並んで待っているものも、残ると Bot が答えられないので見送る */
   async question(id: string, text: string): Promise<ToolApproval> {
     const cur = await this.waiting(id);
-    if (!this.d.ask) throw conflict("質問を送れません");
+    if (!this.d.ask || cur.source) throw conflict("質問を送れません");
     // 先に記録だけを変え、質問が会話に入る用意ができてから道具を起こす
     const first = await this.record(id, "questioned");
     if (!first) throw await this.lost(id);
@@ -166,6 +170,10 @@ export class ApprovalService {
   async recover(): Promise<void> {
     const rows = await this.list();
     for (const row of rows) {
+      if (row.source) {
+        await this.settle(row.id, "cancelled");
+        continue;
+      }
       const messages = await this.d.stores.messages.listBySession(row.sessionId);
       const at = messages.findLastIndex((m) => m.meta.runId === row.runId && m.role === "assistant" && m.parts.some((p) => p.type === "toolCall" && p.callId === row.callId));
       const done = new Set(messages.slice(at + 1).flatMap((m) => m.parts.flatMap((p) => (p.type === "toolResult" ? [p.callId] : []))));

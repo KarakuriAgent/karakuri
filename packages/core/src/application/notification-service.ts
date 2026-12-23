@@ -179,7 +179,8 @@ export class NotificationService {
     const open = (await this.d.stores.approvals.listPending()).filter((a) => a.sessionId === sessionId && !this.seenIds.has(a.id));
     const to = open.some((a) => added.includes(a.id)) ? await this.place(sessionId) : undefined;
     if (!to) return;
-    const body = open.length > 1 ? `${open.length} 件の承認を待っています` : `承認を待っています：${open[0]!.tool}`;
+    const first = open[0]!;
+    const body = open.length > 1 ? `${open.length} 件の承認を待っています` : first.source ? `${first.source.name} が承認を待っています：${first.tool}` : `承認を待っています：${first.tool}`;
     await this.send({ title: to.title, body, path: to.path, tag: `approval:${sessionId}`, ttlSeconds: this.until(open) });
   }
 

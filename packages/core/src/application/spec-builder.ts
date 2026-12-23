@@ -91,7 +91,8 @@ export class AgentSpecBuilder {
       thinkingLevel: closestThinkingLevel(model, override?.thinkingLevel ?? agent.thinkingLevel),
       params,
       ...(maxTurns ? { maxTurns } : {}),
-      tools: (await this.collectTools(agent, extras.tools)).map((t) => runner.wrap(t)),
+      // 道具をプラグインが決めるモデルには、Bot の道具を渡さない（選択は残す）
+      tools: provider.toolsBy ? [] : (await this.collectTools(agent, extras.tools)).map((t) => runner.wrap(t)),
       resultMeta: runner.resultMeta,
       hooks: await this.collectHooks(ctx),
     };

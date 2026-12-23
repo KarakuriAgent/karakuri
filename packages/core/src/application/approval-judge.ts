@@ -91,6 +91,29 @@ export function parseSummary(text: string): ApprovalSummary {
   return { purpose, effect, ...(caution ? { caution } : {}) };
 }
 
+/** だれの呼び出しを、何を手がかりに判定するか */
+interface Subject {
+  id: string;
+  sessionId: string;
+  modelId: string;
+  /** モデルを選び直す場所 */
+  where: string;
+  commonGuide?: string;
+  guide?: string;
+  role?: string;
+  messages: { from: string; text: string }[];
+}
+
+/** プラグインからの呼び出し。Bot の設定は使わない */
+export interface PluginSubject {
+  pluginId: string;
+  name: string;
+  modelId: string;
+  guide?: string;
+  /** そのプラグインのモデルで動いている実行が 1 つだけのとき */
+  run?: { sessionId: string; runId: string };
+}
+
 /** 理由をそのままユーザーに見せてよい失敗 */
 class CannotAsk extends Error {}
 
@@ -134,21 +157,37 @@ export class ApprovalJudge {
 
   /** 例外は投げない。判定できなければ拒否する */
   async judge(agent: AgentProfile, spec: ToolSpec, args: unknown, previous: PreviousCall[], ctx: ToolContext): Promise<Verdict> {
+    return this.verdict(() => this.ofAgent(agent, ctx), spec, args, previous, ctx.signal);
+  }
+
+  async judgePlugin(p: PluginSubject, spec: ToolSpec, args: unknown, previous: PreviousCall[], signal?: AbortSignal): Promise<Verdict> {
+    return this.verdict(() => this.ofPlugin(p), spec, args, previous, signal);
+  }
+
+  private async verdict(subject: () => Promise<Subject>, spec: ToolSpec, args: unknown, previous: PreviousCall[], outer?: AbortSignal): Promise<Verdict> {
     try {
-      return parseVerdict(await this.limited(ctx.signal, (signal) => this.ask(INSTRUCTION, {}, agent, spec, args, previous, ctx, signal)));
+      return parseVerdict(await this.limited(outer, async (signal) => this.ask(INSTRUCTION, {}, await subject(), spec, args, previous, signal)));
     } catch (e) {
       if (e instanceof CannotAsk) return deny(e.message);
-      this.d.logger.warn("approval judge failed", { agentId: agent.id, tool: spec.name, error: String(e) });
+      this.d.logger.warn("approval judge failed", { tool: spec.name, error: String(e) });
       return deny(`判定できませんでした: ${((e as Error)?.message || String(e)).slice(0, 300)}`);
     }
   }
 
   /** ユーザーに聞くカードのための説明。例外は投げない */
   async explain(agent: AgentProfile, spec: ToolSpec, args: unknown, previous: PreviousCall[], reasons: string[] | undefined, ctx: ToolContext): Promise<ApprovalSummary> {
+    return this.summary(() => this.ofAgent(agent, ctx), spec, args, previous, reasons, ctx.signal);
+  }
+
+  async explainPlugin(p: PluginSubject, spec: ToolSpec, args: unknown, previous: PreviousCall[], reasons: string[] | undefined, signal?: AbortSignal): Promise<ApprovalSummary> {
+    return this.summary(() => this.ofPlugin(p), spec, args, previous, reasons, signal);
+  }
+
+  private async summary(subject: () => Promise<Subject>, spec: ToolSpec, args: unknown, previous: PreviousCall[], reasons: string[] | undefined, outer?: AbortSignal): Promise<ApprovalSummary> {
     try {
-      return parseSummary(await this.limited(ctx.signal, (signal) => this.ask(EXPLAIN, { reasons }, agent, spec, args, previous, ctx, signal)));
+      return parseSummary(await this.limited(outer, async (signal) => this.ask(EXPLAIN, { reasons }, await subject(), spec, args, previous, signal)));
     } catch (e) {
-      if (!ctx.signal?.aborted) this.d.logger.warn("approval summary failed", { agentId: agent.id, tool: spec.name, error: String(e) });
+      if (!outer?.aborted) this.d.logger.warn("approval summary failed", { tool: spec.name, error: String(e) });
       return { error: ((e as Error)?.message || String(e)).slice(0, 300) };
     }
   }
@@ -190,24 +229,53 @@ export class ApprovalJudge {
     }
   }
 
-  private async ask(instruction: string, extra: object, agent: AgentProfile, spec: ToolSpec, args: unknown, previous: PreviousCall[], ctx: ToolContext, signal: AbortSignal): Promise<string> {
+  private async ofAgent(agent: AgentProfile, ctx: ToolContext): Promise<Subject> {
     const { stores } = this.d;
     const { approvalJudge: common } = await stores.settings.get();
     // 実行中に変えても次の判定から効くよう、共通の設定と同じく読み直す
     const own = ((await stores.agents.get(agent.id)) ?? agent).approvalJudge;
-    const modelId = (own?.modelId === undefined ? common?.modelId : own.modelId) ?? agent.modelId;
+    return {
+      id: agent.id,
+      sessionId: ctx.sessionId,
+      modelId: (own?.modelId === undefined ? common?.modelId : own.modelId) ?? agent.modelId,
+      where: own?.modelId ? `「${agent.name}」の編集画面` : "設定の「道具」",
+      commonGuide: common?.guide,
+      guide: own?.guide,
+      role: truncateText(agent.systemPrompt, MAX_PROMPT_TOKENS, ""),
+      messages: [...(await this.startedBy(agent.id)), ...relevantMessages(await stores.messages.listBySession(ctx.sessionId), ctx.runId)],
+    };
+  }
+
+  private async ofPlugin(p: PluginSubject): Promise<Subject> {
+    const { approvalJudge: common } = await this.d.stores.settings.get();
+    const seen = p.run ? relevantMessages(await this.d.stores.messages.listBySession(p.run.sessionId), p.run.runId) : [];
+    return {
+      id: `plugin:${p.pluginId}`,
+      sessionId: `plugin:${p.pluginId}`,
+      modelId: p.modelId,
+      where: "設定の「プラグイン」",
+      commonGuide: common?.guide,
+      guide: p.guide,
+      role: `karakuri の外のアシスタント「${p.name}」からの呼び出し。どの会話で頼まれたものかは、確かめられない`,
+      messages: seen.map((m) => ({ ...m, from: m.from === "user" ? "user (今話している会話の発言。この呼び出しとは別の話のこともある)" : m.from })),
+    };
+  }
+
+  private async ask(instruction: string, extra: object, o: Subject, spec: ToolSpec, args: unknown, previous: PreviousCall[], signal: AbortSignal): Promise<string> {
+    const { stores } = this.d;
+    const { modelId } = o;
     const model = await stores.models.get(modelId);
     const provider = model && (await stores.providers.get(model.providerId));
-    if (!model || !provider) throw new CannotAsk(`判定に使うモデル '${modelId}' が見つかりません。${own?.modelId ? `「${agent.name}」の編集画面` : "設定の「道具」"}で選び直してください`);
+    if (!model || !provider) throw new CannotAsk(`判定に使うモデル '${modelId}' が見つかりません。${o.where}で選び直してください`);
 
     const call = { tool: spec.name, description: spec.description, args };
     if (estimateTokens(JSON.stringify(call)) > MAX_CALL_TOKENS) throw new CannotAsk("引数が長すぎて判定できません");
     const text = JSON.stringify(
       {
-        user_guide: common?.guide || undefined,
-        agent_guide: own?.guide || undefined,
-        assistant_role: truncateText(agent.systemPrompt, MAX_PROMPT_TOKENS, ""),
-        messages: [...(await this.startedBy(agent.id)), ...relevantMessages(await stores.messages.listBySession(ctx.sessionId), ctx.runId)],
+        user_guide: o.commonGuide || undefined,
+        agent_guide: o.guide || undefined,
+        assistant_role: o.role,
+        messages: o.messages,
         previous_calls: previous.slice(-MAX_PREVIOUS_CALLS).map((p) => ({ tool: p.tool, args: truncateText(JSON.stringify(p.args ?? {}), MAX_PREVIOUS_TOKENS, "") })),
         ...extra,
         call,
@@ -218,7 +286,7 @@ export class ApprovalJudge {
     const maxTokens = Math.min(model.maxTokens, MAX_OUTPUT_TOKENS);
     if (estimateTokens(instruction) + estimateTokens(text) + maxTokens > effectiveWindow(model, provider)) throw new CannotAsk("内容が長く、判定に使うモデルに入りません");
 
-    const r = await oneShot(this.d, { agent, model, provider, runPrefix: "jdg", sessionId: `judge_${ctx.sessionId}`, system: instruction, text, maxTokens, signal });
+    const r = await oneShot(this.d, { agent: { id: o.id }, model, provider, runPrefix: "jdg", sessionId: `judge_${o.sessionId}`, system: instruction, text, maxTokens, signal });
     if (r.truncated) throw new CannotAsk("判定の答えが途中で切れました");
     return r.text;
   }

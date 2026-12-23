@@ -25,7 +25,7 @@ export function WaitingBots({ items }: { items: (ToolApproval | ToolQuestion)[] 
             <div className="flex items-center gap-1.5 text-[13px] text-zinc-600 dark:text-zinc-400">
               <Avatar agent={bot} className="size-5 text-[10px]" />
               <span className="min-w-0 truncate">
-                <span className="font-medium">{bot.name}</span> が{"args" in x ? "承認" : "答え"}を待っています
+                <span className="font-medium">{"args" in x && x.source ? `${bot.name}（${x.source.name}）` : bot.name}</span> が{"args" in x ? "承認" : "答え"}を待っています
               </span>
               <button className="shrink-0 pl-2 text-xs text-blue-600 hover:underline dark:text-blue-400" onClick={() => navigate(`/b/${encodeURIComponent(bot.id)}`)}>
                 会話を開く

@@ -11,6 +11,7 @@ export function choiceTools(o: {
 }): ToolDriver {
   return {
     kind: "choices",
+    needsAgent: true,
     label: "選択肢つきの質問",
     description: "Bot が、選択肢のボタンを付けて質問する（Bot の会話だけ）",
     multiple: false,

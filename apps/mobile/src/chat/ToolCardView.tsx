@@ -112,6 +112,7 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
         </View>
         {open && (
           <View style={[s.body, { borderColor: l.line }]}>
+            {pending?.source ? <Text style={[s.xs, { color: l.muted }]}>「{pending.source.name}」からの依頼です。この会話の Bot が呼んだものではありません</Text> : null}
             {pending && <ApprovalSummary approval={pending} />}
             {command ? (
               <View>

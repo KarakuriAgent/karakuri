@@ -19,6 +19,7 @@ export * from "./application/tool-gate.js";
 export * from "./application/app-view-service.js";
 export * from "./application/approval-service.js";
 export * from "./application/approval-judge.js";
+export * from "./application/plugin-tool-service.js";
 export * from "./application/question-service.js";
 export * from "./application/interactions.js";
 export * from "./application/one-shot.js";

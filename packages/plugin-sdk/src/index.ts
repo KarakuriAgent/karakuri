@@ -25,6 +25,7 @@ import type {
   ToolDriver,
   ToolField,
   ToolLogin,
+  ToolPolicy,
   ToolProviderRuntime,
   ToolResult,
   UiActionRequest,
@@ -90,6 +91,7 @@ export const PLUGIN_CAPABILITIES = [
   "bots:read",
   "bots:post",
   "models",
+  "tools:call",
   "http",
   "http:public",
   "ui",
@@ -175,6 +177,8 @@ export interface PluginBotSummary {
   id: string;
   name: string;
   groupId?: string;
+  /** 設定の「プラグイン」で、使ってよい Bot に選ばれているか */
+  allowed: boolean;
 }
 
 export interface PluginEventInput {
@@ -335,6 +339,43 @@ export interface PluginGenerateResult {
   truncated: boolean;
 }
 
+/** karakuri に登録した道具 */
+export interface PluginToolSummary {
+  /** call に渡す名前 */
+  name: string;
+  label?: string;
+  /** 提供元の名前 */
+  provider: string;
+  description: string;
+  /** JSON Schema */
+  inputSchema: Record<string, unknown>;
+  /** 呼べない理由 */
+  unavailable?: string;
+}
+
+export interface PluginToolCallInput {
+  tool: string;
+  args: unknown;
+  /** 承認が要るときに、カードを出す Bot。allowedBots で許可した Bot だけ。権限には影響しない */
+  approvalBotId?: string;
+  /** すぐに終わらない道具を待つ長さ。既定 20 秒、最大 2 分。承認が要るときは待たずに返る */
+  waitMs?: number;
+}
+
+export type PluginToolOutcome =
+  | { status: "done"; content: ({ type: "text"; text: string } | { type: "image"; mimeType: string; data: string })[]; isError?: boolean }
+  /** 承認を待っているか、まだ動いている。callId で後から結果を取る */
+  | { status: "pending"; callId: string; reason: "approval" | "running" }
+  | { status: "refused"; reason: string };
+
+/** 登録した道具を、このプラグインに許された権限で呼ぶ。"tools:call" が要る。最初はどの道具も承認が要る */
+export interface PluginToolsFacade {
+  list(): Promise<PluginToolSummary[]>;
+  call(input: PluginToolCallInput): Promise<PluginToolOutcome>;
+  /** 知らない callId は not_found。再起動すると、待っていたものは消える */
+  result(callId: string, options?: { waitMs?: number }): Promise<PluginToolOutcome>;
+}
+
 export interface PluginModelsFacade {
   /** 登録したモデルの一覧。capabilities に "models" が要る */
   list(): Promise<PluginModelSummary[]>;
@@ -473,6 +514,7 @@ export interface PluginRuntime {
   readonly bots: PluginBotsFacade;
   readonly events: PluginEventsFacade;
   readonly models: PluginModelsFacade;
+  readonly tools: PluginToolsFacade;
   /** ctx.pageChanged と同じ */
   pageChanged(pageId: string): void;
 }
@@ -518,6 +560,9 @@ export interface PluginInfo {
   capabilities: PluginCapability[];
   deniedCapabilities: PluginCapability[];
   allowedBots?: string[];
+  /** tools:call で呼ぶ道具の決まり。道具の名前ごと。なければ承認が要る */
+  toolPolicies?: Record<string, ToolPolicy>;
+  toolJudge?: { modelId?: string; guide?: string };
   registered: {
     toolDrivers: string[];
     prompts: string[];

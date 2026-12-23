@@ -1419,6 +1419,7 @@ export function longTermMemory(d: LongTermMemoryDeps): LongTermMemory {
     label: "長期記憶",
     description: "過去の会話を索引にして、Bot が探して読めるようにする",
     multiple: false,
+    needsAgent: true,
     // 記憶係は何度かモデルを呼ぶ
     timeoutMs: 120_000,
     discoverTimeoutMs: 30_000,

@@ -292,7 +292,7 @@ export class RunExecutor {
       input: { ...req.input, text },
       ...(compaction ? { compaction } : {}),
     });
-    runs.attach(runId, handle);
+    runs.attach(runId, handle, p.spec.provider.id);
     return { handle, spec: p.spec };
   }
 

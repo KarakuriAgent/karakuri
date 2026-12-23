@@ -97,6 +97,7 @@ export function conversationTools(o: {
   const reply = (text: string) => ({ content: [{ type: "text" as const, text }] });
   return {
     kind: "conversations",
+    needsAgent: true,
     label: "会話の検索",
     description: "過去の会話を、言葉で探して読む",
     multiple: false,

@@ -9,6 +9,8 @@ import {
   ApprovalService,
   Interactions,
   NotificationService,
+  PluginToolService,
+  rememberedAction,
   type PushSender,
   QuestionService,
   RemoteTaskService,
@@ -213,7 +215,8 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
   const common = { stores, runs, ids: randomIds, clock: systemClock, logger };
   const approvals = new ApprovalService({
     ...common,
-    remember: (a, o) => tools.remember(a.agentId, a.origin!, o.change),
+    hub,
+    remember: async (a, x) => (a.source ? o.plugins?.rememberTool(a.source.pluginId, a.tool, rememberedAction(x.change)) : tools.remember(a.agentId, a.origin!, x.change)),
     // chat と bots は、この後で作る
     ask: async (a, text) => ((await stores.sessions.get(a.sessionId))?.kind === "bot" ? bots.ask(a.agentId, { text }) : chat.ask(a.sessionId, { text })),
   });
@@ -229,7 +232,10 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     delayMs: o.notifyDelayMs,
   });
   const interactions = new Interactions({ stores, engine, ids: randomIds, questions });
-  const gate = new ToolGate({ stores, approvals, judge: new ApprovalJudge({ stores, engine, ids: randomIds, logger }), tools, logger });
+  const judge = new ApprovalJudge({ stores, engine, ids: randomIds, logger });
+  const gate = new ToolGate({ stores, approvals, judge, tools, logger });
+  const pluginTools = new PluginToolService({ ...common, tools, approvals, judge, hub, access: (id) => o.plugins?.toolAccess(id), chatOf: (id) => bots.getChat(id) });
+  pluginTools.start();
   const apps = new AppViewService({ stores, tools, gate, logger });
   const basePrompts = o.promptContributors ?? [];
   const baseHooks = o.hookProviders ?? [];
@@ -321,6 +327,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
       dedupe: stores.pluginDedupe,
       clock: o.clock ?? systemClock,
       tools,
+      pluginTools,
     },
     stores,
   );

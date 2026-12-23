@@ -182,7 +182,7 @@ function CatalogForm({ onClose, onCustom }: { onClose(): void; onCustom(): void 
 }
 
 function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; onClose(): void; onBack?(): void }) {
-  const { reloadConfig, toast, report } = useApp();
+  const { plugins, reloadConfig, toast, report } = useApp();
   const [id, setId] = useState(initial?.id ?? "");
   const [kind, setKind] = useState(initial?.kind ?? "openai-completions");
   const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? "");
@@ -192,6 +192,9 @@ function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; 
   const [maxTok, setMaxTok] = useState(String(initial?.modelDefaults?.maxTokens ?? ""));
   const [reasoning, setReasoning] = useState(initial?.modelDefaults?.reasoning ?? false);
   const [image, setImage] = useState(initial?.modelDefaults?.input?.includes("image") ?? false);
+  const [toolsBy, setToolsBy] = useState(initial?.toolsBy ?? "");
+  const toolPlugins = plugins.plugins.filter((x) => x.capabilities.includes("tools:call")).map((x) => ({ id: x.id, name: x.name }));
+  if (toolsBy && !toolPlugins.some((x) => x.id === toolsBy)) toolPlugins.push({ id: toolsBy, name: toolsBy });
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
@@ -211,6 +214,7 @@ function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; 
         catalog: initial?.catalog,
         apiKeyEnv: apiKeyEnv.trim() || undefined,
         headers: h,
+        toolsBy: toolsBy || undefined,
         modelDefaults: {
           ...initial?.modelDefaults, // この画面にない項目を消さない
           contextWindow: numOrUndef(ctx),
@@ -271,6 +275,18 @@ function ProviderForm({ initial, onClose, onBack }: { initial?: ProviderConfig; 
       <Field label="追加ヘッダー（JSON・任意）">
         <Textarea rows={3} value={headers} onChange={(e) => setHeaders(e.target.value)} placeholder='{"X-Title": "karakuri"}' className="font-mono text-xs" />
       </Field>
+      {toolPlugins.length > 0 && (
+      <Field label="道具" hint="任せると、このプロバイダーのモデルには、Bot で選んだ道具を渡しません">
+        <Select value={toolsBy} onChange={(e) => setToolsBy(e.target.value)}>
+          <option value="">Bot ごとに選ぶ</option>
+          {toolPlugins.map((x) => (
+            <option key={x.id} value={x.id}>
+              プラグイン「{x.name}」に任せる
+            </option>
+          ))}
+        </Select>
+      </Field>
+      )}
       <div className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
         <div className="mb-3 text-[13px] font-medium">モデル取得時の既定値</div>
         <div className="grid grid-cols-2 gap-3">

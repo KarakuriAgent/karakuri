@@ -135,9 +135,9 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | POST | `/v1/notifications/seen` | `{"ids":[...]}`。画面で見た実行・承認・質問の ID。5 秒以内に届いたものは通知しない |
 | GET | `/v1/questions` | 道具の途中で、答えを待っている質問（古い順）。`request.type` は `form`（`fields` に入力）・`url`（そのページで操作）・`model`（Bot のモデルを使わせるか） |
 | POST | `/v1/questions/:id` | `{"action":"accept"\|"decline","values"?}`。`values` は `form` の答えで、項目の `name` ごとの値。形が合わなければ 400 で、答え直せる。もう終わっていれば 409。質問も答えも保存しない |
-| GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容、`summary` は AI の要約（できるまでは省略。失敗は `{"error"}`）、`remember` は登録できる候補 |
-| POST | `/v1/approvals/:id` | `{"decision":"approve"\|"deny","note"?,"remember"?}`。`note` は拒否の理由で、Bot に伝わる。`remember` は、候補（`approve` なら `remember.allow`、`deny` なら `remember.deny`）の番号で、その Bot の設定に登録する。登録した内容は `remembered`、できなかった理由は `rememberError` で返る。もう決まっているときや再起動の後は 409 |
-| POST | `/v1/approvals/:id` | `{"decision":"question","text"}`。実行せずに、会話で質問する。同じ実行のほかの承認待ちも見送る |
+| GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容、`summary` は AI の要約（できるまでは省略。失敗は `{"error"}`）、`remember` は登録できる候補。プラグインからの呼び出しには `source`（`{pluginId,name}`）が付く |
+| POST | `/v1/approvals/:id` | `{"decision":"approve"\|"deny","note"?,"remember"?}`。`note` は拒否の理由で、Bot に伝わる。`remember` は、候補（`approve` なら `remember.allow`、`deny` なら `remember.deny`）の番号で、その Bot の設定に登録する。登録した内容は `remembered`、できなかった理由は `rememberError` で返る。`source` があるものは、Bot ではなくプラグインの設定に登録する。もう決まっているときや再起動の後は 409 |
+| POST | `/v1/approvals/:id` | `{"decision":"question","text"}`。実行せずに、会話で質問する。同じ実行のほかの承認待ちも見送る。`source` があるものには使えず 409 |
 
 `PUT /v1/tool-providers/:id` の `expose`（道具の名前の配列）で、Bot に見せる道具を絞れます。省略すると今の値を保ち、`null` ですべてに戻します。外した道具は、選んでいた Bot にも渡しません。外のサーバーの道具は、自動の取り直し（起動時など）で定義が変わっていても前のものを使い続け、名前を `changedTools` で返します。`refresh` を呼ぶと新しい定義になります。
 
@@ -226,7 +226,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 |---|---|---|
 | GET | `/v1/plugins` | 導入済みプラグインの一覧（状態・権限・登録したもの・UI・設定・エラー） |
 | POST | `/v1/plugins` | 導入してその場で動かす。`multipart/form-data` の `file`（ZIP、20 MB まで）と `replace`、または JSON の `{"gitUrl","ref"?,"path"?,"replace"?}`。`path` はリポジトリの中のフォルダで、その中身だけを入れる。同じ ID があれば `replace` なしで 409 |
-| PUT / DELETE | `/v1/plugins/:id` | `{"enabled"?,"denyCapabilities"?,"allowedBots"?}` の変更とその場での反映・削除（データ・秘密も消す） |
+| PUT / DELETE | `/v1/plugins/:id` | `{"enabled"?,"denyCapabilities"?,"allowedBots"?,"toolPolicies"?,"toolJudge"?}` の変更とその場での反映（`toolPolicies` は道具の名前ごとの決まり、`toolJudge` は `{"modelId"?,"guide"?}`。この 2 つだけなら読み込み直さない）・削除（データ・秘密も消す） |
 | PUT | `/v1/plugins/:id/settings` | `{"values"?,"secrets"?}` プラグイン自身の設定と秘密（`null` で削除） |
 | POST | `/v1/plugins/:id/update` | Git から入れたものを最新にする（入れたときのフォルダから）。新しい版が動かなければ前の版に戻して 400 |
 | GET | `/v1/plugins/:id/logs` | 直近 200 行のログ |

@@ -10,6 +10,7 @@ import {
   KarakuriError,
   KeyedLock,
   notFound,
+  pluginPolicyAfter,
   systemClock,
   upstream,
   type Clock,
@@ -18,7 +19,9 @@ import {
   type PromptContributor,
   type PushSender,
   type Stores,
+  type PluginToolAccess,
   type ToolDriver,
+  type ToolPolicy,
 } from "@karakuri/core";
 import {
   SETTINGS_PAGE_ID,
@@ -48,7 +51,7 @@ import {
   type UiActionRequest,
   type UiActionResult,
 } from "@karakuri/plugin-sdk";
-import { createPluginBotsFacade, createPluginEventsFacade, createPluginModelsFacade, createPluginSecrets, createPluginStorage, PLUGIN_SECRET_INDEX_NS, pluginSecretNames, pluginSecretRef, type RuntimeServices } from "./facades.js";
+import { createPluginBotsFacade, createPluginEventsFacade, createPluginModelsFacade, createPluginSecrets, createPluginStorage, createPluginToolsFacade, PLUGIN_SECRET_INDEX_NS, pluginSecretNames, pluginSecretRef, type RuntimeServices } from "./facades.js";
 import { discardBackup, discardStage, placeStaged, readOrigin, restoreBackup, stageGit, stageZip, type StagedPlugin, type StageOptions } from "./installer.js";
 import { clearRuntimeDir, ensureSdkShim, snapshotPluginDir } from "./runtime-files.js";
 import { PluginLogBuffer } from "./log-buffer.js";
@@ -167,6 +170,8 @@ interface ManagedPlugin {
   capabilities: PluginCapability[];
   deniedCapabilities: PluginCapability[];
   allowedBots?: ReadonlySet<string>;
+  toolPolicies?: Record<string, ToolPolicy>;
+  toolJudge?: { modelId?: string; guide?: string };
   logBuffer: PluginLogBuffer;
   settingsSpec?: PluginSettingsSpec;
   settingsReader?: PluginSettingsReader;
@@ -337,6 +342,8 @@ export class PluginManager {
       capabilities: [],
       deniedCapabilities: [],
       allowedBots: cfg?.allowedBots ? new Set(cfg.allowedBots) : undefined,
+      toolPolicies: cfg?.toolPolicies,
+      toolJudge: cfg?.toolJudge,
       logBuffer,
       toolDrivers: [],
       prompts: [],
@@ -472,6 +479,7 @@ export class PluginManager {
     const bots = createPluginBotsFacade(item.id, granted, item.allowedBots, () => this.runtimeServices, (blocks) => this.expandParts(item.id, blocks));
     const events = createPluginEventsFacade(item.id, granted, () => this.runtimeServices, logger, item.eventAborts);
     const models = createPluginModelsFacade(item.id, granted, () => this.runtimeServices, item.eventAborts);
+    const tools = createPluginToolsFacade(item.id, granted, () => this.runtimeServices);
 
     const ctx: PluginContext = {
       pluginId: item.id,
@@ -635,6 +643,7 @@ export class PluginManager {
         bots,
         events,
         models,
+        tools,
         pageChanged,
       };
       logger.info("plugin loaded", {
@@ -694,6 +703,7 @@ export class PluginManager {
   }
 
   private async stopSingle(item: ManagedPlugin): Promise<void> {
+    this.runtimeServices?.pluginTools?.stop(item.id);
     for (const ac of item.eventAborts) ac.abort();
     item.eventAborts.clear();
     for (const d of item.toolDrivers) {
@@ -973,7 +983,7 @@ export class PluginManager {
   /** 有効/無効・権限制限・許可 Bot を更新してライブ反映する */
   async updateConfig(
     id: string,
-    patch: { enabled?: boolean; denyCapabilities?: PluginCapability[]; allowedBots?: string[] },
+    patch: { enabled?: boolean; denyCapabilities?: PluginCapability[]; allowedBots?: string[]; toolPolicies?: Record<string, ToolPolicy>; toolJudge?: { modelId?: string; guide?: string } },
   ): Promise<PluginInfoWithUi> {
     return this.lock.run("manage", async () => {
       const cur = this.items.get(id);
@@ -986,9 +996,15 @@ export class PluginManager {
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
         ...(patch.denyCapabilities !== undefined ? { denyCapabilities: [...new Set(patch.denyCapabilities)] } : {}),
         ...(patch.allowedBots !== undefined ? { allowedBots: [...new Set(patch.allowedBots)] } : {}),
+        ...(patch.toolPolicies !== undefined ? { toolPolicies: patch.toolPolicies } : {}),
+        ...(patch.toolJudge !== undefined ? { toolJudge: patch.toolJudge } : {}),
       };
       cfgFile.plugins[id] = nextCfg;
       this.saveConfig(cfgFile);
+      // 呼ばれるたびに読み直すので、待っている呼び出しを消さないよう、読み込み直さない
+      cur.toolPolicies = nextCfg.toolPolicies;
+      cur.toolJudge = nextCfg.toolJudge;
+      if (patch.enabled === undefined && patch.denyCapabilities === undefined && patch.allowedBots === undefined) return this.toInfo(cur);
 
       await this.stopSingle(cur);
 
@@ -1009,6 +1025,20 @@ export class PluginManager {
 
       return this.toInfo(await this.bringUp(id, cur.source, cur.dir ?? cur.source.path, nextCfg));
     });
+  }
+
+  /** 道具を呼ぶときの設定。止まっているか、権限がなければ undefined */
+  toolAccess(id: string): PluginToolAccess | undefined {
+    const i = this.items.get(id);
+    if (!i || (i.status !== "active" && i.status !== "degraded") || !i.capabilities.includes("tools:call")) return undefined;
+    return { name: i.name, policies: i.toolPolicies ?? {}, ...(i.toolJudge ? { judge: i.toolJudge } : {}), allowedBots: i.allowedBots ?? new Set() };
+  }
+
+  /** 承認のカードで「今後も」を選んだ */
+  async rememberTool(id: string, tool: string, action: "allow" | "deny"): Promise<void> {
+    const cur = this.items.get(id);
+    if (!cur) throw notFound("プラグイン", id);
+    await this.updateConfig(id, { toolPolicies: { ...cur.toolPolicies, [tool]: pluginPolicyAfter(cur.toolPolicies?.[tool], action) } });
   }
 
   /** プラグインを停止してアンインストールする（dir 配置なら実体も削除、外部パス参照なら設定のみ解除） */
@@ -1238,6 +1268,8 @@ export class PluginManager {
       capabilities: i.capabilities,
       deniedCapabilities: i.deniedCapabilities,
       ...(i.allowedBots ? { allowedBots: [...i.allowedBots] } : {}),
+      ...(i.toolPolicies ? { toolPolicies: i.toolPolicies } : {}),
+      ...(i.toolJudge ? { toolJudge: i.toolJudge } : {}),
       registered: {
         toolDrivers: i.toolDrivers.map((d) => d.kind),
         prompts: i.prompts.map((p) => p.id),

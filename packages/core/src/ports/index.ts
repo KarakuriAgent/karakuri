@@ -264,6 +264,8 @@ export interface ToolDriver {
     run(p: ToolProviderRuntime, s: { command: string; cwd?: string; timeoutMs: number }, ctx: AgentToolContext & { signal: AbortSignal }): Promise<ScriptResult>;
   };
   timeoutMs?: number;
+  /** Bot の会話や記録が前提か。プラグインからは呼べない（binding がある種類も同じ） */
+  needsAgent?: boolean;
   /** 一覧を外のサーバーが決めるか。自動で取り直したときは、すでにある定義を変えない（会話の先頭側が変わると、キャッシュが消えるため） */
   remoteTools?: boolean;
   /** 一覧の取得の制限時間。既定は 15 秒 */

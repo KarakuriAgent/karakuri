@@ -1461,7 +1461,7 @@ export class VoiceSessionService {
       ]);
       const label = provider?.tools.find((t) => t.name === (a.origin?.tool ?? a.tool))?.label;
       const detail = voiceApprovalDetail(a);
-      return { id: a.id, agentName: agent?.name ?? a.agentId, tool: a.tool, ...(label ? { label } : {}), ...(detail ? { detail } : {}), expiresAt: a.expiresAt };
+      return { id: a.id, agentName: a.source?.name ?? agent?.name ?? a.agentId, tool: a.tool, ...(label ? { label } : {}), ...(detail ? { detail } : {}), expiresAt: a.expiresAt };
     };
 
     /** 先頭の承認を読み上げ、画面に承認・拒否のダイアログを出す */
@@ -1473,7 +1473,7 @@ export class VoiceSessionService {
       if (closed || askingApproval?.id !== a.id) return;
       sendSafe({ type: "approval.prompt", approval: prompt });
       emitStatus("waiting_approval", prompt.label ?? a.tool, a.runId);
-      const who = a.agentId === agentId ? "" : `${prompt.agentName}が、`;
+      const who = a.agentId === agentId && !a.source ? "" : `${prompt.agentName}が、`;
       enqueueSpeech(`${who}「${prompt.label ?? a.tool}」の承認を求めています。${prompt.detail ? `${prompt.detail}。` : ""}承認しますか。`);
       clearApprovalTimer();
       approvalTimer = setTimeout(() => {

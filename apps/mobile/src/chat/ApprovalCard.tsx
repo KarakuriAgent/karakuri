@@ -60,7 +60,9 @@ export function Decision({ approval }: { approval: ToolApproval }) {
   const [note, setNote] = useState<string>();
   /** 「今後」を押した後の、登録する内容の選択 */
   const [always, setAlways] = useState<{ decision: "approve" | "deny"; index: number }>();
-  const ask = useContext(AskContext);
+  const canAsk = useContext(AskContext);
+  // プラグインからの呼び出しは、この会話の AI が決めたものではない
+  const ask = approval.source ? undefined : canAsk;
   // 通話中は、声で答える承認と食い違わないよう「今後も」は出さない（Web と同じ）
   const inCall = useVoice().status !== "idle";
   const options = !inCall && approval.remember ? approval.remember : { allow: [], deny: [] };
@@ -85,7 +87,7 @@ export function Decision({ approval }: { approval: ToolApproval }) {
     const list = options[always.decision === "approve" ? "allow" : "deny"];
     return (
       <View style={{ gap: 8 }}>
-        <Text style={[s.xs, { color: l.muted, marginBottom: 2 }]}>この Bot では、次から聞かずに{RESULT[always.decision]}するもの</Text>
+        <Text style={[s.xs, { color: l.muted, marginBottom: 2 }]}>{approval.source ? `${approval.source.name} の呼び出し` : "この Bot "}では、次から聞かずに{RESULT[always.decision]}するもの</Text>
         {list.map((o, i) => (
           <Pressable key={i} onPress={() => setAlways({ ...always, index: i })} style={s.radioRow} accessibilityRole="radio" accessibilityState={{ checked: always.index === i }}>
             <View style={[s.radio, { borderColor: always.index === i ? l.solid : l.faint }]}>{always.index === i ? <View style={[s.radioDot, { backgroundColor: l.solid }]} /> : null}</View>
@@ -106,7 +108,7 @@ export function Decision({ approval }: { approval: ToolApproval }) {
 
   return (
     <View style={{ gap: 8 }}>
-      {note !== undefined && <Input value={note} maxLength={1000} onChangeText={setNote} placeholder="拒否の理由（Bot に伝えます）" accessibilityLabel="拒否の理由" />}
+      {note !== undefined && <Input value={note} maxLength={1000} onChangeText={setNote} placeholder={`拒否の理由（${approval.source?.name ?? "Bot"} に伝えます）`} accessibilityLabel="拒否の理由" />}
       <View style={s.row}>
         <Button size="sm" loading={busy === "deny"} disabled={!!busy} onPress={() => void decide("deny")}>
           拒否

@@ -13,7 +13,7 @@ const DENY: { action: ToolAction; reasons?: string[] } = { action: "deny" };
 const NO_DETOUR = "別の方法で同じことをしないでください";
 const because = (note?: string) => (note ? `（理由：${note}）` : "");
 
-const refuse = (mark: ApprovalMark): GateResult => {
+export const refuse = (mark: ApprovalMark): GateResult => {
   const text = {
     blocked: "この操作は設定で禁止されています。別の方法で同じことをせず、できなかったことをユーザーに伝えてください",
     denied: `ユーザーが拒否したため、実行していません。${because(mark.note)}${NO_DETOUR}`,

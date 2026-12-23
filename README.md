@@ -25,7 +25,7 @@ KarakuriAgent が公式に用意している外部プラグインです。いず
 | [karakuri-home-assistant-plugin](https://github.com/KarakuriAgent/karakuri-home-assistant-plugin)（Home Assistant） | Home Assistant の機器確認・操作を Bot に提供します（鍵の操作は既定で禁止） |
 | [karakuri-tile-location-plugin](https://github.com/KarakuriAgent/karakuri-tile-location-plugin)（Tile 位置情報） | Tile の位置と移動履歴を地図で見られ、登録地への出入りや見張り依頼で Bot を起こせます |
 | [karakuri-route-plugin](https://github.com/KarakuriAgent/karakuri-route-plugin)（経路と移動時間） | Google Maps と NAVITIME で所要時間と経路を調べ、予定に対する移動予定や重なりを見つけます |
-| [karakuri-muse-plugin](https://github.com/KarakuriAgent/karakuri-muse-plugin)（Muse） | 自分の Meta Muse を Bot の 1 人として、いつもの画面で話せます。Muse から話しかけてきたことも届きます |
+| [karakuri-muse-plugin](https://github.com/KarakuriAgent/karakuri-muse-plugin)（Muse） | 自分の Meta Muse を Bot の 1 人として、いつもの画面で話せます。Muse から話しかけてきたことも届き、選んだ karakuri の道具を使わせることもできます |
 
 ## 画面
 

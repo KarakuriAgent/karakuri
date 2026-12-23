@@ -9,6 +9,7 @@ import { useApp, useClient } from "@karakuri/client/react";
 import { Badge, Button, Checkbox, confirmAsk, Field, Hint, Input, ListInput, mono, Select, Textarea, withoutBlankLines, type IconType } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 import { useOpenSettings } from "./nav";
+import { PluginTools } from "./PluginTools";
 
 // Web と同じ色（Badge より濃い、rounded-full の札）。[ライト, ダーク] の [背景, 字]
 const STATUS_BADGE: Record<PluginInfoView["status"], { label: string; light: [string, string]; dark: [string, string] }> = {
@@ -51,6 +52,7 @@ const CAP_LABEL: Record<string, { label: string; warn?: boolean }> = {
   "bots:read": { label: "Bot の会話を読む", warn: true },
   "bots:post": { label: "Bot の発言を足す", warn: true },
   models: { label: "モデルを使う" },
+  "tools:call": { label: "道具を呼ぶ", warn: true },
   http: { label: "認証付き API" },
   "http:public": { label: "公開 URL（ログインなし）", warn: true },
   ui: { label: "独自画面" },
@@ -375,7 +377,7 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
 }
 
 /** Bot の会話を読む・外部チャットを送り込む・Bot の発言を足すプラグインに、使ってよい Bot を選ばせる */
-const BOT_SCOPED_CAPS = ["bots:read", "bots:channel", "bots:post"];
+const BOT_SCOPED_CAPS = ["bots:read", "bots:channel", "bots:post", "tools:call"];
 
 function AllowedBots({ p }: { p: PluginInfoView }) {
   const { api } = useClient();
@@ -402,7 +404,7 @@ function AllowedBots({ p }: { p: PluginInfoView }) {
     <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderColor: t.surface }}>
       <Text style={{ fontSize: 12, fontWeight: "500", color: t.label }}>使ってよい Bot</Text>
       <Hint small style={{ marginTop: 2 }}>
-        選んだ Bot の会話だけを読み、外部チャットを送り込めます。変えるとプラグインを読み込み直します。
+        読み書きや、承認のカードを出す先を、選んだ Bot の会話だけにします。変えるとプラグインを読み込み直します。
       </Hint>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 6, marginTop: 8 }}>
         {bots.map((b) => (
@@ -595,6 +597,7 @@ function PluginCard({ p }: { p: PluginInfoView }) {
         </Hint>
       )}
       <AllowedBots p={p} />
+      <PluginTools p={p} />
       {p.settings && p.settings.fields.length > 0 && (
         <View style={[divider, { marginTop: 12, paddingTop: 10 }]}>
           <Toggle open={openSettings} onPress={() => setOpenSettings((v) => !v)} icon={SlidersHorizontal} strong>
