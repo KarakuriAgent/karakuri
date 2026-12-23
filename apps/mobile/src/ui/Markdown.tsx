@@ -1,6 +1,8 @@
 // Markdown の表示。Web（react-markdown + GFM）と同じ記法（表、コード、リンク、取り消し線）を出す
 import { memo, useState, type ReactNode } from "react";
-import { Linking, Platform, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import * as Clipboard from "expo-clipboard";
+import { Check, Copy } from "lucide-react-native";
 import { Lexer, type Token, type Tokens } from "marked";
 import { useLook, type Look } from "../chat/look";
 import { mono } from "./kit";
@@ -101,11 +103,7 @@ function blocks(tokens: Token[], t: Look, key = "", nested = false): ReactNode[]
       }
       case "code":
         return (
-          <ScrollView key={k} horizontal style={[s.code, { backgroundColor: t.codeBlock, marginTop: top }]} contentContainerStyle={{ padding: 16 }}>
-            <Text style={s.mono} selectable>
-              {(tok as Tokens.Code).text}
-            </Text>
-          </ScrollView>
+          <CodeBlock key={k} text={(tok as Tokens.Code).text} t={t} top={top} />
         );
       case "blockquote":
         return (
@@ -147,6 +145,34 @@ function blocks(tokens: Token[], t: Look, key = "", nested = false): ReactNode[]
         );
     }
   });
+}
+
+/** コードの枠。右上のボタンで中身をコピーできる */
+function CodeBlock({ text, t, top }: { text: string; t: Look; top: number }) {
+  const [done, setDone] = useState(false);
+  const Icon = done ? Check : Copy;
+  return (
+    <View style={{ marginTop: top }}>
+      <ScrollView horizontal style={[s.code, { backgroundColor: t.codeBlock }]} contentContainerStyle={{ padding: 16, paddingRight: 48 }}>
+        <Text style={s.mono} selectable>
+          {text}
+        </Text>
+      </ScrollView>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="コードをコピー"
+        hitSlop={8}
+        style={({ pressed }) => [s.copy, pressed && { backgroundColor: "#3f3f46" }]}
+        onPress={async () => {
+          await Clipboard.setStringAsync(text);
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        }}
+      >
+        <Icon size={14} color="#d4d4d8" />
+      </Pressable>
+    </View>
+  );
 }
 
 /** 表。列の幅をそろえるため、一度測ってから一番広いものに合わせる */
@@ -200,6 +226,7 @@ const s = StyleSheet.create({
   codePad: { fontFamily: Platform.select({ android: "sans-serif", ios: "System" }) },
   // 横スクロールの ScrollView は既定で flexGrow: 1 なので、止めないと縦に伸びて会話の一覧が重なる
   code: { borderRadius: 8, flexGrow: 0 },
+  copy: { position: "absolute", top: 8, right: 8, borderRadius: 6, padding: 8, backgroundColor: "#27272a" },
   mono: { fontFamily: mono, fontSize: 13, lineHeight: 24, color: "#f4f4f5" },
   quote: { borderLeftWidth: 4, paddingLeft: 16 },
   item: { flexDirection: "row" },

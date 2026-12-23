@@ -1,5 +1,5 @@
-import { Fragment, memo, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { type ComponentProps, Fragment, memo, useRef, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlertTriangle, Brain, Check, ChevronRight, Copy, Loader2, Mic, Phone, PhoneOff } from "lucide-react";
 import type { ChatMessage, ModelConfig } from "../lib/api";
@@ -15,13 +15,40 @@ import { cx } from "../components/ui";
 
 type Part = ChatMessage["parts"][number];
 
+/** コードの枠。右上のボタンで中身をコピーできる */
+function CodeBlock(props: ComponentProps<"pre">) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [done, setDone] = useState(false);
+  return (
+    <div className="relative">
+      <pre ref={ref} {...props} style={{ paddingRight: 48 }} />
+      <button
+        type="button"
+        className="absolute top-2 right-2 rounded-md bg-zinc-800 p-2 text-zinc-300 hover:bg-zinc-700 hover:text-white"
+        title="コピー"
+        aria-label="コードをコピー"
+        onClick={async () => {
+          await navigator.clipboard.writeText((ref.current?.textContent ?? "").replace(/\n$/, ""));
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        }}
+      >
+        {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      </button>
+    </div>
+  );
+}
+
+// 描くたびに作り直すと、返信が届くたびに枠が作り直される
+const MARKDOWN_PARTS: Components = {
+  a: ({ node: _n, ...props }) => <a {...props} target="_blank" rel="noreferrer noopener" />,
+  pre: ({ node: _n, ...props }) => <CodeBlock {...props} />,
+};
+
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="prose-chat">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{ a: ({ node: _n, ...props }) => <a {...props} target="_blank" rel="noreferrer noopener" /> }}
-      >
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_PARTS}>
         {text}
       </ReactMarkdown>
     </div>
