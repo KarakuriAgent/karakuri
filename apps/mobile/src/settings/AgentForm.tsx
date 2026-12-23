@@ -397,16 +397,16 @@ export function AgentForm({
       )}
       {toolsBy ? (
         <View style={{ gap: 4 }}>
-          <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.label }}>道具</Text>
-          <Hint>このモデルが使う道具は、Bot ではなくプラグイン「{toolsBy.name}」で決めます。使う道具はプラグインの画面、権限は設定の「プラグイン」で選べます。{tools.length > 0 ? "この Bot に選んだ道具は、ほかのモデルに変えると使えます。" : ""}</Hint>
+          <Text style={{ fontSize: 13, lineHeight: 19, fontWeight: "500", color: t.label }}>道具とスキル</Text>
+          <Hint>このモデルが使う道具は、Bot ではなくプラグイン「{toolsBy.name}」で決めます。使う道具も権限も、設定の「{toolsBy.name}」で選びます。スキルは使えません。{tools.length > 0 ? "この Bot に選んだ道具は残っていて、ほかのモデルに変えるとまた使えます。" : ""}</Hint>
         </View>
       ) : (
         <>
           <ToolPicker value={tools} onChange={setTools} agentId={initial?.id} secrets={secrets} onSecrets={setSecrets} />
           {(tools.length > 0 || initial?.approvalJudge) && <AgentJudge value={judge} onChange={setJudge} agentModelId={modelId} />}
+          <SkillPicker value={skills} onChange={setSkills} canRun={tools.some((b) => b.include.includes("run_command"))} />
         </>
       )}
-      <SkillPicker value={skills} onChange={setSkills} canRun={tools.some((b) => b.include.includes("run_command"))} />
     </Modal>
   );
 }

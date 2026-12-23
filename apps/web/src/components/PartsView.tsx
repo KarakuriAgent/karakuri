@@ -1,11 +1,15 @@
 // 部品で作るプラグインの画面を、Web の部品で描く
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Check, ChevronRight, Loader2 } from "lucide-react";
 import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl } from "@karakuri/client";
 import { useCard, usePartsPage } from "@karakuri/client/react";
 import type { CardActionRequest, MessageCard, UiBlock, UiField, UiPage } from "../lib/api";
+import { PluginToolAccess } from "../settings/PluginTools";
 import { Markdown } from "../chat/Messages";
 import { Badge, Button, Card, Checkbox, cx, Field, Input, ListInput, Select, Textarea } from "./ui";
+
+/** プラグインの画面の中だけ、そのプラグインの ID */
+const PluginContext = createContext<string | undefined>(undefined);
 
 type Act = (req: CardActionRequest) => Promise<boolean>;
 
@@ -32,7 +36,9 @@ export function PartsView({ pluginId, pageId }: { pluginId: string; pageId: stri
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-5">
         {page.title && <h2 className="text-lg font-semibold">{page.title}</h2>}
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300">{error}</p>}
-        <Blocks blocks={page.blocks} act={act as Act} busy={busy} />
+        <PluginContext.Provider value={pluginId}>
+          <Blocks blocks={page.blocks} act={act as Act} busy={busy} />
+        </PluginContext.Provider>
       </div>
     </div>
   );
@@ -205,11 +211,18 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
       return <PartsForm key={`${b.id}:${JSON.stringify(b.values ?? {})}`} block={b} act={act} busy={busy} />;
     case "toggle":
       return <Checkbox label={b.label} checked={b.value} disabled={busy || !act} onChange={(v) => void act?.({ action: b.action, value: v })} />;
+    case "toolAccess":
+      return <ToolAccess tools={b.tools} />;
     case "divider":
       return <hr className="border-zinc-200 dark:border-zinc-800" />;
     default:
       return null;
   }
+}
+
+function ToolAccess({ tools }: { tools?: string[] }) {
+  const pluginId = useContext(PluginContext);
+  return pluginId ? <PluginToolAccess pluginId={pluginId} tools={tools} /> : null;
 }
 
 function PartsForm({ block: b, act, busy }: { block: Extract<UiBlock, { type: "form" }>; act: Act; busy: boolean }) {

@@ -1149,6 +1149,8 @@ export type UiBlock =
   | { type: "form"; id: string; fields: UiField[]; values?: Record<string, unknown>; submit: { label: string; action: string } }
   /** 切り替えると { action, value } が届く */
   | { type: "toggle"; label: string; value: boolean; action: string }
+  /** プラグインの画面だけ。tools:call の権限・自動判定・任せるプロバイダーを、本体が描いて保存する。値はプラグインに渡さず、プラグインからは変えられない。tools は権限を出す道具の名前（なければ全部） */
+  | { type: "toolAccess"; tools?: string[] }
   | { type: "divider" };
 
 export type UiBlockType = UiBlock["type"];

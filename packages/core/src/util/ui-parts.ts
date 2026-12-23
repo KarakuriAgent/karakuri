@@ -102,6 +102,8 @@ interface Budget {
   left: number;
   /** ユーザーの発言として送る選択肢を残すか */
   choices?: boolean;
+  /** 会話のカードか */
+  card?: boolean;
 }
 
 function block(v: unknown, depth: number, budget: Budget): UiBlock | undefined {
@@ -200,6 +202,10 @@ function block(v: unknown, depth: number, budget: Budget): UiBlock | undefined {
       if (label === undefined || !action) return undefined;
       return one({ type: "toggle", label, value: v.value === true, action });
     }
+    case "toolAccess":
+      // 会話のカードには出さない
+      if (budget.card) return undefined;
+      return one({ type: "toolAccess", ...(Array.isArray(v.tools) ? { tools: arr(v.tools, PARTS_LIMITS.rows).flatMap((x) => str(x, 200) ?? []) } : {}) });
     case "divider":
       return one({ type: "divider" });
     default:
@@ -239,7 +245,7 @@ const MAX_CARD_CHARS = 2_500_000;
 export function sanitizeCard(raw: unknown): MessageCard {
   if (!isObj(raw) || !Array.isArray(raw.blocks)) throw new Error("カードは { blocks: [...] } の形で渡してください");
   const title = str(raw.title, 200);
-  const card: MessageCard = { ...(title ? { title } : {}), blocks: blocks(raw.blocks, 1, { left: PARTS_LIMITS.blocks, choices: true }), ...(raw.waiting === true ? { waiting: true } : {}) };
+  const card: MessageCard = { ...(title ? { title } : {}), blocks: blocks(raw.blocks, 1, { left: PARTS_LIMITS.blocks, choices: true, card: true }), ...(raw.waiting === true ? { waiting: true } : {}) };
   if (!card.blocks.length) throw new Error("カードに出せる部品がありません");
   if (JSON.stringify(card).length > MAX_CARD_CHARS) throw new Error("カードが大きすぎます");
   return card;

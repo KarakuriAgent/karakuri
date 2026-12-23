@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { ACTION_LABEL, pluginToolGroups } from "@karakuri/client";
-import { api, type PluginInfoView, type ToolPolicy } from "../lib/api";
+import { ACTION_LABEL, pluginToolGroups, withToolsBy } from "@karakuri/client";
+import { api, type PluginInfoView, type ProviderConfig, type ToolPolicy } from "../lib/api";
 import { useApp } from "../lib/store";
-import { Button, cx, Field, Select, Textarea } from "../components/ui";
+import { Button, Card, Checkbox, cx, Field, Select, Textarea } from "../components/ui";
 import { PolicyEditor } from "./PolicyEditor";
 
 /** プラグインが呼ぶ道具の権限と、自動判定。Bot の設定とは別に決める */
@@ -22,12 +22,60 @@ export function PluginTools({ p }: { p: PluginInfoView }) {
   );
 }
 
-function PluginToolsForm({ p }: { p: PluginInfoView }) {
+/** プラグインの画面に埋め込む、道具の設定一式。本体が描くので、プラグインは変えられない */
+export function PluginToolAccess({ pluginId, tools }: { pluginId: string; tools?: string[] }) {
+  const { plugins } = useApp();
+  const p = plugins.plugins.find((x) => x.id === pluginId);
+  if (!p?.capabilities.includes("tools:call")) return null;
+  return (
+    <Card className="space-y-3 p-4">
+      <h3 className="text-sm font-semibold">道具の権限と承認</h3>
+      <ToolsByProviders p={p} />
+      <AllowedBots p={p} />
+      <div className="border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">
+        <PluginToolsForm p={p} only={tools} />
+      </div>
+    </Card>
+  );
+}
+
+/** どのプロバイダーのモデルで、Bot の道具の代わりにこのプラグインの道具を使うか */
+function ToolsByProviders({ p }: { p: PluginInfoView }) {
+  const { providers, reloadConfig, report } = useApp();
+  const [busy, setBusy] = useState(false);
+  const toggle = async (x: ProviderConfig, on: boolean) => {
+    setBusy(true);
+    try {
+      await api.updateProvider(x.id, withToolsBy(x, on ? p.id : undefined));
+      await reloadConfig();
+    } catch (e) {
+      report(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div>
+      <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">道具をこのプラグインに任せるプロバイダー</p>
+      <p className="mt-0.5 text-xs text-zinc-500">選んだプロバイダーのモデルを使う Bot では、Bot の編集画面で道具を選べなくなり、ここの設定だけが効きます。</p>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+        {providers.map((x) => (
+          <Checkbox key={x.id} label={x.id} checked={x.toolsBy === p.id} disabled={busy} onChange={(v) => void toggle(x, v)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PluginToolsForm({ p, only }: { p: PluginInfoView; /** 権限を出す道具。なければ全部 */ only?: string[] }) {
   const { toolProviders, settings, models, reloadConfig, toast, report } = useApp();
   // 触ったものだけを持ち、保存のときに今の設定へ重ねる（開いている間に「今後も許可」で足されたものを消さない）
   const [changed, setChanged] = useState<Record<string, ToolPolicy | undefined>>({});
   const [judge, setJudge] = useState(p.toolJudge ?? {});
   const [busy, setBusy] = useState(false);
+  const groups = pluginToolGroups(toolProviders)
+    .map((g) => ({ ...g, tools: only ? g.tools.filter((x) => only.includes(x.callName)) : g.tools }))
+    .filter((g) => g.tools.length > 0);
   const policyOf = (name: string) => (name in changed ? changed[name] : p.toolPolicies?.[name]);
   const common = settings.approvalJudge;
   const modelId = judge.modelId ?? common?.modelId;
@@ -53,7 +101,8 @@ function PluginToolsForm({ p }: { p: PluginInfoView }) {
   return (
     <div className="mt-2 space-y-4">
       <p className="text-xs text-zinc-500">このプラグインが道具を呼んだときの扱いです。決めていない道具は、毎回承認が要ります。設定の「道具」で禁止したものは、ここで許可しても使えません。</p>
-      {pluginToolGroups(toolProviders).map(({ provider, tools }) => (
+      {!groups.length && <p className="text-sm text-zinc-500">オンにした道具がまだありません。</p>}
+      {groups.map(({ provider, tools }) => (
         <div key={provider.id}>
           <p className="text-[13px] font-medium">{provider.name}</p>
           <ul className="mt-1.5 space-y-2.5">
@@ -74,7 +123,7 @@ function PluginToolsForm({ p }: { p: PluginInfoView }) {
         </div>
       ))}
       <Field label="自動判定に使うモデル" hint={modelId ? "道具の引数と、話している会話のユーザーの直近の発言が、このモデルの提供元に送られます" : "決めるまで、「自動」の道具は毎回承認が要ります"}>
-        <Select value={judge.modelId ?? ""} onChange={(e) => setJudge({ ...judge, modelId: e.target.value || undefined })} className="max-w-sm">
+        <Select value={judge.modelId ?? ""} onChange={(e) => setJudge({ ...judge, modelId: e.target.value || undefined })}>
           <option value="">共通に合わせる（{common?.modelId ?? "決まっていません"}）</option>
           {judge.modelId && lost && <option value={judge.modelId}>{judge.modelId}（削除済み）</option>}
           {models.map((m) => (
@@ -92,6 +141,41 @@ function PluginToolsForm({ p }: { p: PluginInfoView }) {
         <Button variant="primary" size="sm" loading={busy} disabled={!dirty} onClick={() => void save()}>
           保存
         </Button>
+      </div>
+    </div>
+  );
+}
+
+const BOT_SCOPED_CAPS = ["bots:read", "bots:channel", "bots:post", "tools:call"];
+
+export function AllowedBots({ p }: { p: PluginInfoView }) {
+  const { bots, reloadConfig, report } = useApp();
+  const [busy, setBusy] = useState(false);
+  if (!p.capabilities.some((c) => BOT_SCOPED_CAPS.includes(c))) return null;
+  const allowed = new Set(p.allowedBots ?? []);
+  const toggle = async (id: string, on: boolean) => {
+    const next = new Set(allowed);
+    if (on) next.add(id);
+    else next.delete(id);
+    setBusy(true);
+    try {
+      await api.updatePluginConfig(p.id, { allowedBots: [...next] });
+      await reloadConfig();
+    } catch (e) {
+      report(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-3 border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">
+      <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">使ってよい Bot</p>
+      <p className="mt-0.5 text-xs text-zinc-500">読み書きや、承認のカードを出す先を、選んだ Bot の会話だけにします。変えるとプラグインを読み込み直します。</p>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+        {bots.map((b) => (
+          <Checkbox key={b.id} label={b.name} checked={allowed.has(b.id)} disabled={busy} onChange={(v) => void toggle(b.id, v)} />
+        ))}
+        {!bots.length && <span className="text-xs text-zinc-500">Bot がありません</span>}
       </div>
     </div>
   );

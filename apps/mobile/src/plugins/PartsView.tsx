@@ -1,13 +1,17 @@
 // 部品で作るプラグインの画面を、アプリの部品で描く（Web の components/PartsView.tsx と同じ並び）
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, ChevronRight } from "lucide-react-native";
 import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeImageUrl, type CardActionRequest, type MessageCard, type UiBlock, type UiField, type UiPage } from "@karakuri/client";
 import { useCard, usePartsPage } from "@karakuri/client/react";
+import { PluginToolAccess } from "../settings/PluginTools";
 import { Markdown } from "../ui/Markdown";
 import { Badge, Button, Card, Checkbox, confirmAsk, Field, Hint, Input, ListInput, mono, Select, Textarea, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
+
+/** プラグインの画面の中だけ、そのプラグインの ID */
+const PluginContext = createContext<string | undefined>(undefined);
 
 type Act = (req: CardActionRequest) => Promise<boolean>;
 
@@ -48,7 +52,9 @@ export function PartsView({ pluginId, pageId }: { pluginId: string; pageId: stri
     >
       {page.title ? <Text style={[s.title, { color: t.text }]}>{page.title}</Text> : null}
       {error ? <Text style={[s.error, { backgroundColor: t.dangerHover, color: t.tones.red.fg }]}>{error}</Text> : null}
-      <Blocks blocks={page.blocks} act={act as Act} busy={busy} />
+      <PluginContext.Provider value={pluginId}>
+          <Blocks blocks={page.blocks} act={act as Act} busy={busy} />
+        </PluginContext.Provider>
     </ScrollView>
   );
 }
@@ -212,6 +218,8 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
       return <PartsForm key={`${b.id}:${JSON.stringify(b.values ?? {})}`} block={b} act={act} busy={busy} />;
     case "toggle":
       return <Checkbox label={b.label} checked={b.value} disabled={busy || !act} onChange={(v) => void act?.({ action: b.action, value: v })} />;
+    case "toolAccess":
+      return <ToolAccess tools={b.tools} />;
     case "divider":
       return <View style={{ height: 1, backgroundColor: t.cardBorder }} />;
     default:
@@ -234,6 +242,11 @@ function PartsImage({ url, alt }: { url: string; alt?: string }) {
       style={{ width: "100%", aspectRatio: ratio, maxHeight: 384, borderRadius: 8 }}
     />
   );
+}
+
+function ToolAccess({ tools }: { tools?: string[] }) {
+  const pluginId = useContext(PluginContext);
+  return pluginId ? <PluginToolAccess pluginId={pluginId} tools={tools} /> : null;
 }
 
 function PartsForm({ block: b, act, busy }: { block: Extract<UiBlock, { type: "form" }>; act: Act; busy: boolean }) {

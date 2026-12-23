@@ -1,3 +1,4 @@
+import { sanitizeCard } from "@karakuri/core";
 import { describe, expect, it } from "vitest";
 import { isSafeImageUrl, sanitizeUiPage } from "../src/index.js";
 
@@ -41,5 +42,11 @@ describe("sanitizeUiPage", () => {
     expect(isSafeImageUrl("http://example.com/a.png")).toBe(false);
     expect(isSafeImageUrl("data:text/html,<b>")).toBe(false);
     expect(isSafeImageUrl("javascript:alert(1)")).toBe(false);
+  });
+
+  it("keeps the host-drawn tool settings on pages only", () => {
+    const b = { type: "toolAccess", tools: ["a", {}, "b"], policies: { a: "allow" } };
+    expect(sanitizeUiPage({ blocks: [b, { type: "toolAccess" }] }).blocks).toEqual([{ type: "toolAccess", tools: ["a", "b"] }, { type: "toolAccess" }]);
+    expect(sanitizeCard({ blocks: [{ type: "text", text: "x" }, b] }).blocks).toEqual([{ type: "text", text: "x" }]);
   });
 });

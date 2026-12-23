@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, ExternalLink, GitBranch, Power, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { hasSettingsTab } from "@karakuri/client";
-import { PluginTools } from "./PluginTools";
+import { AllowedBots, PluginTools } from "./PluginTools";
 import { api, type PluginInfoView, type PluginLogLine, type PluginSettingsView } from "../lib/api";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
@@ -302,41 +302,6 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
 }
 
 /** Bot の会話を読む・外部チャットを送り込む・Bot の発言を足すプラグインに、使ってよい Bot を選ばせる */
-const BOT_SCOPED_CAPS = ["bots:read", "bots:channel", "bots:post", "tools:call"];
-
-function AllowedBots({ p }: { p: PluginInfoView }) {
-  const { bots, reloadConfig, report } = useApp();
-  const [busy, setBusy] = useState(false);
-  if (!p.capabilities.some((c) => BOT_SCOPED_CAPS.includes(c))) return null;
-  const allowed = new Set(p.allowedBots ?? []);
-  const toggle = async (id: string, on: boolean) => {
-    const next = new Set(allowed);
-    if (on) next.add(id);
-    else next.delete(id);
-    setBusy(true);
-    try {
-      await api.updatePluginConfig(p.id, { allowedBots: [...next] });
-      await reloadConfig();
-    } catch (e) {
-      report(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="mt-3 border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">
-      <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">使ってよい Bot</p>
-      <p className="mt-0.5 text-xs text-zinc-500">読み書きや、承認のカードを出す先を、選んだ Bot の会話だけにします。変えるとプラグインを読み込み直します。</p>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
-        {bots.map((b) => (
-          <Checkbox key={b.id} label={b.name} checked={allowed.has(b.id)} disabled={busy} onChange={(v) => void toggle(b.id, v)} />
-        ))}
-        {!bots.length && <span className="text-xs text-zinc-500">Bot がありません</span>}
-      </div>
-    </div>
-  );
-}
-
 function PluginCard({ p }: { p: PluginInfoView }) {
   const { reloadConfig, report, toast } = useApp();
   const hasMissingSetting = !!p.settings?.fields.some((f) => {

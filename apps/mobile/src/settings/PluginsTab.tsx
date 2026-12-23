@@ -9,7 +9,7 @@ import { useApp, useClient } from "@karakuri/client/react";
 import { Badge, Button, Checkbox, confirmAsk, Field, Hint, Input, ListInput, mono, Select, Textarea, withoutBlankLines, type IconType } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 import { useOpenSettings } from "./nav";
-import { PluginTools } from "./PluginTools";
+import { AllowedBots, PluginTools } from "./PluginTools";
 
 // Web と同じ色（Badge より濃い、rounded-full の札）。[ライト, ダーク] の [背景, 字]
 const STATUS_BADGE: Record<PluginInfoView["status"], { label: string; light: [string, string]; dark: [string, string] }> = {
@@ -377,45 +377,6 @@ function PluginSettingsForm({ pluginId, settings }: { pluginId: string; settings
 }
 
 /** Bot の会話を読む・外部チャットを送り込む・Bot の発言を足すプラグインに、使ってよい Bot を選ばせる */
-const BOT_SCOPED_CAPS = ["bots:read", "bots:channel", "bots:post", "tools:call"];
-
-function AllowedBots({ p }: { p: PluginInfoView }) {
-  const { api } = useClient();
-  const { bots, reloadConfig, report } = useApp();
-  const t = useTheme();
-  const [busy, setBusy] = useState(false);
-  if (!p.capabilities.some((c) => BOT_SCOPED_CAPS.includes(c))) return null;
-  const allowed = new Set(p.allowedBots ?? []);
-  const toggle = async (id: string, on: boolean) => {
-    const next = new Set(allowed);
-    if (on) next.add(id);
-    else next.delete(id);
-    setBusy(true);
-    try {
-      await api.updatePluginConfig(p.id, { allowedBots: [...next] });
-      await reloadConfig();
-    } catch (e) {
-      report(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderColor: t.surface }}>
-      <Text style={{ fontSize: 12, fontWeight: "500", color: t.label }}>使ってよい Bot</Text>
-      <Hint small style={{ marginTop: 2 }}>
-        読み書きや、承認のカードを出す先を、選んだ Bot の会話だけにします。変えるとプラグインを読み込み直します。
-      </Hint>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 6, marginTop: 8 }}>
-        {bots.map((b) => (
-          <Checkbox key={b.id} label={b.name} checked={allowed.has(b.id)} disabled={busy} onChange={(v) => void toggle(b.id, v)} />
-        ))}
-        {!bots.length ? <Hint small>Bot がありません</Hint> : null}
-      </View>
-    </View>
-  );
-}
-
 function PluginCard({ p }: { p: PluginInfoView }) {
   const openSettingsTab = useOpenSettings();
   const { api } = useClient();

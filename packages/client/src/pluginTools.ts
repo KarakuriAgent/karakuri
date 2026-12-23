@@ -16,3 +16,8 @@ export function toolsByOf(modelId: string, models: ModelConfig[], providers: Pro
   const id = providers.find((p) => p.id === models.find((m) => m.id === modelId)?.providerId)?.toolsBy;
   return id ? { id, name: plugins.find((p) => p.id === id)?.name ?? id } : undefined;
 }
+
+/** 道具をプラグインに任せる・Bot ごとに戻すときに保存する、プロバイダーの設定 */
+export function withToolsBy({ id: _id, hasApiKey: _k, toolsBy: _old, ...rest }: ProviderConfig, pluginId: string | undefined): Partial<ProviderConfig> {
+  return { ...rest, ...(pluginId ? { toolsBy: pluginId } : {}) };
+}
