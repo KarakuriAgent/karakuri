@@ -169,7 +169,7 @@ export interface ToolContext {
   generate?(r: ModelRequest, signal?: AbortSignal): Promise<ModelReply | undefined>;
   /** この呼び出しを、ユーザーが承認のカードで許可した */
   approvedByUser?: boolean;
-  /** 道具が作ったファイルを読む。同じ会話のものだけ。なければ undefined */
+  /** 会話のファイルを読む（道具が作ったもの、道具の結果の画像、会話に送られた画像）。同じ会話のものだけ。なければ undefined */
   file?(id: string): Promise<ToolFile | undefined>;
   /** 続きを裏で待ってもらう。ref は ToolDriver.tasks に渡す番号。戻り値を、そのまま道具の結果にする */
   later?(task: { ref: string; expiresAt?: string }): Promise<ToolResult>;

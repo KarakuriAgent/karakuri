@@ -1,7 +1,7 @@
 import { busy, conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
 import { isOutsider } from "../domain/outsider.js";
-import { closestThinkingLevel, normalizeModelOverride, type AgentProfile, type BotState, type ChatMessage, type InboxItem, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type ThinkingLevel, type UserInput } from "../domain/types.js";
-import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolResult, ToolSpec } from "../ports/index.js";
+import { closestThinkingLevel, normalizeModelOverride, type AgentProfile, type BotState, type ChatMessage, type InboxItem, type InputImage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type ThinkingLevel, type UserInput } from "../domain/types.js";
+import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolContext, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { isLoopback } from "../util/loopback.js";
 import { fitHistoryInMemory, planContext } from "./context-window.js";
@@ -19,6 +19,9 @@ import type { ToolService } from "./tool-service.js";
 /** 1 つの発端から生まれる Bot 間メッセージ（依頼と返信の合計）の上限。分岐しても総数で止まる */
 export const MAX_CHAIN_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 16_000;
+/** message_agent で一度に渡せる画像 */
+const MAX_MESSAGE_IMAGES = 4;
+const SENDABLE_IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 export interface BotServiceDeps {
   stores: Stores;
@@ -230,6 +233,7 @@ export class BotService {
         throw invalid(`モデル '${target.model.name ?? target.model.modelId}' は画像入力に対応していません`);
       }
 
+      input = await this.d.executor.keepImages(chat.id, input);
       const hasQueuedUser = (await this.d.stores.inbox.listOpen(botId)).some((i) => i.status === "queued" && i.author.type === "user");
       const id = this.d.ids.next("inb");
       const item: InboxItem = {
@@ -273,6 +277,7 @@ export class BotService {
       const chat = await this.ensureChat(botId);
       const active = this.active.get(botId);
       if (!active) throw conflict("実行が終わっているため、質問を送れません");
+      input = await this.d.executor.keepImages(chat.id, input);
       const id = this.d.ids.next("inb");
       const receivedAt = this.now();
       this.asked.set(id, { input, receivedAt });
@@ -711,14 +716,16 @@ export class BotService {
           target: { type: "string", description: "宛先の Bot の id" },
           message: { type: "string", description: `相手に伝える本文（${MAX_MESSAGE_CHARS} 文字まで）` },
           expects_reply: { type: "boolean", description: "false なら通知だけで、返信を受け取らない。省略時は true" },
+          files: { type: "array", items: { type: "string" }, maxItems: MAX_MESSAGE_IMAGES, description: "一緒に渡す画像の ID（この会話の <attachment> の id か、道具の結果に書かれた ID）" },
         },
         required: ["target", "message"],
       },
-      execute: async (args) => {
-        const a = args as { target: string; message: string; expects_reply?: boolean };
+      execute: async (args, ctx) => {
+        const a = args as { target: string; message: string; expects_reply?: boolean; files?: unknown };
         try {
           if (!current) throw invalid("今は送信できません");
-          const to = await this.sendLock.run("send", () => this.sendToBot(bot, current, a.target, a.message, a.expects_reply ?? true));
+          const images = await imagesFor(a.files, ctx);
+          const to = await this.sendLock.run("send", () => this.sendToBot(bot, current, a.target, a.message, a.expects_reply ?? true, images));
           return text(
             a.expects_reply === false ? `${to.name} に送信しました。返信は届きません。` : `${to.name} に送信しました。返信は後で届くので、待たずにこのターンを終えてください。`,
           );
@@ -730,7 +737,7 @@ export class BotService {
     };
   }
 
-  private async sendToBot(from: AgentProfile, current: InboxItem, target: string, message: string, expectsReply: boolean): Promise<AgentProfile> {
+  private async sendToBot(from: AgentProfile, current: InboxItem, target: string, message: string, expectsReply: boolean, images: InputImage[]): Promise<AgentProfile> {
     const body = message.trim();
     if (!body) throw invalid("本文が空です");
     if (body.length > MAX_MESSAGE_CHARS) throw invalid(`本文が長すぎます（${MAX_MESSAGE_CHARS} 文字まで）`);
@@ -749,23 +756,42 @@ export class BotService {
     if (current.expectsReply && current.author.type === "agent" && current.author.agentId === to.id) {
       throw invalid("この相手にはあなたの最終回答がそのまま届きます。伝えたいことは最終回答に書いてください");
     }
+    if (images.length) {
+      const { model } = await this.resolveTarget(to, undefined, true);
+      if (model && !model.input.includes("image")) throw invalid(`${to.name} のモデルは画像を読めないので、画像は渡せません。files を外し、必要なことは本文に書いてください`);
+    }
 
     // 発端そのもの（ユーザーのメッセージ）は数えない
     const chain = (await this.d.stores.inbox.listByChain(current.chainId)).filter((i) => i.author.type === "agent");
     if (chain.length >= MAX_CHAIN_MESSAGES) {
       throw invalid(`Bot 同士のやりとりが上限（${MAX_CHAIN_MESSAGES} 件）に達しました。再試行せず、今の状況をまとめて終えてください`);
     }
-    if (chain.some((i) => i.agentId === to.id && i.author.type === "agent" && i.author.agentId === from.id && !i.author.reply && i.text === body)) {
+    // 画像を付け忘れて送り直すことがあるので、画像があるときは同じ本文でも通す（回数は上の上限で止まる）
+    if (!images.length && chain.some((i) => i.agentId === to.id && i.author.type === "agent" && i.author.agentId === from.id && !i.author.reply && i.text === body)) {
       throw invalid("同じ内容は送信済みです。もう一度送る必要はありません。返信は後で届くので、ツールを使わずにこのターンを終えてください");
     }
 
     const author: MessageAuthor = { type: "agent", agentId: from.id, name: from.name, reply: false, expectsReply };
     await this.save([
-      { id: this.d.ids.next("inb"), agentId: to.id, author, text: body, status: "queued", expectsReply, chainId: current.chainId, createdAt: this.now() },
+      { id: this.d.ids.next("inb"), agentId: to.id, author, text: body, ...(images.length ? { images } : {}), status: "queued", expectsReply, chainId: current.chainId, createdAt: this.now() },
     ]);
     this.kick(to.id);
     return to;
   }
+}
+
+/** 渡す画像を読む。ID は、相手の会話に入るときに付け直す */
+async function imagesFor(files: unknown, ctx: ToolContext): Promise<InputImage[]> {
+  if (files === undefined || files === null) return [];
+  if (!Array.isArray(files) || files.some((x) => typeof x !== "string")) throw invalid("files は画像の ID の配列で指定してください");
+  if (files.length > MAX_MESSAGE_IMAGES) throw invalid(`files は ${MAX_MESSAGE_IMAGES} 個までにしてください`);
+  const out: InputImage[] = [];
+  for (const id of files as string[]) {
+    const f = await ctx.file?.(id);
+    if (!f || !SENDABLE_IMAGES.has(f.mimeType)) throw invalid(`画像 '${id}' が見つかりません。この会話にある PNG・JPEG・WebP・GIF の画像の ID だけを使えます`);
+    out.push({ mimeType: f.mimeType, data: Buffer.from(f.data).toString("base64") });
+  }
+  return out;
 }
 
 const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });

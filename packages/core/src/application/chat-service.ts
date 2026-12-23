@@ -107,6 +107,7 @@ export class ChatService {
     await this.getSession(sessionId);
     const channel = this.d.runs.activeRunOf(sessionId);
     if (!channel) return false;
+    input = await this.d.executor.keepImages(sessionId, input);
     const id = this.d.ids.next("inb");
     const receivedAt = this.d.clock.now().toISOString();
     this.asked.set(id, { input, receivedAt, ...(opts.voice ? { voice: true } : {}) });
@@ -127,6 +128,7 @@ export class ChatService {
   async ask(sessionId: string, input: UserInput): Promise<string> {
     await this.getSession(sessionId);
     const channel = this.d.runs.activeRunOf(sessionId);
+    input = await this.d.executor.keepImages(sessionId, input);
     const id = this.d.ids.next("inb");
     const receivedAt = this.d.clock.now().toISOString();
     this.asked.set(id, { input, receivedAt });

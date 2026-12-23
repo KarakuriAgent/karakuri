@@ -88,6 +88,26 @@ describe("file tools", () => {
     expect(readFileSync(join(root, "docs/d.md"), "utf8")).toBe("# docs token\n");
   });
 
+  it("shows images as images, and saves files of the conversation", async () => {
+    const png = Buffer.from("89504e470d0a1a0a00000001", "hex");
+    writeFileSync(join(work, "p.dat"), png);
+    writeFileSync(join(work, "x.bin"), Buffer.from([1, 0, 2]));
+    const run = async (tool: string, args: object) =>
+      tools.execute(none, tool, args, { runId: "r", sessionId: "s", callId: "c", agentId: "a", settings: await settings(), agentSecret: async () => undefined, file: async (id) => (id === "file_1" ? { id, sessionId: "s", name: id, mimeType: "image/png", data: new Uint8Array(png), createdAt: "" } : undefined) });
+    expect((await run("read_file", { path: "p.dat" })).content[1]).toEqual({ type: "image", mimeType: "image/png", data: png.toString("base64") });
+    await expect(run("read_file", { path: "x.bin" })).rejects.toThrow("テキストのファイルではありません");
+    writeFileSync(join(work, "big.png"), Buffer.concat([png, Buffer.alloc(4 * 1024 * 1024)]));
+    await expect(run("read_file", { path: "big.png" })).rejects.toThrow("大きすぎます");
+
+    await run("write_file", { path: "img/a.png", file_id: "file_1" });
+    expect(readFileSync(join(work, "img/a.png"))).toEqual(png);
+    await expect(run("write_file", { path: "b.png", file_id: "file_2" })).rejects.toThrow("見つかりません");
+    await expect(run("write_file", { path: "b.png", file_id: "file_1", content: "x" })).rejects.toThrow("どちらか");
+    await expect(run("write_file", { path: "b.png" })).rejects.toThrow("content か file_id");
+    await expect(run("write_file", { path: "link.txt", file_id: "file_1" })).rejects.toThrow("使えるフォルダの外");
+    expect(await run("write_file", { path: "empty.txt", content: "" })).toBeTruthy();
+  });
+
   it("never leaves the allowed folders, even through links", async () => {
     for (const [tool, args] of [
       ["read_file", { path: join(root, "outside/o.txt") }],

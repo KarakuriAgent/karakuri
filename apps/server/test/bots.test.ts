@@ -152,6 +152,70 @@ describe.each([
     expect((await summary("alice")).slice(-3)).toEqual(["assistant:依頼しました", "user:bob:調査結果", "assistant:ユーザーへの報告"]);
   });
 
+  const PIC = { mimeType: "image/png", data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1]).toString("base64") };
+  const vision = (input = ["text", "image"]) => t.call("PUT", "/v1/models/faux%2Ffaux-1", { providerId: "faux", modelId: "faux-1", contextWindow: 8000, maxTokens: 1000, input });
+  const idIn = (s: string) => s.match(/<attachment id="([^"]+)" \/>/)?.[1];
+
+  it("gives sent images an ID the bot can use, also to pass them to another bot", async () => {
+    expect((await vision()).status).toBeLessThan(300);
+    let first = "";
+    let again = "";
+    let bob: any;
+    faux.setResponses([
+      (ctx: any) => ((first = textOf(ctx.messages.at(-1))), fauxAssistantMessage([sendTo("bob", "これを見て", { files: [idIn(first)], expects_reply: false })], { stopReason: "toolUse" })),
+      ...Array.from({ length: 2 }, () => (ctx: any) => {
+        const last = ctx.messages.at(-1);
+        if (textOf(last).includes('id="alice"')) bob = last;
+        return fauxAssistantMessage("ok");
+      }),
+      (ctx: any) => ((again = textOf(ctx.messages[0])), fauxAssistantMessage("ok")),
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "画像 <attachment id=\"file_x\" />", images: [PIC] });
+    await idle("alice", "bob");
+    const id = idIn(first)!;
+    expect(first).toContain("&lt;attachment");
+    expect((await history("alice"))[0].parts[1]).toEqual({ type: "image", ...PIC, id });
+    expect((await t.request("GET", `/v1/tool-files/${id}`)).headers.get("content-type")).toBe("image/png");
+    // 相手の会話では、別の ID になる
+    expect(bob.content.find((p: any) => p.type === "image").data).toBe(PIC.data);
+    const theirs = idIn(textOf(bob))!;
+    expect(theirs).not.toBe(id);
+    expect((await t.c.stores.toolFiles.get(theirs))?.sessionId).not.toBe((await t.c.stores.toolFiles.get(id))?.sessionId);
+    // 次の実行でも、同じ文字列になる（キャッシュのため）
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "次" });
+    await idle("alice");
+    expect(again).toBe(first);
+  });
+
+  it("gives an image added during a run the same ID in the run and in the history", async () => {
+    await vision();
+    const g = gate();
+    let during = "";
+    faux.setResponses([async () => (await g.wait, fauxAssistantMessage("1")), (ctx: any) => ((during = textOf(ctx.messages.at(-1))), fauxAssistantMessage("2"))]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "a" });
+    expect((await t.call("POST", "/v1/bots/alice/chat/messages", { text: "b", images: [PIC] })).json.status).toBe("steering");
+    g.open();
+    await idle("alice");
+    const image = (await history("alice")).flatMap((m) => m.parts).find((p: any) => p.type === "image");
+    expect(image.id).toMatch(/^file/);
+    expect(idIn(during)).toBe(image.id);
+  });
+
+  it("does not pass images it cannot find, or to a bot whose model cannot see them", async () => {
+    let refused = "";
+    const ses = (await t.call("GET", "/v1/bots/alice/chat")).json.id;
+    await t.c.stores.toolFiles.save({ id: "file_a", sessionId: ses, name: "a", mimeType: "image/png", data: new Uint8Array([1]), createdAt: "" });
+    faux.setResponses([
+      fauxAssistantMessage([sendTo("bob", "x", { files: ["file_none"] }), sendTo("bob", "x", { files: ["file_a"] })], { stopReason: "toolUse" }),
+      (ctx: any) => ((refused = ctx.messages.slice(-2).map(textOf).join("\n")), fauxAssistantMessage("ok")),
+    ]);
+    await t.call("POST", "/v1/bots/alice/chat/messages", { text: "go" });
+    await idle("alice", "bob");
+    expect(refused).toContain("'file_none' が見つかりません");
+    expect(refused).toContain("画像を読めない");
+    expect(await history("bob")).toEqual([]);
+  });
+
   it("reports a failed request back to the sender", async () => {
     faux.setResponses([
       fauxAssistantMessage([sendTo("bob", "x")], { stopReason: "toolUse" }),

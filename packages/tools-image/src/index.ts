@@ -20,13 +20,13 @@ const GENERATE: ToolDefinition = {
   label: "画像の生成",
   defaultAction: "allow",
   description:
-    "画像を 1 枚作り、ユーザーの画面に出す。あなたには画像は見えず、結果は ID だけ。前に作った画像を直すときは、その ID を references に入れて、どう変えるかを prompt に書く。",
+    "画像を 1 枚作り、ユーザーの画面に出す。あなたには画像は見えず、結果は ID だけ。会話にある画像を元にするとき（前に作った画像を直す、ユーザーが送った画像を参考にするなど）は、その ID を references に入れて、どう使うか・どう変えるかを prompt に書く。",
   inputSchema: {
     type: "object",
     properties: {
       prompt: { type: "string", description: "作る画像の説明。被写体・構図・画風・色を具体的に。画像に文字を入れるなら、その文言も" },
       aspect: { type: "string", enum: [...ASPECTS], description: "縦横の比。省略時は 1:1" },
-      references: { type: "array", items: { type: "string" }, maxItems: MAX_REFERENCES, description: "元にする画像の ID（この会話で作ったもの）" },
+      references: { type: "array", items: { type: "string" }, maxItems: MAX_REFERENCES, description: "元にする画像の ID。送られた画像は <attachment> の id、道具の画像は結果に書かれた ID" },
     },
     required: ["prompt"],
   },
@@ -83,7 +83,7 @@ export function imageTools(o: Partial<ImageEnv> = {}): ToolDriver {
       const references: Picture[] = [];
       for (const id of ids as string[]) {
         const f = await ctx.file?.(id);
-        if (!f || !IMAGES.has(f.mimeType)) throw invalid(`画像 '${id}' が見つかりません。この会話で作った画像の ID だけを使えます`);
+        if (!f || !IMAGES.has(f.mimeType)) throw invalid(`画像 '${id}' が見つかりません。この会話にある PNG・JPEG・WebP・GIF の画像の ID だけを使えます`);
         references.push({ mimeType: f.mimeType, data: f.data });
       }
       const s = sourceOf(p.config);

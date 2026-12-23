@@ -77,7 +77,7 @@ describe("OpenAI", () => {
     const body = requests[0]!.body.toString("latin1");
     expect(body).toContain('name="image[]"; filename="reference-1.jpg"');
     expect(body).toContain('name="size"\r\n\r\n1024x1024');
-    await expect(tools().execute(p, "generate_image", { prompt: "x", references: ["nope"] }, ctx)).rejects.toThrow("この会話で作った画像");
+    await expect(tools().execute(p, "generate_image", { prompt: "x", references: ["nope"] }, ctx)).rejects.toThrow("この会話にある PNG");
   });
 
   it("explains failures", async () => {

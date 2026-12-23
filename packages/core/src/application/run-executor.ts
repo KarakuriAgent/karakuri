@@ -3,7 +3,7 @@ import { relayedFromUser } from "../domain/outsider.js";
 import { addUsage, emptyUsage, type AgentProfile, type ChatMessage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type UserInput, type VoiceGuideKind } from "../domain/types.js";
 import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHandle, Stores, ToolResultMeta, TurnRecall } from "../ports/index.js";
 import { visibleHistory } from "./context-window.js";
-import { defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage, voiceGuideText } from "./message-format.js";
+import { attachmentIds, defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage, voiceGuideText } from "./message-format.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
 import type { AgentSpecBuilder, SpecExtras } from "./spec-builder.js";
 
@@ -140,9 +140,34 @@ export class RunExecutor {
     return { session, spec, history, timezone: await this.timezone(), voiceGuides: guidesInCall(all, history) };
   }
 
-  /** 実行中の会話に追加する。できなければ false */
+  /**
+   * 送られた画像を、道具から参照できるように保存して ID を付ける。この会話ですでに保存したものはそのまま。
+   * 保存できなくても、画像は ID なしで送る
+   */
+  async keepImages(sessionId: string, input: UserInput): Promise<UserInput> {
+    if (!input.images?.length) return input;
+    const { stores, ids, clock, logger } = this.d;
+    const images = [];
+    for (const { id: old, mimeType, data } of input.images) {
+      try {
+        if (old && (await stores.toolFiles.get(old))?.sessionId === sessionId) {
+          images.push({ id: old, mimeType, data });
+          continue;
+        }
+        const id = ids.next("file");
+        await stores.toolFiles.save({ id, sessionId, name: id, mimeType, data: Buffer.from(data, "base64"), createdAt: clock.now().toISOString() });
+        images.push({ id, mimeType, data });
+      } catch (e) {
+        logger.warn("sent image not saved", { sessionId, error: String(e) });
+        images.push({ mimeType, data });
+      }
+    }
+    return { ...input, images };
+  }
+
+  /** 実行中の会話に追加する。できなければ false。画像は keepImages を通しておく（後で保存する発言と同じ文字列にするため） */
   async steer(sessionId: string, inputId: string, input: UserInput, receivedAt: string, voice?: boolean): Promise<boolean> {
-    const text = renderMessage({ text: input.text, receivedAt, ...(voice ? { voice: true } : {}) }, await this.timezone());
+    const text = renderMessage({ text: input.text, receivedAt, ...(voice ? { voice: true } : {}), attachments: attachmentIds(input.images) }, await this.timezone());
     return this.d.runs.steer(sessionId, inputId, { ...input, text });
   }
 
@@ -152,7 +177,8 @@ export class RunExecutor {
 
   async start(req: RunStartRequest): Promise<StartedRun> {
     const { stores, runs, ids, logger } = this.d;
-    const { session, agent, input } = req;
+    const { session, agent } = req;
+    let { input } = req;
     const sessionId = session.id;
     const runId = ids.next("run");
     const channel = runs.acquire(sessionId, agent.id, runId); // 実行中なら busy を投げる
@@ -162,6 +188,7 @@ export class RunExecutor {
       if (input.images?.length && !prepared.spec.model.input.includes("image")) {
         throw invalid(`モデル '${prepared.spec.model.name ?? prepared.spec.model.modelId}' は画像入力に対応していません`);
       }
+      input = await this.keepImages(sessionId, input);
       // 音声通話の決まりは、通話の最初の発言にだけ添える（切り詰めで見えなくなっていたら添え直す）
       const guideKind = req.voice ? (this.d.voiceGuideKind?.() ?? "basic") : undefined;
       const voiceGuide = guideKind && !prepared.voiceGuides.includes(guideKind) ? guideKind : undefined;
@@ -245,7 +272,7 @@ export class RunExecutor {
       if (ac.signal.aborted) return undefined;
     }
     const history = req.sliceHistory ? req.sliceHistory(p, inputForFit) : p.history;
-    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}), ...(req.voice ? { voice: true } : {}), ...(voiceGuide ? { voiceGuide } : {}) }, p.timezone);
+    const text = renderMessage({ text: req.input.text, author: req.author, receivedAt: userMessage.receivedAt!, ...(userMessage.recall ? { recall: userMessage.recall } : {}), ...(req.voice ? { voice: true } : {}), ...(voiceGuide ? { voiceGuide } : {}), attachments: attachmentIds(userMessage.parts.filter((x) => x.type === "image")) }, p.timezone);
     const context = p.session.context;
     const compaction = req.compact
       ? { window: p.spec.model.contextWindow, since: context?.summary !== undefined ? Date.parse(context.trimmedAt) || 0 : 0, inputMessageId: userMessage.id }

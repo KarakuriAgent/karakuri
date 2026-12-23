@@ -1,8 +1,8 @@
 // ファイルの道具：読む・書く・一部を直す・探す。karakuri のプロセスで動かし、触れる場所はコマンドと同じ設定で決める
-import { constants, type Stats } from "node:fs";
+import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, matchesGlob, relative, resolve, sep } from "node:path";
-import { estimateTokens, invalid, type AgentToolContext, type ToolContext, type ToolDefinition } from "@karakuri/core";
+import { estimateTokens, invalid, type AgentToolContext, type ToolContext, type ToolDefinition, type ToolResult } from "@karakuri/core";
 import { isSecretName } from "./catalog.js";
 import { SecretMasker, type Secret } from "./output.js";
 import { unchanged } from "./runner.js";
@@ -10,6 +10,8 @@ import { isInside, userSecretPaths, type CommandSettings } from "./settings.js";
 import { MAX_WALK_ENTRIES, SKIPPED_DIRS, walk, type WalkOptions } from "./walk.js";
 
 const MAX_READ_BYTES = 10 * 1024 * 1024;
+/** モデルに見せる画像の上限。base64 にすると約 5 MB で、これを超えると断る API がある */
+const MAX_IMAGE_BYTES = 3.5 * 1024 * 1024;
 const MAX_WRITE_CHARS = 5_000_000;
 const DEFAULT_LINES = 2_000;
 const MAX_LINE_CHARS = 2_000;
@@ -26,7 +28,7 @@ export const READ_FILE: ToolDefinition = {
   name: "read_file",
   label: "ファイルを読む",
   defaultAction: "allow",
-  description: "テキストのファイルを読む。各行の頭に行番号とタブを付けて返す（行番号は中身ではない）。長いファイルは offset と limit で区切って読む。",
+  description: "テキストのファイルを読む。各行の頭に行番号とタブを付けて返す（行番号は中身ではない）。長いファイルは offset と limit で区切って読む。画像（PNG・JPEG・WebP・GIF）は画像として見え、ほかの道具に渡せる ID が付く。",
   inputSchema: {
     type: "object",
     properties: {
@@ -42,8 +44,8 @@ export const WRITE_FILE: ToolDefinition = {
   name: "write_file",
   label: "ファイルを書く",
   defaultAction: "auto",
-  description: "ファイルを新しく作るか、中身を丸ごと置き換える。フォルダがなければ作る。一部だけ直すときは edit_file を使う。",
-  inputSchema: { type: "object", properties: { path: PATH, content: { type: "string", description: "書く中身の全体" } }, required: ["path", "content"] },
+  description: "ファイルを新しく作るか、中身を丸ごと置き換える。フォルダがなければ作る。一部だけ直すときは edit_file を使う。会話にある画像などを保存するときは、content の代わりに file_id を渡す。",
+  inputSchema: { type: "object", properties: { path: PATH, content: { type: "string", description: "書く中身の全体" }, file_id: { type: "string", description: "保存する会話のファイルの ID。送られた画像は <attachment> の id、道具のファイルは結果に書かれた ID" } }, required: ["path"] },
 };
 
 export const EDIT_FILE: ToolDefinition = {
@@ -195,7 +197,16 @@ const mask = (m: SecretMasker, text: string) => m.push(text) + m.flush();
 
 const looksBinary = (b: Buffer) => b.subarray(0, 8000).includes(0);
 
-async function readText(p: string, raw: string, maxBytes: number): Promise<{ text: string; stats: Stats }> {
+/** 中身から画像の種類を決める。画像でなければ undefined */
+function imageTypeOf(b: Buffer): string | undefined {
+  if (b.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) return "image/png";
+  if (b.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))) return "image/jpeg";
+  if (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+  if (/^GIF8[79]a$/.test(b.toString("latin1", 0, 6))) return "image/gif";
+  return undefined;
+}
+
+async function readBytes(p: string, raw: string, maxBytes: number): Promise<Buffer> {
   const st = await lstat(p).catch(() => undefined);
   if (!st) throw invalid(`見つかりません: ${raw}`);
   if (st.isDirectory()) throw invalid(`フォルダです。中を見るときは find_files を使ってください: ${raw}`);
@@ -203,19 +214,22 @@ async function readText(p: string, raw: string, maxBytes: number): Promise<{ tex
   if (st.size > maxBytes) throw invalid(`大きすぎます（${st.size.toLocaleString("en-US")} バイト）: ${raw}`);
   const f = await open(p, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const buf = await f.readFile();
-    if (looksBinary(buf)) throw invalid(`テキストのファイルではありません: ${raw}`);
-    return { text: buf.toString("utf8"), stats: st };
+    return await f.readFile();
   } finally {
     await f.close();
   }
 }
 
-async function writeText(p: string, text: string): Promise<void> {
+function textOf(data: Buffer, raw: string): string {
+  if (looksBinary(data)) throw invalid(`テキストのファイルではありません: ${raw}`);
+  return data.toString("utf8");
+}
+
+async function writeWhole(p: string, content: string | Uint8Array): Promise<void> {
   await mkdir(dirname(p), { recursive: true });
   const f = await open(p, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644);
   try {
-    await f.writeFile(text, "utf8");
+    await f.writeFile(content);
   } finally {
     await f.close();
   }
@@ -240,12 +254,18 @@ function fitLines(lines: string[], maxTokens: number): number {
 /** 名前の形と比べる。/ がなければ名前だけと比べる */
 const globMatch = (rel: string, name: string, pattern: string) => (pattern.includes("/") ? matchesGlob(rel, pattern) : matchesGlob(name, pattern));
 
-async function readFileTool(a: Area, args: Record<string, unknown>, ctx: Ctx, m: SecretMasker): Promise<string> {
+async function readFileTool(a: Area, args: Record<string, unknown>, ctx: Ctx, m: SecretMasker): Promise<string | ToolResult> {
   const raw = str(args.path, "path")!;
   const offset = int(args.offset, "offset") ?? 1;
   const limit = int(args.limit, "limit") ?? DEFAULT_LINES;
   const p = await place(a, raw, false);
-  const { text } = await readText(p, raw, MAX_READ_BYTES);
+  const data = await readBytes(p, raw, MAX_READ_BYTES);
+  const mimeType = imageTypeOf(data);
+  if (mimeType) {
+    if (data.byteLength > MAX_IMAGE_BYTES) throw invalid(`画像が大きすぎます（${data.byteLength.toLocaleString("en-US")} バイト。${MAX_IMAGE_BYTES.toLocaleString("en-US")} バイトまで）: ${raw}`);
+    return { content: [{ type: "text", text: `[${shown(a, p)}：画像です]` }, { type: "image", mimeType, data: data.toString("base64") }] };
+  }
+  const text = textOf(data, raw);
   const all = text.split("\n");
   if (all.length > 1 && all.at(-1) === "") all.pop();
   if (!text) return `[${shown(a, p)}：空のファイルです]`;
@@ -258,14 +278,20 @@ async function readFileTool(a: Area, args: Record<string, unknown>, ctx: Ctx, m:
   return `${mask(m, lines.slice(0, n).join("\n"))}\n[${shown(a, p)}：${all.length} 行のうち ${offset}〜${end} 行目${more}]`;
 }
 
-async function writeFileTool(a: Area, args: Record<string, unknown>): Promise<string> {
+async function writeFileTool(a: Area, args: Record<string, unknown>, ctx: Ctx): Promise<string> {
   const raw = str(args.path, "path")!;
+  const fileId = str(args.file_id, "file_id", false);
+  if (fileId && args.content) throw invalid("content と file_id は、どちらか 1 つだけを指定してください");
+  if (!fileId && typeof args.content !== "string") throw invalid("content か file_id を指定してください");
+  const file = fileId ? await ctx.file?.(fileId) : undefined;
+  if (fileId && !file) throw invalid(`ファイル '${fileId}' が見つかりません。この会話にあるファイルの ID だけを使えます`);
   const content = str(args.content, "content", false) ?? "";
   if (content.length > MAX_WRITE_CHARS) throw invalid(`content は ${MAX_WRITE_CHARS.toLocaleString("en-US")} 文字までにしてください`);
   const p = await place(a, raw, true);
   const before = await stat(p).catch(() => undefined);
   if (before?.isDirectory()) throw invalid(`フォルダです: ${raw}`);
-  await writeText(p, content);
+  await writeWhole(p, file ? file.data : content);
+  if (file) return `${before ? "置き換えました" : "作りました"}: ${shown(a, p)}（${file.mimeType}、${file.data.byteLength.toLocaleString("en-US")} バイト）`;
   return `${before ? "置き換えました" : "作りました"}: ${shown(a, p)}（${content ? content.split("\n").length : 0} 行）`;
 }
 
@@ -276,13 +302,13 @@ async function editFileTool(a: Area, args: Record<string, unknown>): Promise<str
   if (!oldText) throw invalid("old_text が空です。ファイルを丸ごと書くときは write_file を使ってください");
   if (oldText === newText) throw invalid("old_text と new_text が同じです");
   const p = await place(a, raw, true);
-  const { text } = await readText(p, raw, MAX_READ_BYTES);
+  const text = textOf(await readBytes(p, raw, MAX_READ_BYTES), raw);
   const n = count(text, oldText);
   if (!n) throw invalid(`old_text が見つかりません: ${raw}。空白や改行も含めて、中身のとおりに書いてください。read_file で読み直すと確かめられます`);
   if (n > 1 && args.replace_all !== true) throw invalid(`old_text が ${n} か所に当てはまります。前後も含めて 1 か所に絞るか、すべて置き換えるなら replace_all を true にしてください`);
   const next = text.split(oldText).join(newText);
   if (next.length > MAX_WRITE_CHARS) throw invalid(`直した後の中身が ${MAX_WRITE_CHARS.toLocaleString("en-US")} 文字を超えます`);
-  await writeText(p, next);
+  await writeWhole(p, next);
   return `直しました: ${shown(a, p)}（${n} か所）`;
 }
 
@@ -360,14 +386,14 @@ async function searchFilesTool(a: Area, args: Record<string, unknown>, ctx: Ctx,
   return `${mask(m, out.join("\n"))}${more ? "\n[多いので、ここまでにしました。path か glob で絞ってください]" : ""}${cutShort(o)}`;
 }
 
-export async function executeFileTool(tool: string, raw: unknown, s: CommandSettings, ctx: Ctx, o: FileToolsOptions): Promise<string> {
+export async function executeFileTool(tool: string, raw: unknown, s: CommandSettings, ctx: Ctx, o: FileToolsOptions): Promise<string | ToolResult> {
   const args = (raw ?? {}) as Record<string, unknown>;
   const a = await areaOf(s, ctx, o);
   switch (tool) {
     case READ_FILE.name:
       return readFileTool(a, args, ctx, await maskerOf(s, ctx));
     case WRITE_FILE.name:
-      return writeFileTool(a, args);
+      return writeFileTool(a, args, ctx);
     case EDIT_FILE.name:
       return editFileTool(a, args);
     case FIND_FILES.name:

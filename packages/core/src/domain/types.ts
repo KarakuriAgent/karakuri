@@ -748,7 +748,7 @@ export interface ModelReply {
 
 export type Part =
   | { type: "text"; text: string }
-  | { type: "image"; mimeType: string; data: string }
+  | { type: "image"; mimeType: string; data: string; /** 道具から参照するための ID（ToolFile）。前からある画像にはない */ id?: string }
   | { type: "thinking"; text: string }
   | { type: "toolCall"; callId: string; name: string; args: unknown }
   | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string; /** サーバーが用意した画面（モデルには渡していない） */ appId?: string; /** 部品で描く結果（モデルには渡していない） */ ui?: UiPage; /** 道具が作ったファイル（画像など）。中身は ToolFile にある */ files?: ToolFileRef[]; /** 決まりによる扱い */ approval?: ApprovalMark };
@@ -815,9 +815,16 @@ export interface ChatMessage {
   recall?: string;
 }
 
+/** 会話に送る画像。id は、道具から参照できるように保存したときに付く */
+export interface InputImage {
+  mimeType: string;
+  data: string;
+  id?: string;
+}
+
 export interface UserInput {
   text: string;
-  images?: { mimeType: string; data: string }[];
+  images?: InputImage[];
 }
 
 // ── 受信箱（Bot Chat に届いたメッセージ） ───────────────────
@@ -829,7 +836,7 @@ export interface InboxItem {
   author: MessageAuthor;
   text: string;
   /** 処理が終わったら捨てる（本体は ChatMessage 側に残る） */
-  images?: { mimeType: string; data: string }[];
+  images?: InputImage[];
   /** Bot Chat で一時的に指定したモデル設定 */
   override?: ModelOverride;
   /** 音声通話からの発言か */

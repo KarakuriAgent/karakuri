@@ -70,7 +70,7 @@
 | POST | `/v1/apps/:id/allow` | 画面が宣言した通信先を、提供元ごとに許す |
 | POST | `/v1/apps/:id/tools` | 画面からの道具の呼び出し。`{"name","args","confirmed"?}`。確認が要るものは実行せずに `{"confirm":{…}}` を返すので、ユーザーに聞いてから `confirmed` を付けて送り直す |
 | GET | `/v1/tool-outputs/:id` | 切り詰めた結果の全文（`text/plain`）。ID は `toolResult` の `fullOutputId` |
-| GET | `/v1/tool-files/:id` | 道具が作ったファイル（生成した画像など）。ID は `toolResult` の `files[].id`。PNG・JPEG・WebP・GIF はその場で見せ、ほかと `?download` 付きは保存になる |
+| GET | `/v1/tool-files/:id` | 会話のファイル（道具が作ったもの、送られた画像、道具の結果の画像）。ID は `toolResult` の `files[].id` か、送られた画像の `parts[].id`。PNG・JPEG・WebP・GIF はその場で見せ、ほかと `?download` 付きは保存になる |
 
 Bot とエージェントの `tools` は `[{"providerId":"basic","include":["current_time"]}]` の形で、省略すると今の選択を保ちます。`include` に書いた道具だけが渡ります。
 
@@ -256,7 +256,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 
 - Bot に届いたメッセージは受信箱（`inbox`）に保存してから順に実行します。ユーザーのメッセージを優先します
 - 送信時の `status` は `started`（実行を開始）/ `steering`（実行中の会話に追加。入ると `message.injected`）/ `queued`（順番待ち）のいずれかです。`steering` でも、会話に入る前に実行が終われば次の実行に回ります
-- `message_agent` は非同期です。相手の最終回答が送信元の会話に届き、送信元がもう一度動きます。やりとりできるのは同じグループで `messaging` が有効な Bot 同士だけで、互いの履歴は見えません
+- `message_agent` は非同期です。相手の最終回答が送信元の会話に届き、送信元がもう一度動きます。やりとりできるのは同じグループで `messaging` が有効な Bot 同士だけで、互いの履歴は見えません。`files` に会話の画像の ID を入れると、画像も 4 枚まで渡せます（相手のモデルが画像を読めるときだけ）。返信は文字だけです
 - 1 つのユーザーメッセージから生まれる Bot 間のメッセージは、返信も含めて 20 件までです。同じ相手への同じ依頼は断り、返信への自動返信はしません
 - サーバーの再起動で中断した実行は、やり直さずに失敗として送信元に伝えます。順番待ちのものは起動時に再開します
 - モデルに渡すのは、直近 10〜20 やりとりと中期記憶だけです。履歴は DB にすべて残ります。更新は返信の後に裏で行い、`memory.updating` / `memory.updated` / `memory.failed` を `/v1/events` に流します（設計の詳細は [docs/bot-memory.md](bot-memory.md)、画面やグループの仕様は [docs/bot-ui.md](bot-ui.md) を参照）

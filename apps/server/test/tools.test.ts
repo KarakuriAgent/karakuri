@@ -103,6 +103,18 @@ describe("ToolRunner", () => {
     expect(got).toEqual([undefined, "y.png"]);
   });
 
+  it("gives an ID to images in a result, even when they do not fit", async () => {
+    const stores = createMemoryStores();
+    const runner = new ToolRunner({ outputs: stores.toolOutputs, files: stores.toolFiles, ids: { next: (p) => `${p}_${Math.random()}` }, clock: { now: () => new Date() }, logger: silent }, 4_000);
+    const image = { type: "image" as const, mimeType: "image/png", data: Buffer.from([1, 2]).toString("base64") };
+    const r = await runner.wrap(spec(async () => ({ content: [image] }))).execute({}, ctx());
+    expect(r.content.some((c) => c.type === "image")).toBe(false);
+    const id = JSON.stringify(r.content).match(/画像の ID: (file_[\d.]+)/)![1]!;
+    expect(await stores.toolFiles.get(id)).toMatchObject({ sessionId: "s", mimeType: "image/png" });
+    const failed = await runner.wrap(spec(async () => ({ content: [{ type: "text", text: "x" }, image], isError: true }))).execute({}, ctx());
+    expect(JSON.stringify(failed.content)).not.toContain("画像の ID");
+  });
+
   it("keeps a parts result for the card only, cleaned, and never for failures", async () => {
     const { runner } = make(32_768);
     const ui = { title: "表", refreshSeconds: 10, blocks: [{ type: "stats", items: [{ label: "数", value: 3 }] }, { type: "nope" }] } as any;

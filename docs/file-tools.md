@@ -25,14 +25,15 @@ Bot が、決めたフォルダの中のファイルを読む・書く・一部�
 | 名前 | 引数 | 使う前の扱いの既定 |
 |---|---|---|
 | `read_file` | `path`、`offset?`（行）、`limit?`（行数。既定 2000） | 許可 |
-| `write_file` | `path`、`content` | 自動 |
+| `write_file` | `path`、`content` か `file_id` | 自動 |
 | `edit_file` | `path`、`old_text`、`new_text`、`replace_all?` | 自動 |
 | `find_files` | `pattern?`（glob）、`path?` | 許可 |
 | `search_files` | `query`、`path?`、`glob?`、`ignore_case?` | 許可 |
 
 - `path` は作業フォルダからの相対か絶対パス。結果のパスは、作業フォルダの中なら相対で返す
 - `read_file` は各行の頭に行番号とタブを付ける。長い行は 2000 文字で切る。`maxResultTokens` に収まるところで止め、続きの `offset` を伝える。10 MB を超えるもの、テキストでないもの（先頭 8000 バイトに NUL がある）は読まない
-- `write_file` はフォルダがなければ作る。中身は 500 万文字まで
+- `read_file` で画像（PNG・JPEG・WebP・GIF。中身で見分ける）を開くと、画像として返し、ID を付ける。その ID は `generate_image` の `references` などに渡せる。3.5 MB まで
+- `write_file` はフォルダがなければ作る。中身は 500 万文字まで。`file_id` を渡すと、会話にあるファイル（送られた画像、作った画像など）をそのまま保存する
 - `edit_file` は `old_text` が 1 か所だけに当てはまるときに置き換える。複数なら `replace_all` が要る
 - `find_files` の `pattern` は、`/` がなければ名前だけと比べる（`*.md`）。あればフォルダからの相対パスと比べる（`src/**/*.ts`）。500 件まで
 - `search_files` は 2 MB 以下のテキストのファイルだけを見る。200 行まで

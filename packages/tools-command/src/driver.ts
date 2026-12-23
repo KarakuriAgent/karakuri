@@ -182,7 +182,10 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
         if (tool === STOP.name) await jobs.stop(ctx.agentId, jobId);
         return reply(readJob(jobs.get(ctx.agentId, jobId), Math.max(200, (ctx.maxResultTokens ?? DEFAULT_RESULT_TOKENS) - FRAME_TOKENS)));
       }
-      if (FILE_TOOL_NAMES.includes(tool)) return reply(await executeFileTool(tool, raw, asSettings(ctx.settings), ctx, { protectedPaths: protectedNow() }));
+      if (FILE_TOOL_NAMES.includes(tool)) {
+        const r = await executeFileTool(tool, raw, asSettings(ctx.settings), ctx, { protectedPaths: protectedNow() });
+        return typeof r === "string" ? reply(r) : r;
+      }
       if (tool !== RUN.name) throw invalid(`'${tool}' という道具はありません`);
       const settings = asSettings(ctx.settings);
       const args = parseRun(raw, settings, ctx.skills?.readPaths ?? []);

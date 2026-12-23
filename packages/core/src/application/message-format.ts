@@ -38,7 +38,7 @@ export function voiceGuideText(kind: VoiceGuideKind): string {
 }
 
 /** ブロックとして使うタグ名。本文に現れたら無害化する */
-const BLOCK_TAGS = ["message", "recall", "voice-guide"];
+const BLOCK_TAGS = ["message", "recall", "voice-guide", "attachment"];
 const BLOCK_TAG_RE = new RegExp(`<(?=\\s*/?\\s*(?:${BLOCK_TAGS.join("|")})(?![\\w-]))`, "gi");
 
 const escapeBody = (s: string) => s.replace(BLOCK_TAG_RE, "&lt;");
@@ -70,8 +70,11 @@ export function formatTimestamp(iso: string, timezone: string): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}${offset}（${weekday(Number(p.year), Number(p.month), Number(p.day))}）`;
 }
 
+/** 道具から参照できる画像の ID */
+export const attachmentIds = (images: { id?: string }[] | undefined): string[] => (images ?? []).flatMap((i) => (i.id ? [i.id] : []));
+
 /** 値のない属性は書かない（後から属性を足しても、過去のメッセージの文字列を変えないため） */
-export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string; recall?: string; voice?: boolean; voiceGuide?: VoiceGuideKind }, timezone: string): string {
+export function renderMessage(m: { text: string; author?: MessageAuthor; receivedAt: string; recall?: string; voice?: boolean; voiceGuide?: VoiceGuideKind; attachments?: string[] }, timezone: string): string {
   const a = m.author?.type === "agent" ? m.author : undefined;
   const e = m.author?.type === "event" ? m.author : undefined;
   const ch = m.author?.type === "channel" ? m.author : undefined;
@@ -84,7 +87,9 @@ export function renderMessage(m: { text: string; author?: MessageAuthor; receive
     ["at", formatTimestamp(m.receivedAt, timezone)],
   ];
   const head = attrs.flatMap(([k, v]) => (v === undefined ? [] : [`${k}="${escapeAttr(v)}"`])).join(" ");
-  const message = `<message ${head}>\n${escapeBody(m.text)}\n</message>`;
+  // 画像の ID は、画像と同じ順に後ろへ並べる。道具に渡すときに使う
+  const attachments = (m.attachments ?? []).map((id) => `\n<attachment id="${escapeAttr(id)}" />`).join("");
+  const message = `<message ${head}>\n${escapeBody(m.text)}\n</message>${attachments}`;
   // 添えた記録は、メッセージの前に置く。記録の中からメッセージや記録を装えないよう、本文と同じく無害化する
   const withRecall = m.recall ? `<recall>\n${escapeBody(m.recall)}\n</recall>\n${message}` : message;
   // 音声通話の決まりは、さらにその前に置く（中身はこちらで書いた固定の文）
@@ -98,6 +103,7 @@ export function renderMessage(m: { text: string; author?: MessageAuthor; receive
 export function forModel(m: ChatMessage, timezone: string, withRecall = true): ChatMessage {
   if (m.role !== "user" || m.meta.compacted) return m;
   const recall = withRecall ? m.recall : undefined;
+  const attachments = attachmentIds(m.parts.filter((p) => p.type === "image"));
   return {
     ...m,
     parts: m.parts.map((p) =>
@@ -112,6 +118,7 @@ export function forModel(m: ChatMessage, timezone: string, withRecall = true): C
                 ...(recall ? { recall } : {}),
                 ...(m.meta.voice ? { voice: true } : {}),
                 ...(m.meta.voiceGuide ? { voiceGuide: m.meta.voiceGuide } : {}),
+                attachments,
               },
               timezone,
             ),

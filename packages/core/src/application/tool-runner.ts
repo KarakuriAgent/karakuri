@@ -102,7 +102,7 @@ export class ToolRunner {
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
-        return this.limit(await this.show(spec, this.parts(await this.keep(result, ctx), ctx), ctx), ctx);
+        return this.limit(await this.show(spec, this.parts(await this.keep(await this.label(result, ctx), ctx), ctx), ctx), ctx);
       },
     };
   }
@@ -115,6 +115,25 @@ export class ToolRunner {
       const f = await repo.get(id);
       return f && f.sessionId === sessionId ? f : undefined;
     };
+  }
+
+  /** 結果の画像を保存し、ほかの道具に渡せるように ID を伝える。長さの上限で省かれた画像も、ID で使える */
+  private async label(r: ToolResult, ctx: ToolContext): Promise<ToolResult> {
+    if (!this.d.files || r.isError) return r;
+    const saved: string[] = [];
+    for (const c of r.content) {
+      if (c.type !== "image" || saved.length >= MAX_FILES) continue;
+      try {
+        const data = Buffer.from(c.data, "base64");
+        if (data.byteLength > MAX_FILE_BYTES) continue;
+        const id = this.d.ids.next("file");
+        await this.d.files.save({ id, sessionId: ctx.sessionId, name: id, mimeType: c.mimeType, data, createdAt: this.d.clock.now().toISOString() });
+        saved.push(id);
+      } catch (e) {
+        this.d.logger.warn("tool image not saved", { callId: ctx.callId, error: String(e) });
+      }
+    }
+    return saved.length ? { ...r, content: [...r.content, { type: "text", text: `[画像の ID: ${saved.join("、")}]` }] } : r;
   }
 
   /** 作ったファイルを保存し、モデルには ID だけを伝える。残せなくても、結果は渡す */
