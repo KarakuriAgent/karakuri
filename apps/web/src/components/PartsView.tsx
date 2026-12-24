@@ -55,10 +55,11 @@ export function PartsBlocks({ page }: { page: UiPage }) {
 }
 
 /** 発言に添えたカード。答えを待っている間は、枠の色を変える */
-export function MessageCardView({ messageId, card }: { messageId: string; card: MessageCard }) {
+/** bare なら、外枠を付けない（システムのお知らせ） */
+export function MessageCardView({ messageId, card, bare }: { messageId: string; card: MessageCard; bare?: boolean }) {
   const { act, busy } = useCard(messageId);
   return (
-    <div className={cx("mt-2 w-fit max-w-full min-w-0 space-y-3 rounded-xl border p-3.5 sm:max-w-[85%]", card.waiting ? "border-amber-400 dark:border-amber-600" : "border-zinc-200 dark:border-zinc-800")}>
+    <div className={cx("w-fit max-w-full min-w-0 space-y-3 sm:max-w-[85%]", bare ? "px-4 py-1" : cx("mt-2 rounded-xl border p-3.5", card.waiting ? "border-amber-400 dark:border-amber-600" : "border-zinc-200 dark:border-zinc-800"))}>
       {card.title && <h3 className="text-sm font-semibold">{card.title}</h3>}
       <Blocks blocks={card.blocks} act={act} busy={busy} />
     </div>

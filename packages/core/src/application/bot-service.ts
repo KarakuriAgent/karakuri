@@ -399,7 +399,9 @@ export class BotService {
       const m = await this.posted(botId, pluginId, messageId);
       if (!m) return false;
       const { card: old, ...meta } = m.meta;
-      const card = patch.card === undefined ? old : (patch.card ?? undefined);
+      let card = patch.card === undefined ? old : (patch.card ?? undefined);
+      // お知らせは、返事待ちの印を出さない
+      if (card?.waiting && (meta.notice || patch.notice)) card = { ...card, waiting: undefined };
       await this.saveCard(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}), ...(patch.notice ? { notice: true as const } : {}) } });
       return true;
     });

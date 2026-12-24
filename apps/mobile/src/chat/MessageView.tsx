@@ -125,9 +125,10 @@ function CallMarker({ m }: { m: ChatMessage }) {
   );
 }
 
-/** プラグインが出した、システムのお知らせ */
+/** プラグインが出した、システムのお知らせ。カードがあれば、文字の代わりに出す */
 function NoticeMessage({ m }: { m: ChatMessage }) {
   const l = useLook();
+  if (m.meta.card) return <MessageCardView messageId={m.id} card={m.meta.card} bare />;
   return (
     <Text style={[s.notice, { color: l.faint }]}>{textOfParts(m.parts)}</Text>
   );

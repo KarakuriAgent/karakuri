@@ -607,8 +607,14 @@ describe("plugins server integration", () => {
     const state = async () => (await call("GET", "/v1/bots/alice")).json.state;
     const last = async () => (await call("GET", "/v1/bots/alice/chat/messages")).json.messages.at(-1);
     const post = (o: object = {}) => bots.post({ botId: "alice", sourceName: "外", text: "目標が更新されました", notice: true, ...o });
-    await expect(post({ card: { blocks: [{ type: "text", text: "x" }] } })).rejects.toThrow(/notice/);
-    for (let i = 0; i < 60; i++) expect(await post()).toMatchObject({ accepted: true });
+    // 見た目は、発言のカードと同じ部品で変えられる
+    const styled = { blocks: [{ type: "part" as const, name: "hello", data: { name: "花音" }, fallback: "x" }] };
+    await expect(post({ card: { ...styled, waiting: true } })).rejects.toThrow(/notice/);
+    const s = (await post({ card: styled })) as { messageId: string };
+    expect((await last()).meta).toEqual({ notice: true, card: { blocks: [{ type: "text", text: "やあ、花音" }] } });
+    await bots.update({ botId: "alice", messageId: s.messageId, card: { ...styled, waiting: true } });
+    expect((await state()).asking).toBeUndefined();
+    for (let i = 0; i < 59; i++) expect(await post()).toMatchObject({ accepted: true });
     expect(await post()).toEqual({ accepted: false, reason: "rate_limited" });
     expect((await last()).meta).toEqual({ notice: true });
     expect((await state()).unread).toBe(false);

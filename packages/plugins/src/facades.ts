@@ -354,7 +354,7 @@ export function createPluginBotsFacade(
       requireCap(pluginId, granted, "bots:post");
       if (!allowedBots || !allowedBots.has(input.botId)) return { accepted: false, reason: "not_allowed" };
       const text = postText(input.text);
-      if (input.notice && input.card) throw invalid("notice に card は付けられません");
+      if (input.notice && input.card?.waiting) throw invalid("notice の card に waiting は付けられません");
       const history = input.notice ? noticeHistory : postHistory;
       const card = input.card ? await toCard(input.card) : undefined;
       const r = rt();

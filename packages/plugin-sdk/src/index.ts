@@ -223,7 +223,7 @@ export interface PluginPostInput {
   dedupeKey?: string;
   /** 発言の下に出すカード。"ui" も要る。text は通知・検索・モデル用に、カードがなくても分かる文にする */
   card?: PluginCard;
-  /** システムのお知らせとして、小さく出す。新着と通知の対象にせず、モデルにも渡さない。card とは一緒に使えない */
+  /** システムのお知らせとして、小さく出す。新着と通知の対象にせず、モデルにも渡さない。card を付けると、text の代わりにその部品を枠なしで出す（waiting は使えない） */
   notice?: true;
 }
 

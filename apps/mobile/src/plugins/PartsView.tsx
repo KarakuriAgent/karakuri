@@ -71,11 +71,12 @@ export function PartsBlocks({ page }: { page: UiPage }) {
 }
 
 /** 発言に添えたカード。答えを待っている間は、枠の色を変える */
-export function MessageCardView({ messageId, card }: { messageId: string; card: MessageCard }) {
+/** bare なら、外枠を付けない（システムのお知らせ） */
+export function MessageCardView({ messageId, card, bare }: { messageId: string; card: MessageCard; bare?: boolean }) {
   const t = useTheme();
   const { act, busy } = useCard(messageId);
   return (
-    <View style={{ marginTop: 8, gap: 12, padding: 14, borderWidth: 1, borderRadius: 12, borderColor: card.waiting ? "#f59e0b" : t.cardBorder }}>
+    <View style={bare ? { gap: 12, paddingHorizontal: 16, paddingVertical: 4 } : { marginTop: 8, gap: 12, padding: 14, borderWidth: 1, borderRadius: 12, borderColor: card.waiting ? "#f59e0b" : t.cardBorder }}>
       {card.title ? <Text style={[s.small, { color: t.text }]}>{card.title}</Text> : null}
       <Blocks blocks={card.blocks} act={act} busy={busy} />
     </View>

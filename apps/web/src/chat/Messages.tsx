@@ -157,8 +157,9 @@ export function LiveVoiceTranscript({ text }: { text: string }) {
   );
 }
 
-/** プラグインが出した、システムのお知らせ */
+/** プラグインが出した、システムのお知らせ。カードがあれば、文字の代わりに出す */
 function NoticeMessage({ m }: { m: ChatMessage }) {
+  if (m.meta.card) return <MessageCardView messageId={m.id} card={m.meta.card} bare />;
   return (
     <div className="max-w-[92%] px-4 py-1 text-[11px] leading-4 whitespace-pre-wrap text-zinc-400 [overflow-wrap:anywhere] sm:max-w-[85%] dark:text-zinc-500">{textOf(m.parts)}</div>
   );
