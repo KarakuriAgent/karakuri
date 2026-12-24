@@ -500,7 +500,7 @@ ctx.pageChanged("status");
 | `text` | `{ text, style?: "title" \| "body" \| "muted" }` |
 | `markdown` | `{ text }`（会話と同じ描き方） |
 | `image` | `{ url, alt? }`。`https:` か `data:image/...` だけ出す |
-| `file` | `{ name, mimeType?, data }`。保存ボタン（会話のカードだけ）。`data` は base64 で 10 MB まで。本体が会話のファイルとして保存し、カードには `id` と `size` が残る |
+| `file` | `{ name, mimeType?, data }`。保存ボタン（会話のカードだけ）。`data` は base64 で、大きさの上限はない（会話と一緒に DB に入るので、その分だけ増える）。本体が会話のファイルとして保存し、カードには `id` と `size` が残る |
 | `card` | `{ title?, blocks }`。入れ子は 3 段まで |
 | `list` | `{ items: [{ title, subtitle?, badge?: { text, tone? }, action? }] }`。`action` があると押せる |
 | `table` | `{ columns, rows }`（文字列の 2 次元配列） |

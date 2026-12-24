@@ -16,8 +16,6 @@ export const PARTS_LIMITS = {
   minRefresh: 5,
   maxRefresh: 86_400,
 } as const;
-/** カードに付けるファイル 1 つの大きさ */
-export const MAX_CARD_FILE_BYTES = 10 * 1024 * 1024;
 /** 選択肢 1 つの長さ */
 export const MAX_CHOICE_CHARS = 200;
 
@@ -153,7 +151,6 @@ function block(v: unknown, depth: number, budget: Budget): UiBlock | undefined {
       const mimeType = typeof v.mimeType === "string" && /^[\w.+-]+\/[\w.+-]+$/.test(v.mimeType) ? v.mimeType.toLowerCase() : "application/octet-stream";
       if (typeof v.data === "string" && budget.files) {
         const data = Buffer.from(v.data, "base64");
-        if (data.byteLength > MAX_CARD_FILE_BYTES) throw new Error(`ファイル「${name}」が大きすぎます（10 MB まで）`);
         budget.files.push(data);
         return one({ type: "file", id: `${NEW_FILE}${budget.files.length - 1}`, name, mimeType, size: data.byteLength });
       }

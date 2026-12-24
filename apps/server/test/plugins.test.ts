@@ -643,13 +643,15 @@ describe("plugins server integration", () => {
     expect(await res.text()).toBe("echo 1");
     expect(res.headers.get("content-disposition")).toContain("attachment");
 
-    // 前のカードを渡して書き換えても、ファイルは残る。知らない ID と大きすぎるものは受け付けない
+    // 前のカードを渡して書き換えても、ファイルは残る。知らない ID は受け付けない
     const { card } = (await bots.posted("alice")).messages[0]!;
     await bots.update({ botId: "alice", messageId: r.messageId, card: card! });
     expect(await fileOf()).toEqual(saved);
     await post([{ type: "text", text: "y" }, { ...saved, id: "file_other" }]);
     expect(await fileOf()).toBeUndefined();
-    await expect(post([file({ data: Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64") })])).rejects.toThrow(/大きすぎ/);
+    // 動画のような大きいものも受け付ける
+    await post([file({ data: Buffer.alloc(24 * 1024 * 1024).toString("base64") })]);
+    expect((await fileOf()).size).toBe(24 * 1024 * 1024);
   });
 
   it("shows a card under a posted message, routes its buttons, and lets the plugin rewrite or remove it", async () => {
