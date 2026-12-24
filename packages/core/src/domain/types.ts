@@ -815,6 +815,8 @@ export interface ChatMessage {
     card?: MessageCard;
     /** プラグインが足した、システムのお知らせ。新着と通知の対象にしない（モデルや記憶には渡さない） */
     notice?: true;
+    /** プラグインが、実行の途中に足した発言。道具の呼び出しと結果の間に入りうるので、モデルや記憶には渡さない */
+    aside?: true;
     /** 古い部分を置き換えた要約（チャットの compact）。モデルに渡すときだけ作り、保存しない */
     compacted?: true;
   };
@@ -1068,8 +1070,8 @@ export const addUsage = (a: Usage, b: Usage): Usage => ({
 /** プラグインが Bot の発言として足した文。画面では Bot の発言、モデルには外から届いた文として見せる */
 export const isPosted = (m: ChatMessage) => m.role === "assistant" && m.author?.type === "event";
 
-/** 画面にだけ出すもの（通話の開始と終了、システムのお知らせ）。モデルや記憶には渡さない */
-export const isDisplayOnly = (m: ChatMessage) => !!m.meta.call || !!m.meta.notice;
+/** 画面にだけ出すもの（通話の開始と終了、システムのお知らせ、実行を待たずに足した発言）。モデルや記憶には渡さない */
+export const isDisplayOnly = (m: ChatMessage) => !!m.meta.call || !!m.meta.notice || !!m.meta.aside;
 
 export const isTerminalEvent = (e: RunEvent) => e.type === "run.completed" || e.type === "run.failed";
 

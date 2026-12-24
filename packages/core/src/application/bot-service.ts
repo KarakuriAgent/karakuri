@@ -357,26 +357,27 @@ export class BotService {
   /**
    * プラグインが、Bot の発言を会話に足す。モデルは動かさない。
    * 実行中は、道具の呼び出しと結果の間に入らないよう、終わるのを待つ。
-   * notice はシステムのお知らせ。新着にも通知にもせず、モデルにも渡さない
+   * notice はシステムのお知らせ。新着にも通知にもせず、モデルにも渡さない。
+   * now は待たずに足す発言。notice と now はモデルに渡さないので、途中に入ってもよい
    */
-  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string, card?: MessageCard, notice = false, files: Uint8Array[] = []): Promise<string> {
+  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string, card?: MessageCard, notice = false, files: Uint8Array[] = [], now = false): Promise<string> {
     for (;;) {
       const r = await this.lock.run(botId, async (): Promise<{ wait: Promise<void> } | { id: string }> => {
         if (this.stopping) throw busy("サーバーを止めているところです");
         const chat = await this.ensureChat(botId);
         const active = this.active.get(botId);
-        if (active) return { wait: active.settled ?? Promise.resolve() };
+        if (active && !notice && !now) return { wait: active.settled ?? Promise.resolve() };
         if (!notice) this.cancelMaintenance(botId);
         if (card) card = await this.keepCardFiles(chat.id, card, files);
-        const now = this.now();
-        const message: ChatMessage = { id: this.d.ids.next("msg"), sessionId: chat.id, role: "assistant", author, parts: [{ type: "text", text }], meta: { ...(card ? { card } : {}), ...(notice ? { notice: true as const } : {}) }, createdAt: now };
+        const at = this.now();
+        const message: ChatMessage = { id: this.d.ids.next("msg"), sessionId: chat.id, role: "assistant", author, parts: [{ type: "text", text }], meta: { ...(card ? { card } : {}), ...(notice ? { notice: true as const } : now ? { aside: true as const } : {}) }, createdAt: at };
         await this.d.stores.messages.append([message]);
         if (notice) {
           this.d.hub.publish({ agentId: botId, event: { type: "message.posted", sessionId: chat.id, message } });
           return { id: message.id };
         }
         await this.setWaiting(chat.id, message.id, !!card?.waiting);
-        await this.d.stores.sessions.patch(chat.id, { lastRun: { status: "completed", endedAt: now }, updatedAt: now });
+        await this.d.stores.sessions.patch(chat.id, { lastRun: { status: "completed", endedAt: at }, updatedAt: at });
         this.d.hub.publish({ agentId: botId, event: { type: "message.posted", sessionId: chat.id, message } });
         this.d.notifications?.finished({ id: message.id, sessionId: chat.id, text });
         this.publishState(botId);

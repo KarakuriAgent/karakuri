@@ -631,6 +631,30 @@ describe("plugins server integration", () => {
     expect(JSON.stringify(lastModelCtx.messages)).not.toMatch(/目標が更新|短い知らせ/);
   });
 
+  it("posts notices and urgent cards while the bot is still running, and keeps them from the model", async () => {
+    const { bots } = runtimeRef!;
+    let finish = () => {};
+    const held = new Promise<void>((ok) => (finish = ok));
+    modelReply = (async () => (await held, fauxAssistantMessage("済みました"))) as never;
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "お願い" });
+    await vi.waitFor(async () => expect((await call("GET", "/v1/bots/alice")).json.state.running).toBe(true));
+    const post = (o: object) => bots.post({ botId: "alice", sourceName: "外", text: "x", ...o });
+    const later = post({ text: "後の発言" });
+    await post({ text: "お知らせ", notice: true });
+    await post({ text: "確認が要ります", now: true, card: { waiting: true, blocks: [{ type: "text", text: "許可？" }] } });
+    const texts = async () => (await call("GET", "/v1/bots/alice/chat/messages")).json.messages.map((m: any) => m.parts[0].text);
+    expect(await texts()).toEqual(["お願い", "お知らせ", "確認が要ります"]);
+    expect((await call("GET", "/v1/bots/alice")).json.state).toMatchObject({ running: true, asking: true });
+    finish();
+    await later;
+    expect(await texts()).toEqual(["お願い", "お知らせ", "確認が要ります", "済みました", "後の発言"]);
+    modelReply = () => fauxAssistantMessage("了解");
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "ねえ" });
+    await vi.waitFor(async () => expect((await texts()).at(-1)).toBe("了解"));
+    expect(JSON.stringify(lastModelCtx.messages)).toContain("後の発言");
+    expect(JSON.stringify(lastModelCtx.messages)).not.toMatch(/お知らせ|確認が要ります/);
+  });
+
   it("keeps files attached to a card and lets the user download them", async () => {
     const { bots } = runtimeRef!;
     const fileOf = async () => (await call("GET", "/v1/bots/alice/chat/messages")).json.messages.at(-1).meta.card.blocks.find((b: any) => b.type === "file");

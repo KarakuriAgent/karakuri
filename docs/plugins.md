@@ -294,12 +294,12 @@ interface PluginMessage {
 外のアシスタントを Bot として見せるプラグインが、相手から自発的に届いた文を、その Bot の発言として出すための口。
 
 ```ts
-rt.bots.post({ botId, sourceName, text, dedupeKey?, card?, notice? }): Promise<{ accepted: true; messageId } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" }>
+rt.bots.post({ botId, sourceName, text, dedupeKey?, card?, notice?, now? }): Promise<{ accepted: true; messageId } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" }>
 ```
 
 - **モデルは動かさない。** Bot に考えさせて伝えさせるときは `deliverEvent` を使う
 - 画面では Bot の発言として出し、新着の印と通知も普段の返信と同じ。モデルには、Bot 自身の発言ではなく外から届いた文（`from="event"` と外部文章の囲み）として渡し、記憶の根拠にもしない
-- Bot が実行中なら、終わるのを待ってから足す（道具の呼び出しと結果の間に入れないため）
+- Bot が実行中なら、終わるのを待ってから足す（道具の呼び出しと結果の間に入れないため）。`now: true` を付けると待たずに出す。外の確認の答えを実行が待っているときなど、待つと出せないものに使う。新着の印と通知は付くが、モデルと記憶には渡さない。`notice` は、もともとモデルに渡さないので、いつも待たずに出す
 - `text` は 32,000 字まで。1 プラグイン × 1 Bot あたり 1 時間に 60 回まで
 - `card` を付けると、発言の下に部品のカードを出す（9 章の「会話のカード」）
 - `notice: true` を付けると、発言ではなく**システムのお知らせ**として、会話に薄く小さな文字で出す。新着の印も通知も付けず、モデルと記憶にも渡さない。知っておけば足りる出来事に使う。見た目を変えたいときは `card` を付けると、`text` の代わりにその部品を出す（登録した部品も使える。外枠は付かないので、要るなら部品 `card` で囲む。`waiting` は使えない）。回数は発言とは別に 1 時間 60 回まで
