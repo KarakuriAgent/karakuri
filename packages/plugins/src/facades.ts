@@ -4,6 +4,7 @@ import {
   externalText,
   invalid,
   isOutsider,
+  isDisplayOnly,
   isPosted,
   KarakuriError,
   KeyedLock,
@@ -214,6 +215,8 @@ export function createPluginBotsFacade(
   const rateHistory = new Map<string, number[]>();
   /** post の分。同じ形 */
   const postHistory = new Map<string, number[]>();
+  /** お知らせの分。発言を止めないよう、別に数える */
+  const noticeHistory = new Map<string, number[]>();
 
   const rt = () => {
     const r = getRuntime();
@@ -260,6 +263,7 @@ export function createPluginBotsFacade(
       const patch = {
         ...(input.text !== undefined ? { text: postText(input.text) } : {}),
         ...(input.card !== undefined ? { card: input.card && (await toCard(input.card)) } : {}),
+        ...(input.notice ? { notice: true as const } : {}),
       };
       return rt().bots.updatePosted(input.botId, pluginId, input.messageId, patch);
     },
@@ -350,15 +354,17 @@ export function createPluginBotsFacade(
       requireCap(pluginId, granted, "bots:post");
       if (!allowedBots || !allowedBots.has(input.botId)) return { accepted: false, reason: "not_allowed" };
       const text = postText(input.text);
+      if (input.notice && input.card) throw invalid("notice に card は付けられません");
+      const history = input.notice ? noticeHistory : postHistory;
       const card = input.card ? await toCard(input.card) : undefined;
       const r = rt();
       const nowMs = r.clock.now().getTime();
-      const recent = (postHistory.get(input.botId) ?? []).filter((t) => nowMs - t < EVENT_RATE_WINDOW_MS);
-      postHistory.set(input.botId, recent);
+      const recent = (history.get(input.botId) ?? []).filter((t) => nowMs - t < EVENT_RATE_WINDOW_MS);
+      history.set(input.botId, recent);
       if (recent.length >= MAX_POSTS_PER_HOUR) return { accepted: false, reason: "rate_limited" };
       if (!(await checkDedupe(r, input.botId, input.dedupeKey))) return { accepted: false, reason: "duplicate" };
       recent.push(nowMs);
-      const messageId = await releasing(r, input.botId, input.dedupeKey, () => r.bots.postMessage(input.botId, { type: "event", pluginId, name: input.sourceName }, text, card));
+      const messageId = await releasing(r, input.botId, input.dedupeKey, () => r.bots.postMessage(input.botId, { type: "event", pluginId, name: input.sourceName }, text, card, input.notice));
       return { accepted: true, messageId };
     },
 
@@ -395,9 +401,9 @@ export function createPluginBotsFacade(
   };
 }
 
-/** プラグインに見せる形にする。道具の結果・通話の記録・中身のないものは返さない */
+/** プラグインに見せる形にする。道具の結果・画面にだけ出すもの・中身のないものは返さない */
 function toPluginMessage(m: ChatMessage): PluginMessage | undefined {
-  if (m.role === "tool" || m.meta.call) return undefined;
+  if (m.role === "tool" || isDisplayOnly(m)) return undefined;
   const text = m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
   const tools = m.parts.flatMap((p) => (p.type === "toolCall" ? [p.name] : []));
   const hasImages = m.parts.some((p) => p.type === "image");

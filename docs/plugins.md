@@ -294,7 +294,7 @@ interface PluginMessage {
 外のアシスタントを Bot として見せるプラグインが、相手から自発的に届いた文を、その Bot の発言として出すための口。
 
 ```ts
-rt.bots.post({ botId, sourceName, text, dedupeKey?, card? }): Promise<{ accepted: true; messageId } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" }>
+rt.bots.post({ botId, sourceName, text, dedupeKey?, card?, notice? }): Promise<{ accepted: true; messageId } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" }>
 ```
 
 - **モデルは動かさない。** Bot に考えさせて伝えさせるときは `deliverEvent` を使う
@@ -302,11 +302,12 @@ rt.bots.post({ botId, sourceName, text, dedupeKey?, card? }): Promise<{ accepted
 - Bot が実行中なら、終わるのを待ってから足す（道具の呼び出しと結果の間に入れないため）
 - `text` は 32,000 字まで。1 プラグイン × 1 Bot あたり 1 時間に 60 回まで
 - `card` を付けると、発言の下に部品のカードを出す（9 章の「会話のカード」）
+- `notice: true` を付けると、発言ではなく**システムのお知らせ**として、会話の中央に小さく出す。新着の印も通知も付けず、モデルと記憶にも渡さない。知っておけば足りる出来事に使う。`card` とは一緒に使えず、回数は発言とは別に 1 時間 60 回まで
 
 足した発言は、後から直せる。どれも、そのプラグインが足した、今の会話の発言だけが対象。
 
 ```ts
-rt.bots.update({ botId, messageId, text?, card? }): Promise<boolean>   // card: null でカードを外す。並びは変わらない
+rt.bots.update({ botId, messageId, text?, card?, notice? }): Promise<boolean>   // card: null でカードを外す。notice: true でお知らせに変える。並びは変わらない
 rt.bots.remove(botId, messageId): Promise<boolean>
 rt.bots.posted(botId, before?): Promise<{ messages: { id; text; at; card? }[]; next? }>   // 新しい順
 ```

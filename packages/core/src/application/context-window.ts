@@ -1,5 +1,5 @@
 // モデルに渡す会話の範囲を決める（純粋関数のみ）
-import { isPosted, type ChatMessage, type ModelConfig, type Part, type ProviderConfig, type Session } from "../domain/types.js";
+import { isDisplayOnly, isPosted, type ChatMessage, type ModelConfig, type Part, type ProviderConfig, type Session } from "../domain/types.js";
 import type { ResolvedAgentSpec } from "../ports/index.js";
 import { isLoopback } from "../util/loopback.js";
 import { summaryMessageText } from "./chat-compaction.js";
@@ -59,19 +59,18 @@ const messageTokens = (m: ChatMessage) => m.parts.reduce((n, p) => n + partToken
 const sum = (ms: ChatMessage[]) => ms.reduce((n, m) => n + messageTokens(m), 0);
 
 /**
- * 切り詰めた後の会話。先頭のメッセージが見つからなければ全部を返す（通話開始・終了の表示用レコードはモデルに渡さない）。
+ * 切り詰めた後の会話。先頭のメッセージが見つからなければ全部を返す（画面にだけ出すものはモデルに渡さない）。
  * 要約があれば（チャットの compact）、先頭より前の代わりに要約を 1 件目に置く
  */
 export function visibleHistory(history: ChatMessage[], context: Session["context"]): ChatMessage[] {
-  const clean = history.filter((m) => !m.meta.call);
-  if (!context) return clean;
-  const i = clean.findIndex((m) => m.id === context.startMessageId);
-  if (i < 0) return clean;
-  const rest = clean.slice(i);
+  // 先頭のメッセージが後からお知らせに変わっても見失わないよう、除く前の並びで探す
+  const i = context ? history.findIndex((m) => m.id === context.startMessageId) : -1;
+  const rest = history.slice(Math.max(i, 0)).filter((m) => !isDisplayOnly(m));
+  if (!context || i < 0) return rest;
   if (context.summary === undefined) return rest;
   const summary: ChatMessage = {
     id: "",
-    sessionId: clean[i]!.sessionId,
+    sessionId: history[i]!.sessionId,
     role: "user",
     parts: [{ type: "text", text: summaryMessageText(context.summary) }],
     meta: { compacted: true },

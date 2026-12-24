@@ -125,6 +125,18 @@ function CallMarker({ m }: { m: ChatMessage }) {
   );
 }
 
+/** プラグインが出した、システムのお知らせ */
+function NoticeMessage({ m }: { m: ChatMessage }) {
+  const l = useLook();
+  return (
+    <View style={s.center}>
+      <View style={[s.notice, { borderColor: l.line, backgroundColor: l.marker }]}>
+        <Text style={{ fontSize: 12, lineHeight: 20, color: l.sub }}>{textOfParts(m.parts)}</Text>
+      </View>
+    </View>
+  );
+}
+
 function ToolCalls({ calls }: { calls: ToolCallView[] }) {
   return calls.map((c) =>
     c.name !== "message_agent" ? (
@@ -252,6 +264,7 @@ export function LiveVoiceTranscript({ text, accent }: { text: string; accent: st
 
 export const MessageView = memo(function MessageView({ message: m, calls, accent }: { message: ChatMessage; calls?: ToolCallView[]; accent: string }) {
   if (m.meta.call) return <CallMarker m={m} />;
+  if (m.meta.notice) return <NoticeMessage m={m} />;
   if (m.role === "user" && m.author?.type === "event") return <AgentCard title={eventMessageTitle(m.author)} text={textOfParts(m.parts)} />;
   if (m.role === "user" && m.author?.type === "agent") return <AgentMessage author={m.author} text={textOfParts(m.parts)} />;
   if (m.role === "user") return <UserMessage m={m} accent={accent} />;
@@ -314,6 +327,7 @@ export function CompactingNote() {
 const s = StyleSheet.create({
   center: { alignItems: "center", paddingVertical: 6 },
   marker: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 4 },
+  notice: { maxWidth: "85%", borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 4 },
   thinkingButton: { flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 4 },
   thinking: { marginTop: 4, borderLeftWidth: 2, paddingLeft: 12, fontSize: 13, lineHeight: 24 },
   // max-w-[85%] rounded-3xl border border-dashed px-4 py-3 my-2

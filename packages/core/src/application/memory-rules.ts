@@ -1,5 +1,5 @@
 // 中期記憶（今やっていること）の見せ方・更新の指示・変更案の検査（純粋関数のみ）
-import type { ChatMessage, MemoryItem, MemoryOp, RejectedMemoryOp } from "../domain/types.js";
+import { isDisplayOnly, type ChatMessage, type MemoryItem, type MemoryOp, type RejectedMemoryOp } from "../domain/types.js";
 import { estimateTokens } from "./context-window.js";
 import { normalizeDue, renderDue, resolveRelativeDates } from "./memory-dates.js";
 
@@ -95,7 +95,7 @@ export function applyOps(p: {
   timezone: string;
   nextId: () => string;
 }): ApplyResult {
-  const sources = p.history.filter((m) => m.role !== "tool" && !m.meta.call).map(toSource).reverse(); // 新しい発言を優先
+  const sources = p.history.filter((m) => m.role !== "tool" && !isDisplayOnly(m)).map(toSource).reverse(); // 新しい発言を優先
   const tombstones = new Set(p.deletedByUser.map((i) => normalize(i.quote)).filter(Boolean));
   const items = new Map(p.active.map((i) => [i.id, i]));
   const byAlias = new Map(p.active.map((i, n) => [`m${n + 1}`, i.id]));

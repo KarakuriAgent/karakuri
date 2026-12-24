@@ -602,6 +602,29 @@ describe("plugins server integration", () => {
     expect(await post()).toEqual({ accepted: false, reason: "rate_limited" });
   });
 
+  it("posts a notice that is neither unread nor shown to the model", async () => {
+    const { bots } = runtimeRef!;
+    const state = async () => (await call("GET", "/v1/bots/alice")).json.state;
+    const last = async () => (await call("GET", "/v1/bots/alice/chat/messages")).json.messages.at(-1);
+    const post = (o: object = {}) => bots.post({ botId: "alice", sourceName: "外", text: "目標が更新されました", notice: true, ...o });
+    await expect(post({ card: { blocks: [{ type: "text", text: "x" }] } })).rejects.toThrow(/notice/);
+    for (let i = 0; i < 60; i++) expect(await post()).toMatchObject({ accepted: true });
+    expect(await post()).toEqual({ accepted: false, reason: "rate_limited" });
+    expect((await last()).meta).toEqual({ notice: true });
+    expect((await state()).unread).toBe(false);
+    expect((await bots.history("alice")).messages).toEqual([]);
+
+    // 発言の回数は減らない。後からお知らせに変えられる
+    const r = await bots.post({ botId: "alice", sourceName: "外", text: "生のデータ" });
+    expect((await state()).unread).toBe(true);
+    expect(await bots.update({ botId: "alice", messageId: (r as { messageId: string }).messageId, text: "短い知らせ", notice: true })).toBe(true);
+    expect(await last()).toMatchObject({ parts: [{ text: "短い知らせ" }], meta: { notice: true } });
+    modelReply = () => fauxAssistantMessage("了解");
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "ねえ" });
+    await vi.waitFor(async () => expect((await bots.history("alice")).messages.at(-1)?.text).toBe("了解"));
+    expect(JSON.stringify(lastModelCtx.messages)).not.toMatch(/目標が更新|短い知らせ/);
+  });
+
   it("shows a card under a posted message, routes its buttons, and lets the plugin rewrite or remove it", async () => {
     cardActions = [];
     const { bots } = runtimeRef!;

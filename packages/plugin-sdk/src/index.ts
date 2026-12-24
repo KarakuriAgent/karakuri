@@ -223,6 +223,8 @@ export interface PluginPostInput {
   dedupeKey?: string;
   /** 発言の下に出すカード。"ui" も要る。text は通知・検索・モデル用に、カードがなくても分かる文にする */
   card?: PluginCard;
+  /** システムのお知らせとして、小さく出す。新着と通知の対象にせず、モデルにも渡さない。card とは一緒に使えない */
+  notice?: true;
 }
 
 /** 登録した部品を使う部品。name は "<プラグイン ID>/<部品>"。自分のものは部品の名前だけでよい。使えないときは fallback を出す */
@@ -258,6 +260,8 @@ export interface PluginPostUpdate {
   text?: string;
   /** null ならカードを外す */
   card?: PluginCard | null;
+  /** システムのお知らせに変える */
+  notice?: true;
 }
 
 export type PluginPostResult = { accepted: true; messageId: string } | { accepted: false; reason: "duplicate" | "not_allowed" | "rate_limited" };

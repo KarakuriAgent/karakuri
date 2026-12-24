@@ -356,19 +356,24 @@ export class BotService {
 
   /**
    * プラグインが、Bot の発言を会話に足す。モデルは動かさない。
-   * 実行中は、道具の呼び出しと結果の間に入らないよう、終わるのを待つ
+   * 実行中は、道具の呼び出しと結果の間に入らないよう、終わるのを待つ。
+   * notice はシステムのお知らせ。新着にも通知にもせず、モデルにも渡さない
    */
-  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string, card?: MessageCard): Promise<string> {
+  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string, card?: MessageCard, notice = false): Promise<string> {
     for (;;) {
       const r = await this.lock.run(botId, async (): Promise<{ wait: Promise<void> } | { id: string }> => {
         if (this.stopping) throw busy("サーバーを止めているところです");
         const chat = await this.ensureChat(botId);
         const active = this.active.get(botId);
         if (active) return { wait: active.settled ?? Promise.resolve() };
-        this.cancelMaintenance(botId);
+        if (!notice) this.cancelMaintenance(botId);
         const now = this.now();
-        const message: ChatMessage = { id: this.d.ids.next("msg"), sessionId: chat.id, role: "assistant", author, parts: [{ type: "text", text }], meta: card ? { card } : {}, createdAt: now };
+        const message: ChatMessage = { id: this.d.ids.next("msg"), sessionId: chat.id, role: "assistant", author, parts: [{ type: "text", text }], meta: { ...(card ? { card } : {}), ...(notice ? { notice: true as const } : {}) }, createdAt: now };
         await this.d.stores.messages.append([message]);
+        if (notice) {
+          this.d.hub.publish({ agentId: botId, event: { type: "message.posted", sessionId: chat.id, message } });
+          return { id: message.id };
+        }
         await this.setWaiting(chat.id, message.id, !!card?.waiting);
         await this.d.stores.sessions.patch(chat.id, { lastRun: { status: "completed", endedAt: now }, updatedAt: now });
         this.d.hub.publish({ agentId: botId, event: { type: "message.posted", sessionId: chat.id, message } });
@@ -388,14 +393,14 @@ export class BotService {
     return { messages: page.messages.filter((m) => isPosted(m) && m.author?.type === "event" && m.author.pluginId === pluginId), ...(page.hasMore && page.messages[0] ? { next: page.messages[0].id } : {}) };
   }
 
-  /** プラグインが足した発言を書き換える。省いた項目は変えない。card が null ならカードを外す */
-  async updatePosted(botId: string, pluginId: string, messageId: string, patch: { text?: string; card?: MessageCard | null }): Promise<boolean> {
+  /** プラグインが足した発言を書き換える。省いた項目は変えない。card が null ならカードを外す。notice ならシステムのお知らせに変える */
+  async updatePosted(botId: string, pluginId: string, messageId: string, patch: { text?: string; card?: MessageCard | null; notice?: true }): Promise<boolean> {
     return this.lock.run(botId, async () => {
       const m = await this.posted(botId, pluginId, messageId);
       if (!m) return false;
       const { card: old, ...meta } = m.meta;
       const card = patch.card === undefined ? old : (patch.card ?? undefined);
-      await this.saveCard(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}) } });
+      await this.saveCard(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}), ...(patch.notice ? { notice: true as const } : {}) } });
       return true;
     });
   }
