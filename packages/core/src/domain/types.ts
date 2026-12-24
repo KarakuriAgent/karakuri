@@ -1143,6 +1143,8 @@ export type UiBlock =
   | { type: "markdown"; text: string }
   /** https: か data:image/ の URL だけ出す */
   | { type: "image"; url: string; alt?: string }
+  /** 保存できるファイル（会話のカードだけ）。中身は ToolFile にある */
+  | ({ type: "file"; size?: number } & ToolFileRef)
   /** 入れ子は 3 段まで */
   | { type: "card"; title?: string; blocks: UiBlock[] }
   | { type: "list"; items: { title: string; subtitle?: string; badge?: { text: string; tone?: UiTone }; action?: string }[] }

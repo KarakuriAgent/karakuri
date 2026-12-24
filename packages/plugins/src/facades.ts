@@ -242,10 +242,10 @@ export function createPluginBotsFacade(
   };
 
   const allowed = (botId: string) => !!allowedBots?.has(botId);
-  const toCard = async (card: PluginCard): Promise<MessageCard> => {
+  const toCard = async (card: PluginCard, files: Uint8Array[]): Promise<MessageCard> => {
     requireCap(pluginId, granted, "ui");
     try {
-      return sanitizeCard({ ...card, blocks: await expand(card?.blocks) });
+      return sanitizeCard({ ...card, blocks: await expand(card?.blocks) }, files);
     } catch (e) {
       throw e instanceof KarakuriError ? e : invalid(e instanceof Error ? e.message : String(e));
     }
@@ -260,12 +260,13 @@ export function createPluginBotsFacade(
     async update(input: PluginPostUpdate): Promise<boolean> {
       requireCap(pluginId, granted, "bots:post");
       if (!allowed(input.botId)) return false;
+      const files: Uint8Array[] = [];
       const patch = {
         ...(input.text !== undefined ? { text: postText(input.text) } : {}),
-        ...(input.card !== undefined ? { card: input.card && (await toCard(input.card)) } : {}),
+        ...(input.card !== undefined ? { card: input.card && (await toCard(input.card, files)) } : {}),
         ...(input.notice ? { notice: true as const } : {}),
       };
-      return rt().bots.updatePosted(input.botId, pluginId, input.messageId, patch);
+      return rt().bots.updatePosted(input.botId, pluginId, input.messageId, patch, files);
     },
 
     async remove(botId: string, messageId: string): Promise<boolean> {
@@ -356,7 +357,8 @@ export function createPluginBotsFacade(
       const text = postText(input.text);
       if (input.notice && input.card?.waiting) throw invalid("notice の card に waiting は付けられません");
       const history = input.notice ? noticeHistory : postHistory;
-      const card = input.card ? await toCard(input.card) : undefined;
+      const files: Uint8Array[] = [];
+      const card = input.card ? await toCard(input.card, files) : undefined;
       const r = rt();
       const nowMs = r.clock.now().getTime();
       const recent = (history.get(input.botId) ?? []).filter((t) => nowMs - t < EVENT_RATE_WINDOW_MS);
@@ -364,7 +366,7 @@ export function createPluginBotsFacade(
       if (recent.length >= MAX_POSTS_PER_HOUR) return { accepted: false, reason: "rate_limited" };
       if (!(await checkDedupe(r, input.botId, input.dedupeKey))) return { accepted: false, reason: "duplicate" };
       recent.push(nowMs);
-      const messageId = await releasing(r, input.botId, input.dedupeKey, () => r.bots.postMessage(input.botId, { type: "event", pluginId, name: input.sourceName }, text, card, input.notice));
+      const messageId = await releasing(r, input.botId, input.dedupeKey, () => r.bots.postMessage(input.botId, { type: "event", pluginId, name: input.sourceName }, text, card, input.notice, files));
       return { accepted: true, messageId };
     },
 

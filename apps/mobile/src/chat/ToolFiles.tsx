@@ -4,12 +4,12 @@ import { ActivityIndicator, Image, Modal as RNModal, Pressable, StyleSheet, Text
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { Download, FileIcon, X } from "lucide-react-native";
-import type { ToolCallView } from "@karakuri/client";
+import { fileSize, type ToolCallView } from "@karakuri/client";
 import { useApp } from "@karakuri/client/react";
 import { useSession } from "../session";
 import { useTheme } from "../ui/theme";
 
-type ToolFile = NonNullable<ToolCallView["files"]>[number];
+type ToolFile = NonNullable<ToolCallView["files"]>[number] & { size?: number };
 
 const IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
@@ -82,7 +82,7 @@ function ToolImage({ file: f, busy, onShare }: { file: ToolFile; busy: boolean; 
   );
 }
 
-export function ToolFiles({ files }: { files: NonNullable<ToolCallView["files"]> }) {
+export function ToolFiles({ files }: { files: ToolFile[] }) {
   const t = useTheme();
   const { busy, share } = useShare();
   return (
@@ -93,7 +93,8 @@ export function ToolFiles({ files }: { files: NonNullable<ToolCallView["files"]>
         ) : (
           <Pressable key={f.id} onPress={() => void share(f)} disabled={busy === f.id} style={({ pressed }) => [s.chip, { borderColor: t.cardBorder, backgroundColor: pressed ? t.hover : "transparent" }]}>
             {busy === f.id ? <ActivityIndicator size="small" /> : <FileIcon size={14} color={t.text} />}
-            <Text style={{ color: t.text, fontSize: 13 }}>{f.name}</Text>
+            <Text style={{ color: t.text, fontSize: 13, flexShrink: 1 }}>{f.name}</Text>
+            {f.size !== undefined ? <Text style={{ color: t.subtle, fontSize: 12 }}>{fileSize(f.size)}</Text> : null}
           </Pressable>
         ),
       )}

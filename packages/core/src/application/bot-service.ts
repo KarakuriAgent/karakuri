@@ -4,7 +4,7 @@ import { isPosted, type CardActionRequest, type MessageCard, closestThinkingLeve
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolContext, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { isLoopback } from "../util/loopback.js";
-import { cardAccepts, closeChoices } from "../util/ui-parts.js";
+import { cardAccepts, closeChoices, mapCardFiles, newFileIndex } from "../util/ui-parts.js";
 import { fitHistoryInMemory, planContext } from "./context-window.js";
 import type { EventHub } from "./event-hub.js";
 import { forModel } from "./message-format.js";
@@ -359,7 +359,7 @@ export class BotService {
    * 実行中は、道具の呼び出しと結果の間に入らないよう、終わるのを待つ。
    * notice はシステムのお知らせ。新着にも通知にもせず、モデルにも渡さない
    */
-  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string, card?: MessageCard, notice = false): Promise<string> {
+  async postMessage(botId: string, author: Extract<MessageAuthor, { type: "event" }> & { pluginId: string }, text: string, card?: MessageCard, notice = false, files: Uint8Array[] = []): Promise<string> {
     for (;;) {
       const r = await this.lock.run(botId, async (): Promise<{ wait: Promise<void> } | { id: string }> => {
         if (this.stopping) throw busy("サーバーを止めているところです");
@@ -367,6 +367,7 @@ export class BotService {
         const active = this.active.get(botId);
         if (active) return { wait: active.settled ?? Promise.resolve() };
         if (!notice) this.cancelMaintenance(botId);
+        if (card) card = await this.keepCardFiles(chat.id, card, files);
         const now = this.now();
         const message: ChatMessage = { id: this.d.ids.next("msg"), sessionId: chat.id, role: "assistant", author, parts: [{ type: "text", text }], meta: { ...(card ? { card } : {}), ...(notice ? { notice: true as const } : {}) }, createdAt: now };
         await this.d.stores.messages.append([message]);
@@ -387,6 +388,18 @@ export class BotService {
     }
   }
 
+  /** カードに付いてきたファイルを保存して、ID を入れる。ほかの会話のファイルは指せない */
+  private async keepCardFiles(sessionId: string, card: MessageCard, files: Uint8Array[]): Promise<MessageCard> {
+    const blocks = await mapCardFiles(card.blocks, async (f) => {
+      const data = files[newFileIndex(f.id) ?? -1];
+      if (!data) return (await this.d.stores.toolFiles.get(f.id))?.sessionId === sessionId ? f : undefined;
+      const id = this.d.ids.next("file");
+      await this.d.stores.toolFiles.save({ id, sessionId, name: f.name, mimeType: f.mimeType, data, createdAt: this.now() });
+      return { ...f, id };
+    });
+    return { ...card, blocks };
+  }
+
   /** プラグインが足した発言を、新しい方から見る */
   async listPosted(botId: string, pluginId: string, q: { limit: number; before?: string }): Promise<{ messages: ChatMessage[]; next?: string }> {
     const page = await this.listMessages(botId, q);
@@ -394,12 +407,12 @@ export class BotService {
   }
 
   /** プラグインが足した発言を書き換える。省いた項目は変えない。card が null ならカードを外す。notice ならシステムのお知らせに変える */
-  async updatePosted(botId: string, pluginId: string, messageId: string, patch: { text?: string; card?: MessageCard | null; notice?: true }): Promise<boolean> {
+  async updatePosted(botId: string, pluginId: string, messageId: string, patch: { text?: string; card?: MessageCard | null; notice?: true }, files: Uint8Array[] = []): Promise<boolean> {
     return this.lock.run(botId, async () => {
       const m = await this.posted(botId, pluginId, messageId);
       if (!m) return false;
       const { card: old, ...meta } = m.meta;
-      let card = patch.card === undefined ? old : (patch.card ?? undefined);
+      let card = patch.card === undefined ? old : (patch.card ? await this.keepCardFiles(m.sessionId, patch.card, files) : undefined);
       // お知らせは、返事待ちの印を出さない
       if (card?.waiting && (meta.notice || patch.notice)) card = { ...card, waiting: undefined };
       await this.saveCard(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}), ...(patch.notice ? { notice: true as const } : {}) } });

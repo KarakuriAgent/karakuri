@@ -6,6 +6,7 @@ import { useCard, usePartsPage } from "@karakuri/client/react";
 import type { CardActionRequest, MessageCard, UiBlock, UiField, UiPage } from "../lib/api";
 import { PluginToolAccess } from "../settings/PluginTools";
 import { Markdown } from "../chat/Messages";
+import { ToolFiles } from "../chat/ToolFiles";
 import { Badge, Button, Card, Checkbox, cx, Field, Input, ListInput, Select, Textarea } from "./ui";
 
 /** プラグインの画面の中だけ、そのプラグインの ID */
@@ -87,6 +88,8 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
       return <Markdown text={b.text} />;
     case "image":
       return isSafeImageUrl(b.url) ? <img src={b.url} alt={b.alt ?? ""} className="max-h-96 max-w-full rounded-lg" /> : null;
+    case "file":
+      return <ToolFiles files={[b]} />;
     case "card":
       return (
         <Card className="space-y-3 p-4">

@@ -631,6 +631,27 @@ describe("plugins server integration", () => {
     expect(JSON.stringify(lastModelCtx.messages)).not.toMatch(/目標が更新|短い知らせ/);
   });
 
+  it("keeps files attached to a card and lets the user download them", async () => {
+    const { bots } = runtimeRef!;
+    const fileOf = async () => (await call("GET", "/v1/bots/alice/chat/messages")).json.messages.at(-1).meta.card.blocks.find((b: any) => b.type === "file");
+    const file = (o: object = {}) => ({ type: "file" as const, name: "a.sh", mimeType: "text/x-sh", data: Buffer.from("echo 1").toString("base64"), ...o });
+    const post = (blocks: any[]) => bots.post({ botId: "alice", sourceName: "外", text: "ファイル", card: { blocks } });
+    const r = (await post([{ type: "card", blocks: [{ type: "text", text: "x" }] }, file()])) as { messageId: string };
+    const saved = await fileOf();
+    expect(saved).toEqual({ type: "file", id: expect.stringMatching(/^file_/), name: "a.sh", mimeType: "text/x-sh", size: 6 });
+    const res = await app.request(`/v1/tool-files/${saved.id}`, { headers: { cookie: `${SESSION_COOKIE}=${token}` } });
+    expect(await res.text()).toBe("echo 1");
+    expect(res.headers.get("content-disposition")).toContain("attachment");
+
+    // 前のカードを渡して書き換えても、ファイルは残る。知らない ID と大きすぎるものは受け付けない
+    const { card } = (await bots.posted("alice")).messages[0]!;
+    await bots.update({ botId: "alice", messageId: r.messageId, card: card! });
+    expect(await fileOf()).toEqual(saved);
+    await post([{ type: "text", text: "y" }, { ...saved, id: "file_other" }]);
+    expect(await fileOf()).toBeUndefined();
+    await expect(post([file({ data: Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64") })])).rejects.toThrow(/大きすぎ/);
+  });
+
   it("shows a card under a posted message, routes its buttons, and lets the plugin rewrite or remove it", async () => {
     cardActions = [];
     const { bots } = runtimeRef!;

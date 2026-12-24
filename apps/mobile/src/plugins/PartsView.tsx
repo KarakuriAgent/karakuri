@@ -7,6 +7,7 @@ import { fieldVisible, formInitialValues, formMissing, formSubmitValues, isSafeI
 import { useCard, usePartsPage } from "@karakuri/client/react";
 import { PluginToolAccess } from "../settings/PluginTools";
 import { Markdown } from "../ui/Markdown";
+import { ToolFiles } from "../chat/ToolFiles";
 import { Badge, Button, Card, Checkbox, confirmAsk, Field, Hint, Input, ListInput, mono, Select, Textarea, Txt } from "../ui/kit";
 import { useTheme } from "../ui/theme";
 
@@ -103,6 +104,8 @@ function Block({ block: b, act, busy }: { block: UiBlock; act?: Act; busy: boole
       return <Markdown text={b.text} />;
     case "image":
       return isSafeImageUrl(b.url) ? <PartsImage url={b.url} alt={b.alt} /> : null;
+    case "file":
+      return <ToolFiles files={[b]} />;
     case "card":
       return (
         <Card padding={16} style={{ gap: 12 }}>

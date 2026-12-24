@@ -16,6 +16,8 @@ export const PARTS_LIMITS = {
   minRefresh: 5,
   maxRefresh: 86_400,
 } as const;
+/** カードに付けるファイル 1 つの大きさ */
+export const MAX_CARD_FILE_BYTES = 10 * 1024 * 1024;
 /** 選択肢 1 つの長さ */
 export const MAX_CHOICE_CHARS = 200;
 
@@ -104,6 +106,22 @@ interface Budget {
   choices?: boolean;
   /** 会話のカードか */
   card?: boolean;
+  /** これから保存するファイルの中身。部品の id は、保存するまで `new:<この並びの番号>` */
+  files?: Uint8Array[];
+}
+
+const NEW_FILE = "new:";
+/** まだ保存していないファイルなら、中身の並びの番号 */
+export const newFileIndex = (id: string): number | undefined => (id.startsWith(NEW_FILE) ? Number(id.slice(NEW_FILE.length)) : undefined);
+
+/** カードのファイルを書き換える。undefined を返したものは外す */
+export async function mapCardFiles(blocks: UiBlock[], fn: (f: Extract<UiBlock, { type: "file" }>) => Promise<UiBlock | undefined>): Promise<UiBlock[]> {
+  const out: UiBlock[] = [];
+  for (const b of blocks) {
+    const x = b.type === "file" ? await fn(b) : b.type === "card" ? { ...b, blocks: await mapCardFiles(b.blocks, fn) } : b;
+    if (x) out.push(x);
+  }
+  return out;
 }
 
 function block(v: unknown, depth: number, budget: Budget): UiBlock | undefined {
@@ -128,6 +146,21 @@ function block(v: unknown, depth: number, budget: Budget): UiBlock | undefined {
       if (!url || !isSafeImageUrl(url)) return undefined;
       const alt = str(v.alt, 500);
       return one({ type: "image", url, ...(alt ? { alt } : {}) });
+    }
+    case "file": {
+      const name = str(v.name, 200)?.trim();
+      if (!budget.card || !name) return undefined;
+      const mimeType = typeof v.mimeType === "string" && /^[\w.+-]+\/[\w.+-]+$/.test(v.mimeType) ? v.mimeType.toLowerCase() : "application/octet-stream";
+      if (typeof v.data === "string" && budget.files) {
+        const data = Buffer.from(v.data, "base64");
+        if (data.byteLength > MAX_CARD_FILE_BYTES) throw new Error(`ファイル「${name}」が大きすぎます（10 MB まで）`);
+        budget.files.push(data);
+        return one({ type: "file", id: `${NEW_FILE}${budget.files.length - 1}`, name, mimeType, size: data.byteLength });
+      }
+      // もう保存してあるもの（書き換えのとき、元のカードから渡される）
+      const id = str(v.id, 100);
+      if (!id || newFileIndex(id) !== undefined) return undefined;
+      return one({ type: "file", id, name, mimeType, ...(typeof v.size === "number" && v.size >= 0 ? { size: v.size } : {}) });
     }
     case "card": {
       if (depth > PARTS_LIMITS.depth) return undefined;
@@ -241,11 +274,11 @@ export function sanitizeUiPage(raw: unknown): UiActionResult {
 /** 会話のカード 1 枚の JSON の長さ。画像 1 枚が入る大きさ */
 const MAX_CARD_CHARS = 2_500_000;
 
-/** 会話に添えるカードをそろえる。出せる部品がなければ例外 */
-export function sanitizeCard(raw: unknown): MessageCard {
+/** 会話に添えるカードをそろえる。出せる部品がなければ例外。files を渡すと、付いてきたファイルの中身をそこに入れる */
+export function sanitizeCard(raw: unknown, files?: Uint8Array[]): MessageCard {
   if (!isObj(raw) || !Array.isArray(raw.blocks)) throw new Error("カードは { blocks: [...] } の形で渡してください");
   const title = str(raw.title, 200);
-  const card: MessageCard = { ...(title ? { title } : {}), blocks: blocks(raw.blocks, 1, { left: PARTS_LIMITS.blocks, choices: true, card: true }), ...(raw.waiting === true ? { waiting: true } : {}) };
+  const card: MessageCard = { ...(title ? { title } : {}), blocks: blocks(raw.blocks, 1, { left: PARTS_LIMITS.blocks, choices: true, card: true, ...(files ? { files } : {}) }), ...(raw.waiting === true ? { waiting: true } : {}) };
   if (!card.blocks.length) throw new Error("カードに出せる部品がありません");
   if (JSON.stringify(card).length > MAX_CARD_CHARS) throw new Error("カードが大きすぎます");
   return card;

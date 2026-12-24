@@ -229,8 +229,10 @@ export interface PluginPostInput {
 
 /** 登録した部品を使う部品。name は "<プラグイン ID>/<部品>"。自分のものは部品の名前だけでよい。使えないときは fallback を出す */
 export type PluginPartBlock = { type: "part"; name: string; data?: unknown; fallback: string };
+/** 保存できるファイル（会話のカードだけ）。data は base64 で、10 MB まで。本体が保存し、posted のカードでは id が付いた形で返る */
+export type PluginFileBlock = { type: "file"; name: string; mimeType?: string; data: string };
 /** 本体の部品と、登録した部品 */
-export type PluginBlock = Exclude<UiBlock, { type: "card" }> | { type: "card"; title?: string; blocks: PluginBlock[] } | PluginPartBlock;
+export type PluginBlock = Exclude<UiBlock, { type: "card" }> | { type: "card"; title?: string; blocks: PluginBlock[] } | PluginPartBlock | PluginFileBlock;
 
 export interface PluginCard {
   title?: string;
