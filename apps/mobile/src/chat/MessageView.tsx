@@ -130,9 +130,7 @@ function NoticeMessage({ m }: { m: ChatMessage }) {
   const l = useLook();
   return (
     <View style={s.center}>
-      <View style={[s.notice, { borderColor: l.line, backgroundColor: l.marker }]}>
-        <Text style={{ fontSize: 12, lineHeight: 20, color: l.sub }}>{textOfParts(m.parts)}</Text>
-      </View>
+      <Text style={[s.notice, { color: l.faint }]}>{textOfParts(m.parts)}</Text>
     </View>
   );
 }
@@ -327,7 +325,7 @@ export function CompactingNote() {
 const s = StyleSheet.create({
   center: { alignItems: "center", paddingVertical: 6 },
   marker: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 4 },
-  notice: { maxWidth: "85%", borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 4 },
+  notice: { maxWidth: "85%", textAlign: "center", fontSize: 11, lineHeight: 16 },
   thinkingButton: { flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 4 },
   thinking: { marginTop: 4, borderLeftWidth: 2, paddingLeft: 12, fontSize: 13, lineHeight: 24 },
   // max-w-[85%] rounded-3xl border border-dashed px-4 py-3 my-2

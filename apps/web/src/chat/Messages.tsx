@@ -160,11 +160,7 @@ export function LiveVoiceTranscript({ text }: { text: string }) {
 /** プラグインが出した、システムのお知らせ */
 function NoticeMessage({ m }: { m: ChatMessage }) {
   return (
-    <div className="flex justify-center py-1.5">
-      <div className="max-w-[85%] rounded-2xl border border-zinc-200 bg-zinc-50 px-3.5 py-1 text-xs leading-5 whitespace-pre-wrap text-zinc-600 [overflow-wrap:anywhere] dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400">
-        {textOf(m.parts)}
-      </div>
-    </div>
+    <div className="mx-auto max-w-[85%] py-1 text-center text-[11px] leading-4 whitespace-pre-wrap text-zinc-400 [overflow-wrap:anywhere] dark:text-zinc-500">{textOf(m.parts)}</div>
   );
 }
 
