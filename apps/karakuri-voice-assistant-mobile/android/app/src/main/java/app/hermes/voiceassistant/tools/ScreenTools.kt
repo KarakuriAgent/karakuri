@@ -119,7 +119,7 @@ fun screenTools(controller: ScreenController): List<AndroidTool> = listOf(
             ScreenController.failed("kind と座標を確かめてください。操作していません。")
         } else {
             controller.gesture(
-                app = args.text("app"),
+                appName = args.text("app"),
                 screen = args.text("screen"),
                 kind = kind,
                 from = UiPoint(x, y),

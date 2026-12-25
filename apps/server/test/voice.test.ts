@@ -687,7 +687,13 @@ describe("Voice mode, Personal API Tokens, and WS /v1/voice", () => {
       expect(speech.synthesizedTexts.join("|")).not.toContain("続き");
       expect(speech.synthesizedTexts.join("|")).not.toContain("書きかけ");
 
+      // 4) 音声アシスタントのアプリは、閉じるときに中断と終了を続けて送る。すぐ切っても実行は止まる
+      abortSpy.mockClear();
+      emitRun({ type: "run.started", runId: "run_old4", sessionId: ready.sessionId } as never);
+      ws.send(JSON.stringify({ type: "input.interrupt" }));
       ws.send(JSON.stringify({ type: "session.stop" }));
+      ws.close(1000, "closed");
+      await vi.waitFor(() => expect(abortSpy).toHaveBeenCalledWith("kanon"));
       await vi.waitFor(() => expect(c.voice.hasActiveSession()).toBe(false));
     } finally {
       ws.close();

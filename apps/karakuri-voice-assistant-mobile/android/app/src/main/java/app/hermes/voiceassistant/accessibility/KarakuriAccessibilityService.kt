@@ -211,7 +211,7 @@ class KarakuriAccessibilityService : AccessibilityService() {
     }
 
     /** 触れる窓のうち、その位置で一番上のもの。自分のカーソルは触れないので除く */
-    fun isCovered(at: UiPoint, packageName: String): Boolean {
+    fun topPackageAt(at: UiPoint): String? {
         val top = windows
             .filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
             .sortedByDescending { it.layer }
@@ -222,7 +222,7 @@ class KarakuriAccessibilityService : AccessibilityService() {
                     Rect().also { window.getBoundsInScreen(it) }.contains(at.x, at.y)
                 }
             }
-        return top?.root?.packageName?.toString() != packageName
+        return top?.root?.packageName?.toString()
     }
 
     fun visibleApps(): Set<String> = windows

@@ -93,7 +93,7 @@ private class FakePort : ScreenPort {
         return true
     }
 
-    override fun isCovered(at: UiPoint, packageName: String) = covered
+    override fun coveredBy(at: UiPoint, packageName: String) = if (covered) "通話" else null
     override suspend fun gesture(strokes: List<UiStroke>, durationMs: Long): Boolean {
         actions += "gesture"
         this.strokes += strokes
@@ -286,6 +286,19 @@ class ScreenControllerTest {
         assertTrue(result.text.startsWith("画面 s2"))
         assertTrue(controller.tap(MEMO, "s2-1", "保存", true).ok)
         assertEquals(listOf("click 保存 0", "long 保存 0"), port.actions)
+    }
+
+    @Test
+    fun `accepts the app name in place of the package name`() = runTest {
+        port.nodes = listOf(button("保存"))
+        controller.readScreen()
+        assertTrue(controller.tap("メモ", "s1-1", "保存", false).ok)
+        assertEquals(listOf("click 保存 0"), port.actions)
+        // ほかのアプリの名前なら、この画面の番号では押さない
+        port.actions.clear()
+        port.lift(AndroidToolSwitch.ALL_APPS)
+        assertFalse(controller.tap("銀行", "s2-1", "保存", false).ok)
+        assertFalse(port.actions.any { it.startsWith("click") })
     }
 
     @Test

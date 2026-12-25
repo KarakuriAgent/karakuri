@@ -758,8 +758,10 @@ class VoiceAssistantController(
         onSessionFinished()
     }
 
+    /** ユーザーが通話を閉じる。Bot の作業も止める（通話だけを終えると、裏でスマホの操作などが続く） */
     fun stopAndShutdown() {
         shuttingDown.set(true)
+        sendWsText(KarakuriVoiceProtocol.encodeInputInterrupt())
         sessionJob?.cancel()
         sessionJob = null
         g2ObserverJob?.cancel()

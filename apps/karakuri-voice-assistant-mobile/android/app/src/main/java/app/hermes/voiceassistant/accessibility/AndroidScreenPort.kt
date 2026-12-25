@@ -62,7 +62,10 @@ class AndroidScreenPort(context: Context, secrets: UnlockSecretStore) : ScreenPo
 
     override fun scroll(node: UiNode, direction: ScrollDirection): Boolean = act(node) { scroll(it, direction) }
 
-    override fun isCovered(at: UiPoint, packageName: String): Boolean = service?.isCovered(at, packageName) ?: true
+    override fun coveredBy(at: UiPoint, packageName: String): String? {
+        val top = service?.topPackageAt(at)
+        return if (top == packageName) null else top?.let(::appLabel) ?: "不明"
+    }
 
     override suspend fun gesture(strokes: List<UiStroke>, durationMs: Long): Boolean =
         service?.gesture(strokes, durationMs) ?: false

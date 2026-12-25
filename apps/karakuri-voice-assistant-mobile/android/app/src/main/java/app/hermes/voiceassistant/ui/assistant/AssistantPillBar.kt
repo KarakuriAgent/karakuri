@@ -1,6 +1,8 @@
 package app.hermes.voiceassistant.ui.assistant
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -8,6 +10,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,8 +59,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +103,10 @@ fun phaseLabel(phase: VoicePhase, statusText: String?): String = when (phase) {
     VoicePhase.ERROR -> "エラー"
 }
 
+/**
+ * [fillsWindow] は、バーと同じ大きさの窓に出すとき true。外側に透明な余白を作らず、
+ * 窓の大きさが 1 コマごとに変わらないよう、伸び縮みの動きも付けない。
+ */
 @Composable
 fun AssistantPillBar(
     state: VoiceModeState,
@@ -108,8 +116,8 @@ fun AssistantPillBar(
     onInterrupt: () -> Unit,
     onTogglePosition: () -> Unit,
     onClose: () -> Unit,
-    onBoundsChanged: (top: Float, bottom: Float) -> Unit = { _, _ -> },
     onApprovalDecision: (approvalId: String, decision: KarakuriApprovalDecision) -> Unit = { _, _ -> },
+    fillsWindow: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var historyExpanded by remember { mutableStateOf(false) }
@@ -118,19 +126,14 @@ fun AssistantPillBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 10.dp)
-            .onGloballyPositioned { coords ->
-                val top = coords.positionInWindow().y
-                val bottom = top + coords.size.height
-                onBoundsChanged(top, bottom)
-            },
+            .padding(if (fillsWindow) 0.dp else 10.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
                 .background(Brush.verticalGradient(listOf(PillBgTop, PillBgBottom)))
-                .animateContentSize()
+                .then(if (fillsWindow) Modifier else Modifier.animateContentSize())
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -191,7 +194,11 @@ fun AssistantPillBar(
                         !state.errorMessage.isNullOrBlank()
                     )
 
-                AnimatedVisibility(visible = hasBody) {
+                AnimatedVisibility(
+                    visible = hasBody,
+                    enter = if (fillsWindow) EnterTransition.None else fadeIn() + expandVertically(),
+                    exit = if (fillsWindow) ExitTransition.None else fadeOut() + shrinkVertically(),
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

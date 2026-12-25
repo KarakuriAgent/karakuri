@@ -81,8 +81,8 @@ interface ScreenPort {
     fun pressEnter(node: UiNode): Boolean
     fun scroll(node: UiNode, direction: ScrollDirection): Boolean
 
-    /** その位置に、[packageName] 以外のウィンドウが重なっているか */
-    fun isCovered(at: UiPoint, packageName: String): Boolean
+    /** その位置に [packageName] 以外のウィンドウが重なっていれば、その名前。なければ null */
+    fun coveredBy(at: UiPoint, packageName: String): String?
     suspend fun gesture(strokes: List<UiStroke>, durationMs: Long): Boolean
 
     /** 画面に出ているアプリ。分割画面では複数になる */
@@ -171,7 +171,8 @@ class ScreenController(private val port: ScreenPort) {
         arrive(target, label)
     }
 
-    suspend fun tap(app: String, ref: String, label: String, long: Boolean): ScreenResult = guarded {
+    suspend fun tap(appName: String, ref: String, label: String, long: Boolean): ScreenResult = guarded {
+        val app = packageOf(appName, ownerOf(ref))
         bringToFront(app)?.let { return@guarded it }
         val first = locate(app, ref, label) ?: return@guarded changed()
         if (!first.enabled) return@guarded failed("「$label」は今は押せません（無効）。操作していません。")
@@ -180,13 +181,14 @@ class ScreenController(private val port: ScreenPort) {
         val node = locate(app, ref, label) ?: return@guarded changed()
         val at = node.bounds.center
         if (!port.click(node, long)) {
-            if (port.isCovered(at, app)) return@guarded failed("「$label」に別の画面が重なっているため、操作していません。")
+            port.coveredBy(at, app)?.let { return@guarded covered(it) }
             if (!port.gesture(listOf(UiStroke(at, at)), if (long) LONG_PRESS_MS else TAP_MS)) return@guarded uncertain()
         }
         acted("「$label」を${if (long) "長押し" else "押"}しました")
     }
 
-    suspend fun inputText(app: String, ref: String, label: String, text: String, enter: Boolean): ScreenResult = guarded {
+    suspend fun inputText(appName: String, ref: String, label: String, text: String, enter: Boolean): ScreenResult = guarded {
+        val app = packageOf(appName, ownerOf(ref))
         bringToFront(app)?.let { return@guarded it }
         val first = locate(app, ref, label) ?: return@guarded changed()
         if (first.password && !port.access().isOn(AndroidToolSwitch.PASSWORD_INPUT)) {
@@ -202,14 +204,15 @@ class ScreenController(private val port: ScreenPort) {
         acted("「$label」に入力しました")
     }
 
-    suspend fun scroll(app: String, ref: String, direction: ScrollDirection): ScreenResult = guarded {
+    suspend fun scroll(appName: String, ref: String, direction: ScrollDirection): ScreenResult = guarded {
+        val app = packageOf(appName, ownerOf(ref))
         bringToFront(app)?.let { return@guarded it }
         val first = locate(app, ref, null) ?: return@guarded changed()
         val stroke = swipeInside(first.bounds, direction)
         port.point(PointerCue.Stroke(stroke))
         val node = locate(app, ref, null) ?: return@guarded changed()
         if (!port.scroll(node, direction)) {
-            if (port.isCovered(stroke.from, app)) return@guarded failed("別の画面が重なっているため、スクロールしていません。")
+            port.coveredBy(stroke.from, app)?.let { return@guarded covered(it) }
             if (!port.gesture(listOf(stroke), SWIPE_MS)) return@guarded uncertain()
         }
         acted("スクロールしました")
@@ -234,7 +237,7 @@ class ScreenController(private val port: ScreenPort) {
     }
 
     suspend fun gesture(
-        app: String,
+        appName: String,
         screen: String,
         kind: GestureKind,
         from: UiPoint,
@@ -244,6 +247,7 @@ class ScreenController(private val port: ScreenPort) {
         if (!port.access().isOn(AndroidToolSwitch.COORDINATES)) return@guarded restricted(AndroidToolSwitch.COORDINATES)
         val shot = shots.firstOrNull { it.id == screen }
             ?: return@guarded failed("画面 $screen の画像がありません。android_screenshot で撮り直してください。操作していません。")
+        val app = packageOf(appName, shot.packageName)
         if (shot.packageName != app) return@guarded failed("画面 $screen は「$app」の画像ではありません。操作していません。")
         val image = shot.image
         val used = if (kind == GestureKind.SWIPE) listOf(from, to) else listOf(from)
@@ -264,9 +268,8 @@ class ScreenController(private val port: ScreenPort) {
             GestureKind.PINCH_OUT -> pinch(start, size)
         }
         port.point(if (kind == GestureKind.SWIPE) PointerCue.Stroke(strokes.single()) else PointerCue.Tap(start))
-        if (port.front()?.packageName != app || strokes.any { port.isCovered(it.from, app) }) {
-            return@guarded failed("画面が変わったか、別の画面が重なっているため、操作していません。")
-        }
+        if (port.front()?.packageName != app) return@guarded failed("前面のアプリが変わったため、操作していません。")
+        strokes.firstNotNullOfOrNull { port.coveredBy(it.from, app) }?.let { return@guarded covered(it) }
         val duration = when (kind) {
             GestureKind.TAP -> TAP_MS
             GestureKind.LONG -> LONG_PRESS_MS
@@ -312,6 +315,20 @@ class ScreenController(private val port: ScreenPort) {
         // 途中で止められても、必ず戻す
         if (hideVoiceUi) port.showVoiceUi()
         port.touched()
+    }
+
+    /** その番号の要素を見せたアプリ */
+    private fun ownerOf(ref: String): String? = snapshots.firstOrNull { ref in it.elements }?.packageName
+
+    /**
+     * Bot はパッケージ名の代わりに、アプリの表示名を書くことがある。
+     * 同じ名前のアプリが複数あっても取り違えないよう、画面を見せたアプリ [shown] を先に確かめる。
+     */
+    private fun packageOf(name: String, shown: String?): String {
+        if (name == shown) return name
+        val wanted = normalize(name)
+        if (shown != null && normalize(port.appLabel(shown)) == wanted) return shown
+        return port.launchableApps().filter { normalize(it.label) == wanted }.singleOrNull()?.packageName ?: name
     }
 
     /** 承認などで別の画面に移っていたら、[app] を前に戻す。戻せないときだけ、断る結果を返す */
@@ -380,6 +397,8 @@ class ScreenController(private val port: ScreenPort) {
         val note = "番号や名前が合わないか、画面が変わったため、操作していません。"
         return ScreenResult(false, "$note\n${capture().text}", "画面が変わったため、操作していません")
     }
+
+    private fun covered(by: String) = failed("押す位置に「$by」の画面が重なっているため、操作していません。")
 
     private fun uncertain() =
         failed("操作の途中で失敗しました。操作された可能性があります。画面を確かめずに、やり直さないでください。")
