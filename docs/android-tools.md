@@ -1,6 +1,6 @@
 # 設計：Android を操作する道具
 
-状態：実装した。GitHub Actions でのビルドと、実機での確かめはまだ（10 章）。2026-12-25。土台は [docs/tools.md](tools.md)・[docs/tool-approval.md](tool-approval.md)・[docs/mcp.md](mcp.md)
+状態：実装した。GitHub Actions でのビルドと自動テストは通った。実機での確かめはまだ（10 章）。2026-12-25。土台は [docs/tools.md](tools.md)・[docs/tool-approval.md](tool-approval.md)・[docs/mcp.md](mcp.md)
 
 ## 1. 目的と範囲
 
