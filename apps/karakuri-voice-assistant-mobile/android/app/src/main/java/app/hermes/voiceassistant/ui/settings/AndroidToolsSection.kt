@@ -79,7 +79,7 @@ internal fun AndroidToolsSection(
 
         SwitchRow(
             title = "操作の動きを表示",
-            note = "Bot が押す場所を、カーソルと軌跡で見せます",
+            note = "Bot が押す場所を、カーソルで見せます",
             checked = settings.androidShowPointer,
             onChange = onShowPointer,
         )

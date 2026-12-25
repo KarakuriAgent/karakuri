@@ -7,8 +7,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
+import app.hermes.voiceassistant.assistant.AssistantSessionBridge
 import app.hermes.voiceassistant.data.AppSettings
 import app.hermes.voiceassistant.notification.EvenG2NotificationListenerService
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -40,6 +43,10 @@ class AndroidScreenPort(context: Context, secrets: UnlockSecretStore) : ScreenPo
 
     override fun screenSize(): UiBounds = service?.screenSize() ?: UiBounds(0, 0, 0, 0)
 
+    override suspend fun hideVoiceUi() = AssistantSessionBridge.hideUi()
+
+    override fun showVoiceUi() = AssistantSessionBridge.showUi()
+
     override suspend fun point(cue: PointerCue) {
         if (settings.androidShowPointer) service?.pointer?.show(cue)
     }
@@ -64,8 +71,12 @@ class AndroidScreenPort(context: Context, secrets: UnlockSecretStore) : ScreenPo
 
     override suspend fun screenshot(): Screenshot? {
         val service = service ?: return null
-        service.pointer.hideNow()
-        return service.screenshot()
+        return try {
+            service.pointer.conceal()
+            service.screenshot()
+        } finally {
+            withContext(NonCancellable) { service.pointer.reveal() }
+        }
     }
 
     private fun act(node: UiNode, action: KarakuriAccessibilityService.(AccessibilityNodeInfo) -> Boolean): Boolean {

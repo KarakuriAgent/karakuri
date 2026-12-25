@@ -143,7 +143,7 @@ data class AppSettings(
     val companionAllowTier2Tools: Boolean = true,
     /** Bot が読み、操作してよいアプリ */
     val androidToolPackages: Set<String> = emptySet(),
-    /** Bot の動きを、カーソルと軌跡で見せる */
+    /** Bot の動きを、カーソルで見せる */
     val androidShowPointer: Boolean = true,
     /** 外した制限。控えには入れない */
     val androidToolSwitches: Set<AndroidToolSwitch> = emptySet(),

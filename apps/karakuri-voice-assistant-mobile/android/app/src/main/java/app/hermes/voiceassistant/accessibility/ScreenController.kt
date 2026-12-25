@@ -70,6 +70,10 @@ interface ScreenPort {
     fun touched()
     fun screenSize(): UiBounds
 
+    /** 操作や撮影の邪魔にならないよう、通話の画面を隠す。隠れてから戻る */
+    suspend fun hideVoiceUi()
+    fun showVoiceUi()
+
     /** 動きを見せ終わってから戻る。見せられなくても失敗にしない */
     suspend fun point(cue: PointerCue)
     fun click(node: UiNode, long: Boolean): Boolean
@@ -102,7 +106,7 @@ class ScreenController(private val port: ScreenPort) {
 
     suspend fun readScreen(): ScreenResult = guarded { capture() }
 
-    suspend fun waitFor(text: String, seconds: Int): ScreenResult = guarded {
+    suspend fun waitFor(text: String, seconds: Int): ScreenResult = guarded(hideVoiceUi = false) {
         val wanted = normalize(text)
         var remaining = seconds.coerceIn(1, MAX_WAIT_SECONDS) * 1_000L
         while (remaining > 0) {
@@ -286,20 +290,27 @@ class ScreenController(private val port: ScreenPort) {
         ScreenResult(true, text, "通知 ${shown.size} 件")
     }
 
-    private suspend fun guarded(block: suspend () -> ScreenResult): ScreenResult = mutex.withLock {
+    /** 長く待つだけの道具は [hideVoiceUi] を false にして、その間も通話の画面を使えるようにする */
+    private suspend fun guarded(
+        hideVoiceUi: Boolean = true,
+        block: suspend () -> ScreenResult,
+    ): ScreenResult = mutex.withLock {
         when {
             !port.isServiceEnabled() ->
                 failed("スマホのアクセシビリティが無効です。アシスタントアプリの設定から有効にするよう、ユーザーに伝えてください。")
-            port.isUnlocked() -> perform(block)
+            port.isUnlocked() -> perform(hideVoiceUi, block)
             !port.access().isOn(AndroidToolSwitch.LOCKED) -> locked()
-            port.unlock() -> perform(block)
+            port.unlock() -> perform(hideVoiceUi, block)
             else -> failed("スマホのロックを解除できませんでした。やり直さず、ユーザーに伝えてください。")
         }
     }
 
-    private suspend fun perform(block: suspend () -> ScreenResult): ScreenResult = try {
+    private suspend fun perform(hideVoiceUi: Boolean, block: suspend () -> ScreenResult): ScreenResult = try {
+        if (hideVoiceUi) port.hideVoiceUi()
         block()
     } finally {
+        // 途中で止められても、必ず戻す
+        if (hideVoiceUi) port.showVoiceUi()
         port.touched()
     }
 

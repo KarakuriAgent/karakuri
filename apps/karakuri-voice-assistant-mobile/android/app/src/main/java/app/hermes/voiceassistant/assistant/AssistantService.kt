@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.runtime.collectAsState
@@ -45,12 +46,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Shared live session state so lockscreen AssistantActivity can render the exact same
@@ -72,12 +76,41 @@ object AssistantSessionBridge {
     var activeSessionId: String? = null
         internal set
 
+    private val _uiHidden = MutableStateFlow(false)
+
+    /** Bot がスマホを操作している間は true。通話は続け、画面だけを隠す */
+    val uiHidden: StateFlow<Boolean> = _uiHidden.asStateFlow()
+
+    /** ロック画面から始めた通話で、[AssistantActivity] が画面を出しているか */
+    @Volatile
+    internal var shownInActivity = false
+
+    /** 通話の画面が消えるまで待つ */
+    suspend fun hideUi() {
+        if (!_isRunning.value) return
+        // 隠す処理と同じメインスレッドで待ち、必ず隠した後に進む
+        withContext(Dispatchers.Main) {
+            val waitMs = if (shownInActivity) ACTIVITY_HIDE_WAIT_MS else OVERLAY_HIDE_WAIT_MS
+            _uiHidden.value = true
+            delay(waitMs)
+        }
+    }
+
+    fun showUi() {
+        _uiHidden.value = false
+    }
+
     internal fun setRunning(running: Boolean) {
         _isRunning.value = running
         if (!running) {
             activeSessionId = null
+            _uiHidden.value = false
+            shownInActivity = false
         }
     }
+
+    private const val OVERLAY_HIDE_WAIT_MS = 150L
+    private const val ACTIVITY_HIDE_WAIT_MS = 600L
 }
 
 class AssistantService : LifecycleService(), SavedStateRegistryOwner {
@@ -95,6 +128,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
 
     private lateinit var controller: VoiceAssistantController
     private var renderInActivity = false
+    private var movedFromActivity = false
 
     @Volatile
     private var launchedFromVoiceCommand = false
@@ -118,6 +152,14 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
             onSessionFinished = { shutdown() },
         )
         AssistantSessionBridge.controller = controller
+
+        serviceScope.launch {
+            AssistantSessionBridge.uiHidden.collectLatest { hidden ->
+                // 続けて操作するときに、出たり消えたりしないようにする
+                if (!hidden) delay(UI_RETURN_DELAY_MS)
+                applyUiHidden(hidden)
+            }
+        }
 
         // 承認待ちが変わるたびに承認通知を出し直す（画面が消えている・ロック中でも答えられるように）
         serviceScope.launch {
@@ -150,6 +192,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         renderInActivity = intent?.getBooleanExtra(EXTRA_RENDER_IN_ACTIVITY, false) ?: false
+        AssistantSessionBridge.shownInActivity = renderInActivity
 
         ensureNotificationChannel()
         val notification = buildForegroundNotification()
@@ -208,6 +251,31 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
         return START_NOT_STICKY
     }
 
+    /** 通話の画面を隠す・戻す。[AssistantActivity] は隠すときに自分で閉じるので、戻すときは重ねる窓で出す */
+    private suspend fun applyUiHidden(hidden: Boolean) {
+        if (hidden) {
+            if (renderInActivity) {
+                renderInActivity = false
+                AssistantSessionBridge.shownInActivity = false
+                movedFromActivity = true
+            }
+            overlayWrapper?.visibility = View.INVISIBLE
+            return
+        }
+        overlayWrapper?.visibility = View.VISIBLE
+        if (movedFromActivity) {
+            // ここで次の操作が始まると取り消されるので、読み終えてから印を消す
+            val atTop = (application as HermesVoiceApplication).settingsRepository.getSettings().overlayAtTop
+            movedFromActivity = false
+            if (AssistantSessionBridge.isRunning.value && !renderInActivity && overlayWrapper == null &&
+                Settings.canDrawOverlays(this)
+            ) {
+                isAtTopState.value = atTop
+                addOverlayWindow(atTop)
+            }
+        }
+    }
+
     private fun addOverlayWindow(atTop: Boolean) {
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
@@ -229,6 +297,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
         overlayParams = lp
 
         val wrapper = TouchPassthroughFrameLayout(this).apply {
+            if (AssistantSessionBridge.uiHidden.value) visibility = View.INVISIBLE
             setViewTreeLifecycleOwner(this@AssistantService)
             setViewTreeSavedStateRegistryOwner(this@AssistantService)
         }
@@ -481,6 +550,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
 
     companion object {
         private const val TAG = "AssistantService"
+        private const val UI_RETURN_DELAY_MS = 700L
         private const val CHANNEL_ID = "hermes_voice_assistant"
         private const val NOTIFICATION_ID = 2001
         private const val APPROVAL_CHANNEL_ID = "karakuri_voice_approval"

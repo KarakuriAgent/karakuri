@@ -61,6 +61,17 @@ private class FakePort : ScreenPort {
 
     override fun touched() = Unit
     override fun screenSize() = size
+    var voiceUiHidden = false
+    var hides = 0
+    override suspend fun hideVoiceUi() {
+        voiceUiHidden = true
+        hides++
+    }
+
+    override fun showVoiceUi() {
+        voiceUiHidden = false
+    }
+
     override suspend fun point(cue: PointerCue) = onPoint()
     override fun click(node: UiNode, long: Boolean): Boolean {
         if (clickWorks) actions += (if (long) "long " else "click ") + node.text + " " + node.bounds.top
@@ -394,6 +405,28 @@ class ScreenControllerTest {
         assertFalse(controller.screenshot().ok)
         port.visible = setOf(MEMO)
         assertEquals("QUJD", controller.screenshot().jpegBase64)
+    }
+
+    @Test
+    fun `hides the voice call while operating and always brings it back`() = runTest {
+        port.nodes = listOf(button("保存"))
+        controller.readScreen()
+        var hiddenWhileTapping = false
+        port.onPoint = { hiddenWhileTapping = port.voiceUiHidden }
+        assertTrue(controller.tap(MEMO, "s1-1", "保存", false).ok)
+        assertTrue(hiddenWhileTapping)
+        assertFalse(port.voiceUiHidden)
+
+        port.onPoint = { error("止められた") }
+        assertTrue(runCatching { controller.tap(MEMO, "s2-1", "保存", false) }.isFailure)
+        assertFalse(port.voiceUiHidden)
+
+        // 待つだけの間と、断るときは隠さない
+        val before = port.hides
+        controller.waitFor("完了", 1)
+        port.unlocked = false
+        controller.screenshot()
+        assertEquals(before, port.hides)
     }
 
     @Test
