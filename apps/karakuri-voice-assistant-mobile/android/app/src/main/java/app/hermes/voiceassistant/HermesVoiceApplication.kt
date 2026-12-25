@@ -1,6 +1,7 @@
 package app.hermes.voiceassistant
 
 import android.app.Application
+import app.hermes.voiceassistant.accessibility.UnlockSecretStore
 import app.hermes.voiceassistant.companion.CompanionNodeClient
 import app.hermes.voiceassistant.companion.HermesNotificationDispatcher
 import app.hermes.voiceassistant.data.SecureAuthStore
@@ -33,6 +34,9 @@ class HermesVoiceApplication : Application() {
     lateinit var earFunClip2SppManager: EarFunClip2SppManager
         private set
 
+    lateinit var unlockSecretStore: UnlockSecretStore
+        private set
+
     lateinit var androidToolExecutor: AndroidToolExecutor
         private set
 
@@ -49,7 +53,8 @@ class HermesVoiceApplication : Application() {
         hermesHttpClient = HermesHttpClient(authStore)
         evenG2BleManager = EvenG2BleManager(this)
         earFunClip2SppManager = EarFunClip2SppManager(this)
-        androidToolExecutor = AndroidToolExecutor(context = this)
+        unlockSecretStore = UnlockSecretStore(this)
+        androidToolExecutor = AndroidToolExecutor(context = this, secrets = unlockSecretStore)
         hermesNotificationDispatcher = HermesNotificationDispatcher(
             context = this,
             settingsRepository = settingsRepository,

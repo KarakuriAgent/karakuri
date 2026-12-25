@@ -130,5 +130,34 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Asks the system to dismiss the keyguard when "use while locked" is on -->
+        <activity
+            android:name=".accessibility.UnlockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.HermesVoiceAssistant.Translucent"
+            android:turnScreenOn="true" />
+
+        <!-- "Stop" on the notification shown while a bot operates the phone -->
+        <receiver
+            android:name=".tools.AndroidToolStopReceiver"
+            android:exported="false" />
+
+        <!-- Lets bots read and operate the screen (docs/android-tools.md). Not an accessibility tool. -->
+        <service
+            android:name=".accessibility.KarakuriAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service" />
+        </service>
     </application>
 </manifest>

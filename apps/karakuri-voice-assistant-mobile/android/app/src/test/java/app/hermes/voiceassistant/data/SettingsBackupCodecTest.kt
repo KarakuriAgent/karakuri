@@ -1,5 +1,6 @@
 package app.hermes.voiceassistant.data
 
+import app.hermes.voiceassistant.accessibility.AndroidToolSwitch
 import app.hermes.voiceassistant.eveng2.EvenG2DisplayLayout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -71,6 +72,8 @@ class SettingsBackupCodecTest {
             companionReplyWindowSeconds = 40,
             companionToolsEnabled = true,
             companionAllowTier2Tools = false,
+            androidToolPackages = setOf("com.example.memo"),
+            androidShowPointer = false,
         )
 
         val encoded = SettingsBackupCodec.encode(
@@ -117,6 +120,15 @@ class SettingsBackupCodecTest {
 
         assertTrue(decoded.includesAuthCredentials)
         assertEquals(auth, decoded.authState)
+    }
+
+    @Test
+    fun `lifted restrictions are not carried over by a backup`() {
+        val encoded = SettingsBackupCodec.encode(
+            settings = AppSettings(androidToolSwitches = AndroidToolSwitch.entries.toSet()),
+            authState = null,
+        )
+        assertTrue(SettingsBackupCodec.decode(encoded).getOrThrow().settings.androidToolSwitches.isEmpty())
     }
 
     @Test

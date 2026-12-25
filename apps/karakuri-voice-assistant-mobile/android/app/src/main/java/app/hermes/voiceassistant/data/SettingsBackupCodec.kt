@@ -74,6 +74,8 @@ data class AppSettingsBackupPayload(
     val companionReplyWindowSeconds: Int = 25,
     val companionToolsEnabled: Boolean = true,
     val companionAllowTier2Tools: Boolean = true,
+    val androidToolPackages: List<String> = emptyList(),
+    val androidShowPointer: Boolean = true,
 ) {
     fun toAppSettings(): AppSettings {
         val normLayout = EvenG2DisplayLayout(
@@ -159,6 +161,11 @@ data class AppSettingsBackupPayload(
             companionReplyWindowSeconds = companionReplyWindowSeconds.coerceIn(0, 120),
             companionToolsEnabled = companionToolsEnabled,
             companionAllowTier2Tools = companionAllowTier2Tools,
+            androidToolPackages = androidToolPackages
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet(),
+            androidShowPointer = androidShowPointer,
         )
     }
 
@@ -226,6 +233,8 @@ data class AppSettingsBackupPayload(
                 companionReplyWindowSeconds = settings.companionReplyWindowSeconds,
                 companionToolsEnabled = settings.companionToolsEnabled,
                 companionAllowTier2Tools = settings.companionAllowTier2Tools,
+                androidToolPackages = settings.androidToolPackages.sorted(),
+                androidShowPointer = settings.androidShowPointer,
             )
         }
     }

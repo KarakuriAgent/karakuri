@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hmac
-import json
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -16,7 +15,7 @@ from .config import BridgeConfig
 from .hermes_subscriber import HermesBotChatSubscriber
 from .hub import NodeHub
 from .karakuri_subscriber import KarakuriEventSubscriber
-from .protocol import strip_path_prefix
+from .protocol import strip_path_prefix, to_mcp_call_result
 from .queue_store import EventQueueStore
 from .state_db_watcher import HermesStateDbWatcher
 
@@ -340,16 +339,7 @@ def create_app(config: Optional[BridgeConfig] = None) -> FastAPI:
             caller_profile = str(request.headers.get("X-Hermes-Profile") or tool_args.get("profile") or "")
             try:
                 tool_result = await hub.call_mcp_tool(tool_name, tool_args, caller_profile=caller_profile)
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "content": [
-                            {"type": "text", "text": json.dumps(tool_result, ensure_ascii=False)},
-                        ],
-                        "isError": False,
-                    },
-                }
+                return {"jsonrpc": "2.0", "id": req_id, "result": to_mcp_call_result(tool_result)}
             except Exception as exc:
                 return {
                     "jsonrpc": "2.0",

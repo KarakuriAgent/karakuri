@@ -18,7 +18,13 @@ from hermes_mobile_bridge.karakuri_subscriber import (
     KarakuriBotEventFilter,
     query_karakuri_sqlite_latest_messages,
 )
-from hermes_mobile_bridge.protocol import clean_for_speech, normalize_profile, strip_path_prefix, truncate_for_speech
+from hermes_mobile_bridge.protocol import (
+    clean_for_speech,
+    normalize_profile,
+    strip_path_prefix,
+    to_mcp_call_result,
+    truncate_for_speech,
+)
 from hermes_mobile_bridge.queue_store import EventQueueStore
 from hermes_mobile_bridge.state_db_watcher import (
     poll_new_bot_chat_messages,
@@ -448,6 +454,53 @@ class KarakuriBridgeTests(unittest.TestCase):
             hub2 = NodeHub(BridgeConfig(db_path=db_file), store2)
             self.assertIn("android_battery_info", [t["name"] for t in hub2.list_mcp_tools()])
             store2.close()
+
+    def test_register_replaces_cached_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_file = os.path.join(td, "cache.db")
+            store = EventQueueStore(db_file)
+            hub = NodeHub(BridgeConfig(db_path=db_file), store)
+
+            def names() -> list[str]:
+                return [t["name"] for t in hub.list_mcp_tools() if t["name"].startswith("android_")]
+
+            async def register(params: dict) -> None:
+                async def noop_send(_raw: str) -> None:
+                    pass
+
+                await hub.attach_connection("tmp-1", noop_send)
+                frame = {"jsonrpc": "2.0", "id": 1, "method": "node.register", "params": {"device_id": "p", **params}}
+                await hub.handle_incoming_text("tmp-1", json.dumps(frame))
+                await hub.detach_connection("p")
+
+            asyncio.run(register({"tools": [{"name": "android_old"}, {"name": "android_keep"}]}))
+            self.assertEqual(names(), ["android_old", "android_keep"])
+            asyncio.run(register({"tools": [{"name": "android_keep"}]}))
+            self.assertEqual(names(), ["android_keep"])
+            self.assertEqual([t["name"] for t in store.load_cached_tools()], ["android_keep"])
+            asyncio.run(register({}))
+            self.assertEqual(names(), ["android_keep"])
+            asyncio.run(register({"tools": []}))
+            self.assertEqual(names(), [])
+            store.close()
+
+    def test_mcp_call_result_conversion(self) -> None:
+        text = '画面 s1｜LINE\n[s1-1] ボタン「送信」'
+        self.assertEqual(
+            to_mcp_call_result({"ok": True, "text": text, "summary": "x"}),
+            {"content": [{"type": "text", "text": text}], "isError": False},
+        )
+        failed = to_mcp_call_result({"ok": False, "text": "だめ"})
+        self.assertTrue(failed["isError"])
+        self.assertEqual(
+            to_mcp_call_result({"ok": False, "error": "x"}),
+            {"content": [{"type": "text", "text": "x"}], "isError": True},
+        )
+        plain = to_mcp_call_result({"ok": True, "battery": 88})
+        self.assertEqual(json.loads(plain["content"][0]["text"]), {"ok": True, "battery": 88})
+        self.assertFalse(plain["isError"])
+        image = to_mcp_call_result({"ok": True, "text": "s2", "image": {"mimeType": "image/jpeg", "data": "QUJD"}})
+        self.assertEqual(image["content"][1], {"type": "image", "mimeType": "image/jpeg", "data": "QUJD"})
 
     def test_karakuri_sqlite_latest_messages_skips_call_markers(self) -> None:
         with tempfile.TemporaryDirectory() as td:

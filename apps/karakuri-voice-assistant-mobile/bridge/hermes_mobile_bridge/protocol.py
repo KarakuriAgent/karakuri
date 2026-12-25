@@ -130,6 +130,30 @@ class ToolSpec:
         }
 
 
+def to_mcp_call_result(result: Any) -> dict[str, Any]:
+    """Converts a tool result into an MCP CallToolResult.
+
+    Android tools return ``{"ok", "text", "image": {"mimeType", "data"}}``; ``text`` is passed through as is
+    so newlines and quotes are not escaped. Results without them stay JSON.
+    """
+    if not isinstance(result, dict):
+        return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": False}
+
+    content: list[dict[str, Any]] = []
+    text = result.get("text")
+    if isinstance(text, str) and text:
+        content.append({"type": "text", "text": text})
+    image = result.get("image")
+    if isinstance(image, dict) and image.get("data") and image.get("mimeType"):
+        content.append({"type": "image", "mimeType": str(image["mimeType"]), "data": str(image["data"])})
+    error = result.get("error")
+    if not content and result.get("ok") is False and isinstance(error, str) and error:
+        content.append({"type": "text", "text": error})
+    if not content:
+        content.append({"type": "text", "text": json.dumps(result, ensure_ascii=False)})
+    return {"content": content, "isError": result.get("ok") is False}
+
+
 def build_rpc_notification(method: str, params: dict[str, Any]) -> str:
     return json.dumps({"jsonrpc": "2.0", "method": method, "params": params}, ensure_ascii=False)
 

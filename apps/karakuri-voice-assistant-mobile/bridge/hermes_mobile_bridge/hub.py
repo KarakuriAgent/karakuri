@@ -204,10 +204,10 @@ class NodeHub:
                         if spec is not None:
                             parsed_tools[spec.name] = spec
             node.tools = parsed_tools
-            if parsed_tools:
-                for spec in parsed_tools.values():
-                    self._cached_node_tools[spec.name] = spec
-                self.store.save_cached_tools([spec.to_mcp_tool() for spec in parsed_tools.values()])
+            # Replace (not merge) so tools the app no longer has disappear. A frame without `tools` leaves them alone.
+            if isinstance(raw_tools, list):
+                self._cached_node_tools = dict(parsed_tools)
+                self.store.replace_cached_tools([spec.to_mcp_tool() for spec in parsed_tools.values()])
 
             last_ack = int(params.get("last_ack_event_id") or 0)
             logger.info(
@@ -395,7 +395,7 @@ class NodeHub:
                 target,
                 build_rpc_notification("tool.cancel", {"call_id": call_id, "tool": tool_name}),
             )
-            raise RuntimeError(f"Android ツール '{tool_name}' がタイムアウトしました ({effective_timeout:.0f}s)")
+            raise RuntimeError(f"Android ツール '{tool_name}' がタイムアウトしました ({effective_timeout:.0f}s)。操作された可能性があります。画面を確かめずに、やり直さないでください")
 
     def list_mcp_tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = list(BUILTIN_MCP_TOOLS)

@@ -193,9 +193,10 @@ class EventQueueStore:
                 ).fetchall()
         return [self._row_to_dict(r) for r in rows]
 
-    def save_cached_tools(self, tools: list[dict[str, Any]]) -> None:
+    def replace_cached_tools(self, tools: list[dict[str, Any]]) -> None:
         ts = now_ms()
         with self._lock:
+            self._conn.execute("DELETE FROM cached_tools")
             for item in tools:
                 name = str(item.get("name") or "").strip()
                 if not name:

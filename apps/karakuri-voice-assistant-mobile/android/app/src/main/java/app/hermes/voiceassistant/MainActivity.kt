@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import app.hermes.voiceassistant.ui.settings.AndroidToolAppPickerScreen
 import app.hermes.voiceassistant.ui.settings.EvenG2DisplaySettingsScreen
 import app.hermes.voiceassistant.ui.settings.NotificationAppPickerScreen
 import app.hermes.voiceassistant.ui.settings.SettingsScreen
@@ -20,6 +21,7 @@ import app.hermes.voiceassistant.ui.settings.SettingsViewModel
 private enum class MainSettingsRoute {
     SETTINGS,
     NOTIFICATION_APP_PICKER,
+    ANDROID_TOOL_APP_PICKER,
     EVEN_G2_DISPLAY_SETTINGS,
 }
 
@@ -50,6 +52,12 @@ class MainActivity : ComponentActivity() {
                             onBack = { activeRoute = MainSettingsRoute.SETTINGS },
                         )
                     }
+                    MainSettingsRoute.ANDROID_TOOL_APP_PICKER -> {
+                        AndroidToolAppPickerScreen(
+                            viewModel = viewModel,
+                            onBack = { activeRoute = MainSettingsRoute.SETTINGS },
+                        )
+                    }
                     MainSettingsRoute.EVEN_G2_DISPLAY_SETTINGS -> {
                         EvenG2DisplaySettingsScreen(
                             viewModel = viewModel,
@@ -61,6 +69,9 @@ class MainActivity : ComponentActivity() {
                             viewModel = viewModel,
                             onOpenNotificationAppPicker = {
                                 activeRoute = MainSettingsRoute.NOTIFICATION_APP_PICKER
+                            },
+                            onOpenAndroidToolAppPicker = {
+                                activeRoute = MainSettingsRoute.ANDROID_TOOL_APP_PICKER
                             },
                             onOpenEvenG2DisplaySettings = {
                                 activeRoute = MainSettingsRoute.EVEN_G2_DISPLAY_SETTINGS

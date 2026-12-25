@@ -119,6 +119,7 @@ private val AccentError = Color(0xFFEF4444)
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenNotificationAppPicker: () -> Unit = {},
+    onOpenAndroidToolAppPicker: () -> Unit = {},
     onOpenEvenG2DisplaySettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -136,6 +137,7 @@ fun SettingsScreen(
     val companionState by viewModel.companionState.collectAsState()
     val recentBotHistory by viewModel.recentBotHistory.collectAsState()
     val toolAuditLog by viewModel.toolAuditLog.collectAsState()
+    val hasUnlockSecret by viewModel.hasUnlockSecret.collectAsState()
 
     var serverUrlDraft by remember(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
     var bridgeUrlDraft by remember(settings.companionBridgeUrl) { mutableStateOf(settings.companionBridgeUrl) }
@@ -1642,8 +1644,8 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Android ツールを Karakuri に公開 (Phase 2)", color = Color.White, fontSize = 13.sp)
-                        Text("アプリに登録された Android ツールを MCP 経由で実行可能にします（現在登録ツールなし）", color = Color(0x88FFFFFF), fontSize = 11.sp)
+                        Text("Android ツールを Karakuri に公開", color = Color.White, fontSize = 13.sp)
+                        Text("Bot が、このスマホの画面と通知を読み、アプリを操作できるようにします", color = Color(0x88FFFFFF), fontSize = 11.sp)
                     }
                     Switch(
                         checked = settings.companionToolsEnabled,
@@ -1667,6 +1669,15 @@ fun SettingsScreen(
                             onCheckedChange = { viewModel.updateCompanionAllowTier2Tools(it) },
                         )
                     }
+                    AndroidToolsSection(
+                        settings = settings,
+                        refreshKey = permissionRefreshKey,
+                        onOpenAppPicker = onOpenAndroidToolAppPicker,
+                        onSwitch = viewModel::setAndroidToolSwitches,
+                        onShowPointer = viewModel::updateAndroidShowPointer,
+                        hasUnlockSecret = hasUnlockSecret,
+                        onSaveUnlockSecret = viewModel::saveUnlockSecret,
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

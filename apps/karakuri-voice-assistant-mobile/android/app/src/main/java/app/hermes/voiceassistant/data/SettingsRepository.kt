@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.hermes.voiceassistant.accessibility.AndroidToolSwitch
 import app.hermes.voiceassistant.earfun.EarFunTapSide
 import app.hermes.voiceassistant.eveng2.EvenG2DisplayLayout
 import app.hermes.voiceassistant.eveng2.EvenG2HardwareDisplayConfig
@@ -140,6 +141,12 @@ data class AppSettings(
     val companionReplyWindowSeconds: Int = 25,
     val companionToolsEnabled: Boolean = true,
     val companionAllowTier2Tools: Boolean = true,
+    /** Bot が読み、操作してよいアプリ */
+    val androidToolPackages: Set<String> = emptySet(),
+    /** Bot の動きを、カーソルと軌跡で見せる */
+    val androidShowPointer: Boolean = true,
+    /** 外した制限。控えには入れない */
+    val androidToolSwitches: Set<AndroidToolSwitch> = emptySet(),
 ) {
     val normalizedServerUrl: String
         get() = normalizeBaseUrl(serverUrl)
@@ -339,6 +346,9 @@ class SettingsRepository(private val context: Context) {
         val COMPANION_REPLY_WINDOW_SEC = intPreferencesKey("companion_reply_window_sec")
         val COMPANION_TOOLS_ENABLED = booleanPreferencesKey("companion_tools_enabled")
         val COMPANION_ALLOW_TIER2_TOOLS = booleanPreferencesKey("companion_allow_tier2_tools")
+        val ANDROID_TOOL_PACKAGES = stringSetPreferencesKey("android_tool_packages")
+        val ANDROID_SHOW_POINTER = booleanPreferencesKey("android_show_pointer")
+        val ANDROID_TOOL_SWITCHES = stringSetPreferencesKey("android_tool_switches")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -424,6 +434,9 @@ class SettingsRepository(private val context: Context) {
             companionReplyWindowSeconds = (prefs[Keys.COMPANION_REPLY_WINDOW_SEC] ?: 25).coerceIn(0, 120),
             companionToolsEnabled = prefs[Keys.COMPANION_TOOLS_ENABLED] ?: true,
             companionAllowTier2Tools = prefs[Keys.COMPANION_ALLOW_TIER2_TOOLS] ?: true,
+            androidToolPackages = prefs[Keys.ANDROID_TOOL_PACKAGES] ?: emptySet(),
+            androidShowPointer = prefs[Keys.ANDROID_SHOW_POINTER] ?: true,
+            androidToolSwitches = AndroidToolSwitch.fromKeys(prefs[Keys.ANDROID_TOOL_SWITCHES] ?: emptySet()),
         )
     }
 
@@ -728,6 +741,29 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.COMPANION_ALLOW_TIER2_TOOLS] = enabled }
     }
 
+    suspend fun setAndroidToolPackageEnabled(packageName: String, enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.ANDROID_TOOL_PACKAGES] ?: emptySet()
+            prefs[Keys.ANDROID_TOOL_PACKAGES] = if (enabled) current + packageName else current - packageName
+        }
+    }
+
+    suspend fun clearAndroidToolPackages() {
+        context.settingsDataStore.edit { it[Keys.ANDROID_TOOL_PACKAGES] = emptySet() }
+    }
+
+    suspend fun updateAndroidShowPointer(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.ANDROID_SHOW_POINTER] = enabled }
+    }
+
+    suspend fun setAndroidToolSwitches(switches: Set<AndroidToolSwitch>, enabled: Boolean) {
+        val keys = switches.map { it.key }.toSet()
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.ANDROID_TOOL_SWITCHES] ?: emptySet()
+            prefs[Keys.ANDROID_TOOL_SWITCHES] = if (enabled) current + keys else current - keys
+        }
+    }
+
     /**
      * Atomically replaces all persisted application settings from a decoded backup.
      */
@@ -798,6 +834,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.COMPANION_REPLY_WINDOW_SEC] = settings.companionReplyWindowSeconds.coerceIn(0, 120)
             prefs[Keys.COMPANION_TOOLS_ENABLED] = settings.companionToolsEnabled
             prefs[Keys.COMPANION_ALLOW_TIER2_TOOLS] = settings.companionAllowTier2Tools
+            prefs[Keys.ANDROID_TOOL_PACKAGES] = settings.androidToolPackages
+            prefs[Keys.ANDROID_SHOW_POINTER] = settings.androidShowPointer
+            prefs[Keys.ANDROID_TOOL_SWITCHES] = settings.androidToolSwitches.map { it.key }.toSet()
         }
     }
 }

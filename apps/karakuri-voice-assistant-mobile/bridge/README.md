@@ -10,7 +10,7 @@ Android アプリ（`android/`）と Hermes Agent を常駐 WebSocket（JSON-RPC
    - スマホ圏外・切断中の通知を保持し、再接続時に TTL 内の未配信メッセージだけを自動再送します（3件以上はまとめ読みモード）。
 3. **MCP サーバー（HTTP `/mcp` & stdio `mcp_stdio.py`）**
    - 組み込みツール: `mobile_notify` / `mobile_device_state` / `mobile_recent_history`
-   - 動的ツール: 接続中 Android 端末が `node.register` で登録した `android_*` ツールをそのまま Hermes の MCP ツールとして公開・実行します。
+   - 動的ツール: 接続中 Android 端末が `node.register` で登録した `android_*` ツールをそのまま Hermes の MCP ツールとして公開・実行します。結果の `text` と `image` は MCP の文字と画像に、`ok: false` は `isError` になります。端末が登録し直すと、公開する一覧も置き換わります。
 4. **HTTP API**
    - `GET /health`
    - `GET /v1/nodes`

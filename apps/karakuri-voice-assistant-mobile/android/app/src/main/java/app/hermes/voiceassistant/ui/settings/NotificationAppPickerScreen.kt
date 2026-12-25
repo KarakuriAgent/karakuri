@@ -43,10 +43,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.hermes.voiceassistant.accessibility.AndroidScreenPort
+import app.hermes.voiceassistant.accessibility.AppAccess
 
 private val PickerBgDark = Color(0xFF0B0F1E)
 private val PickerCardDark = Color(0xFF14182C)
@@ -57,9 +60,54 @@ fun NotificationAppPickerScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
 ) {
+    val settings by viewModel.settings.collectAsState()
+    AppPickerScreen(
+        viewModel = viewModel,
+        title = "通知対象アプリを選択",
+        note = "Even G2 へ表示",
+        selectedPackages = settings.evenG2NotificationPackages,
+        onToggle = viewModel::toggleEvenG2NotificationPackage,
+        onClear = viewModel::clearEvenG2NotificationPackages,
+        onBack = onBack,
+    )
+}
+
+/** Bot が読み、操作してよいアプリ。制限のスイッチで扱うものは、選んでも効かないので出さない */
+@Composable
+fun AndroidToolAppPickerScreen(
+    viewModel: SettingsViewModel,
+    onBack: () -> Unit,
+) {
+    val settings by viewModel.settings.collectAsState()
+    val context = LocalContext.current
+    val hidden = remember {
+        AppAccess.SYSTEM_PACKAGES + AndroidScreenPort.systemPackages(context) + AppAccess.KARAKURI_MOBILE_PACKAGE
+    }
+    AppPickerScreen(
+        viewModel = viewModel,
+        title = "Bot が使うアプリを選択",
+        note = "読んだ画面は Bot のモデルに送られます",
+        selectedPackages = settings.androidToolPackages,
+        hiddenPackages = hidden,
+        onToggle = viewModel::toggleAndroidToolPackage,
+        onClear = viewModel::clearAndroidToolPackages,
+        onBack = onBack,
+    )
+}
+
+@Composable
+private fun AppPickerScreen(
+    viewModel: SettingsViewModel,
+    title: String,
+    note: String,
+    selectedPackages: Set<String>,
+    onToggle: (String, Boolean) -> Unit,
+    onClear: () -> Unit,
+    onBack: () -> Unit,
+    hiddenPackages: Set<String> = emptySet(),
+) {
     BackHandler(onBack = onBack)
 
-    val settings by viewModel.settings.collectAsState()
     val installedApps by viewModel.installedApps.collectAsState()
     val isLoading by viewModel.isLoadingInstalledApps.collectAsState()
 
@@ -71,11 +119,11 @@ fun NotificationAppPickerScreen(
         viewModel.loadInstalledApps()
     }
 
-    val selectedPackages = settings.evenG2NotificationPackages
     val filteredApps = remember(installedApps, selectedPackages, searchQuery, selectedOnly, includeSystemApps) {
         val q = searchQuery.trim().lowercase()
         installedApps
             .filter { app ->
+                if (app.packageName in hiddenPackages) return@filter false
                 val isSelected = selectedPackages.contains(app.packageName)
                 if (selectedOnly && !isSelected) return@filter false
                 if (!includeSystemApps && !app.hasLauncherIntent && !isSelected) return@filter false
@@ -114,19 +162,19 @@ fun NotificationAppPickerScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "通知対象アプリを選択",
+                    text = title,
                     color = Color.White,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "${selectedPackages.size} 件選択中（Even G2 へ表示）",
+                    text = "${selectedPackages.size} 件選択中（$note）",
                     color = Color(0x99FFFFFF),
                     fontSize = 12.sp,
                 )
             }
             if (selectedPackages.isNotEmpty()) {
-                TextButton(onClick = { viewModel.clearEvenG2NotificationPackages() }) {
+                TextButton(onClick = onClear) {
                     Text("全解除", color = PickerAccentCyan, fontSize = 12.sp)
                 }
             }
@@ -223,7 +271,7 @@ fun NotificationAppPickerScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (checked) Color(0xFF1A2542) else PickerCardDark)
                             .clickable {
-                                viewModel.toggleEvenG2NotificationPackage(app.packageName, !checked)
+                                onToggle(app.packageName, !checked)
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -249,7 +297,7 @@ fun NotificationAppPickerScreen(
                         Checkbox(
                             checked = checked,
                             onCheckedChange = { next ->
-                                viewModel.toggleEvenG2NotificationPackage(app.packageName, next)
+                                onToggle(app.packageName, next)
                             },
                         )
                     }
