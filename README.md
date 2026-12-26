@@ -26,6 +26,7 @@ KarakuriAgent が公式に用意している外部プラグインです。いず
 | [karakuri-tile-location-plugin](https://github.com/KarakuriAgent/karakuri-tile-location-plugin)（Tile 位置情報） | Tile の位置と移動履歴を地図で見られ、登録地への出入りや見張り依頼で Bot を起こせます |
 | [karakuri-route-plugin](https://github.com/KarakuriAgent/karakuri-route-plugin)（経路と移動時間） | Google Maps と NAVITIME で所要時間と経路を調べ、予定に対する移動予定や重なりを見つけます |
 | [karakuri-muse-plugin](https://github.com/KarakuriAgent/karakuri-muse-plugin)（Muse） | 自分の Meta Muse を Bot の 1 人として、いつもの画面で話せます。Muse から話しかけてきたことも届き、選んだ karakuri の道具を使わせることもできます |
+| [karakuri-voice-assistant](https://github.com/KarakuriAgent/karakuri-voice-assistant)（音声アシスタント） | Android のアプリから Bot と声で話せます。Bot の返信や承認待ちをスマホに届けて読み上げ、Bot がスマホの画面を読んで操作することもできます（導入時の「リポジトリ内のフォルダ」は `plugin`） |
 
 ## 画面
 
