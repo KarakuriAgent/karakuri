@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">Karakuri Voice</string>
-    <string name="notification_channel_assistant">音声アシスタント</string>
-    <string name="notification_channel_assistant_desc">Karakuri 音声アシスタント動作中の通知</string>
-    <string name="notification_assistant_title">Karakuri 音声アシスタント</string>
-    <string name="notification_assistant_text">音声通話セッションを実行中</string>
-    <string name="accessibility_service_description">Karakuri の Bot が、あなたの代わりにスマホの画面を読み、アプリを操作できるようにします。対象のアプリと制限は、アプリの設定で選べます。読んだ画面の内容は Karakuri に送られ、会話の履歴に残ります。</string>
-</resources>

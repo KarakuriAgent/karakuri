@@ -88,7 +88,7 @@ export interface AgentVoiceConfig {
 
 ### モバイル・常駐連携用の個人用 API トークン（`api_tokens`）
 
-現在の認証はブラウザ用の `krk_session` Cookie（作成から固定 168 時間で失効＋状態変更時に `Origin` 一致必須）と OIDC IdP 発行の Bearer JWT のみとなっている。スマホのロック画面やイヤホンの 1 タップから即座に音声対話を始めるモバイルアプリや Companion Bridge が期限切れで止まらないよう、設定画面で発行・失効できる個人用 API トークンを足す。
+現在の認証はブラウザ用の `krk_session` Cookie（作成から固定 168 時間で失効＋状態変更時に `Origin` 一致必須）と OIDC IdP 発行の Bearer JWT のみとなっている。スマホのロック画面やイヤホンの 1 タップから即座に音声対話を始めるモバイルアプリが期限切れで止まらないよう、設定画面で発行・失効できる個人用 API トークンを足す。
 
 ```ts
 export interface ApiTokenView {
@@ -158,7 +158,7 @@ LLM の全文出力を待ってから音声合成を始めると応答が遅く�
 | **質問待ち** | `question.asked` | Web 画面（`handsFree: false`）では「画面で確認を待っています」と 1 文読み上げ、背後のカード操作を待つ。ハンズフリー端末（`handsFree: true`）では Bot が止まらないよう自動で見送り（`decline`）、理由を声で答える |
 | **同じグループの別 Bot からの返信到着** | `EventHub` で対象 Bot の新しい実行が始まった | 通話セッションが繋がっている間は、`message_agent` の返信で始まった自律実行の応答も同じ通話ストリームに流して読み上げる |
 | **クライアントからの明示操作** | `input.interrupt`（EarFun 1 タップ等） | `tts.clear` ＋ 合成中断 ＋ 実行中なら `abort` し、即座に聞き取り待機へ戻す |
-| **終話** | 終了意図または無音時間切れ、`session.stop` | モバイル（`autoEndOnFarewell: true`）では、終了の挨拶に付けた終話トークンまたは `silenceTimeoutSeconds` 経過で最後の読み上げ完了後に `session.ended` を送って閉じる。Web 画面ではユーザーが赤い終了ボタンを押すまで繋ぎっぱなしにする。`session.stop` は通話だけを終え、実行中の作業は続く。音声アシスタントのアプリ（`apps/karakuri-voice-assistant-mobile`）は、ユーザーが閉じるときに `input.interrupt` を先に送り、作業も止める（閉じた後もスマホの操作が続かないように） |
+| **終話** | 終了意図または無音時間切れ、`session.stop` | モバイル（`autoEndOnFarewell: true`）では、終了の挨拶に付けた終話トークンまたは `silenceTimeoutSeconds` 経過で最後の読み上げ完了後に `session.ended` を送って閉じる。Web 画面ではユーザーが赤い終了ボタンを押すまで繋ぎっぱなしにする。`session.stop` は通話だけを終え、実行中の作業は続く。音声アシスタントのアプリ（[karakuri-voice-assistant](https://github.com/KarakuriAgent/karakuri-voice-assistant)）は、ユーザーが閉じるときに `input.interrupt` を先に送り、作業も止める（閉じた後もスマホの操作が続かないように） |
 
 - **言い足し（`steer`）は道具の実行中だけにする。** pi の `steer` は「今の返答が書き終わってから」会話に入る。考え中に言い足すと、前の質問への答えが最後まで書かれて読み上げられ、言い足しはその後で初めてモデルに届く。道具の実行中なら、道具の結果と一緒に次の生成の前に届くので、言い足しとして意味を持つ
 - **通話中の承認は、声と 2 つのボタンだけで決める。**
@@ -312,7 +312,7 @@ type VoiceServerEvent =
 2. **エージェント・Bot 編集画面（`AgentForm.tsx`）**：
    - 音声が有効なとき、「声」欄（`共通の設定を使う` ／ `この Bot だけの声を設定する` ＋「試しに聴く」）を表示する
 3. **「一般」タブ（`GeneralTab.tsx`）**：
-   - アカウント欄の下に「API トークン」カードを足し、モバイルアプリ・Companion Bridge 用のトークン発行（1 度だけ表示＆コピー）と一覧・削除ができるようにする
+   - アカウント欄の下に「API トークン」カードを足し、モバイルアプリ用のトークン発行（1 度だけ表示＆コピー）と一覧・削除ができるようにする
 
 ## 8. 気をつけること・守れないもの
 

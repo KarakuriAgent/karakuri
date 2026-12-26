@@ -6,7 +6,7 @@
 
 スマホで karakuri を、Web の画面ではなくアプリとして使えるようにする。アプリは Android の端末の上で動き、karakuri のサーバーには HTTP の API（と SSE・WebSocket）だけでつなぐ。Web の画面をブラウザや WebView で開いて使うものではない。
 
-音声アシスタントのアプリ（`apps/karakuri-voice-assistant-mobile`）とは別のアプリで、統合しない。
+音声アシスタントのアプリ（[karakuri-voice-assistant](https://github.com/KarakuriAgent/karakuri-voice-assistant)）とは別のアプリで、統合しない。
 
 最終的には、Web でできることをすべてアプリでもできるようにする。作る順番は 11 章。
 

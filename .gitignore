@@ -5,19 +5,11 @@ node_modules
 .data
 apps/web/dist
 
-# Android mobile app (apps/karakuri-voice-assistant-mobile/android)
-apps/karakuri-voice-assistant-mobile/android/.gradle/
-apps/karakuri-voice-assistant-mobile/android/build/
-apps/karakuri-voice-assistant-mobile/android/app/build/
-apps/karakuri-voice-assistant-mobile/android/app/.cxx/
-apps/karakuri-voice-assistant-mobile/android/local.properties
-apps/karakuri-voice-assistant-mobile/android/keystore.properties
+# 署名の鍵
 *.keystore
 *.jks
 keystore.properties
 
-# Python Companion Bridge (apps/karakuri-voice-assistant-mobile/bridge)
-apps/karakuri-voice-assistant-mobile/bridge/.venv/
-apps/karakuri-voice-assistant-mobile/bridge/.env
+# Python
 __pycache__/
 *.py[cod]

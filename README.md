@@ -92,5 +92,5 @@ pnpm start
 
 - **導入・全般**：[setup.md](docs/setup.md)（導入と運用）・[api.md](docs/api.md)（HTTP API）・[architecture.md](docs/architecture.md)（構成）
 - **会話・記憶**：[bot-ui.md](docs/bot-ui.md)・[bot-memory.md](docs/bot-memory.md)・[long-term-memory.md](docs/long-term-memory.md)・[chat-compaction.md](docs/chat-compaction.md)・[conversation-search.md](docs/conversation-search.md)・[model-override.md](docs/model-override.md)
-- **道具・拡張**：[tools.md](docs/tools.md)・[tool-approval.md](docs/tool-approval.md)・[web-tools.md](docs/web-tools.md)・[image-generation.md](docs/image-generation.md)・[command-execution.md](docs/command-execution.md)・[file-tools.md](docs/file-tools.md)・[skills.md](docs/skills.md)・[mcp.md](docs/mcp.md)・[plugins.md](docs/plugins.md)・[proactive.md](docs/proactive.md)・[android-tools.md](docs/android-tools.md)
+- **道具・拡張**：[tools.md](docs/tools.md)・[tool-approval.md](docs/tool-approval.md)・[web-tools.md](docs/web-tools.md)・[image-generation.md](docs/image-generation.md)・[command-execution.md](docs/command-execution.md)・[file-tools.md](docs/file-tools.md)・[skills.md](docs/skills.md)・[mcp.md](docs/mcp.md)・[plugins.md](docs/plugins.md)・[proactive.md](docs/proactive.md)
 - **自動化・通知・音声・アプリ**：[schedule.md](docs/schedule.md)・[notifications.md](docs/notifications.md)・[voice.md](docs/voice.md)・[mobile-app.md](docs/mobile-app.md)

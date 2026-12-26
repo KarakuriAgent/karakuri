@@ -1,3 +1,0 @@
--keepattributes *Annotation*, InnerClasses
--dontwarn kotlinx.serialization.**
--keep class app.hermes.voiceassistant.hermes.** { *; }

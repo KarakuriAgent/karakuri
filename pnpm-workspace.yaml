@@ -1,7 +1,6 @@
 packages:
   - packages/*
   - apps/*
-  - '!apps/karakuri-voice-assistant-mobile'
 minimumReleaseAgeExclude:
   - '@hono/node-server@2.1.13'
   - chibi-runtime@0.4.0
