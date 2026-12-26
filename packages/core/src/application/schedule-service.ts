@@ -183,8 +183,8 @@ export class ScheduleService {
     return Promise.all(
       runs.map(async (r) => {
         const outcome = await this.outcome(r);
-        const last = outcome?.runId && !outcome.silent ? messages.findLast((m) => m.role === "assistant" && m.meta.runId === outcome.runId) : undefined;
-        const reply = last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").trim();
+        const last = outcome?.runId ? messages.findLast((m) => m.role === "assistant" && m.meta.runId === outcome.runId) : undefined;
+        const reply = last?.meta.silent ? undefined : last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").trim();
         return { ...r, ...(outcome ? { outcome } : {}), ...(reply ? { reply } : {}) };
       }),
     );

@@ -231,6 +231,22 @@ describe.each([
       expect(await unread("bob")).toBe(true);
     });
 
+    it("keeps what the bot wrote before the signal, without telling the user", async () => {
+      reply = () => fauxAssistantMessage("報告しました。\n\n**[SILENT]**\n");
+      const s = await add();
+      await at("2026-12-17T07:00:00+09:00");
+      const last = (await history()).at(-1);
+      expect(last.parts).toEqual([{ type: "text", text: "報告しました。" }]);
+      expect(last.meta.quiet).toBe(true);
+      expect(last.meta.silent).toBeUndefined();
+      expect(await unread("alice")).toBe(false);
+      expect((await runs(s.id))[0]).toMatchObject({ outcome: { status: "done", silent: true }, reply: "報告しました。" });
+      // 文の途中に出てきただけなら、普通の返事
+      reply = () => fauxAssistantMessage("[SILENT]\nの使い方を変えました");
+      await at("2026-12-18T07:00:00+09:00");
+      expect(await unread("alice")).toBe(true);
+    });
+
     it("reports to the main bot, which alone tells the user", async () => {
       await call("PUT", "/v1/settings", { mainBotId: "bob" });
       let n = 0;

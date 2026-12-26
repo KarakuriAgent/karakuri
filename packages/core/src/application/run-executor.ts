@@ -5,7 +5,7 @@ import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHan
 import { visibleHistory } from "./context-window.js";
 import { attachmentIds, defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage, voiceGuideText } from "./message-format.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
-import { isSilentReply, maybeSilent } from "./silence.js";
+import { beforeSilence, isSilentReply, maybeSilent } from "./silence.js";
 import type { AgentSpecBuilder, SpecExtras } from "./spec-builder.js";
 
 export interface RunExecutorDeps {
@@ -341,11 +341,8 @@ export class RunExecutor {
           continue;
         }
         if (e.type === "message.completed") {
-          const silent = !!req.maySilence?.() && isSilence(e.message);
-          const message =
-            silent || (req.voice && e.message.role === "assistant" && !e.message.meta.voice)
-              ? { ...e.message, meta: { ...e.message.meta, ...(req.voice ? { voice: true } : {}), ...(silent ? { silent: true as const } : {}) } }
-              : e.message;
+          const checked = req.maySilence?.() ? markSilence(e.message) : e.message;
+          const message = req.voice && checked.role === "assistant" && !checked.meta.voice ? { ...checked, meta: { ...checked.meta, voice: true } } : checked;
           await stores.messages.append([message]);
           saved.push(message);
           if (message.meta.usage) usage = addUsage(usage, message.meta.usage);
@@ -399,10 +396,15 @@ export class RunExecutor {
   }
 }
 
-/** 黙って終える合図だけの応答か。道具を呼んでいる途中や、失敗した応答は含めない */
-function isSilence(m: ChatMessage): boolean {
-  if (m.role !== "assistant" || m.meta.error || m.parts.some((p) => p.type === "toolCall")) return false;
-  return isSilentReply(m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n"));
+/** 黙って終える合図のある応答に印を付ける。文もあれば、合図だけを消して残す。道具を呼んでいる途中や、失敗した応答は変えない */
+function markSilence(m: ChatMessage): ChatMessage {
+  if (m.role !== "assistant" || m.meta.error || m.parts.some((p) => p.type === "toolCall")) return m;
+  const text = m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+  if (isSilentReply(text)) return { ...m, meta: { ...m.meta, silent: true } };
+  const rest = beforeSilence(text);
+  if (rest === undefined) return m;
+  const first = m.parts.findIndex((p) => p.type === "text");
+  return { ...m, parts: m.parts.flatMap((p, i): ChatMessage["parts"] => (p.type !== "text" ? [p] : i === first ? [{ ...p, text: rest }] : [])), meta: { ...m.meta, quiet: true } };
 }
 
 /** 最後の通話開始より後のメッセージのうち、モデルに見えている履歴に添えてある音声通話の決まり */

@@ -196,7 +196,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | PUT / DELETE | `/v1/bots/:id/schedules/:sid` | 変更（省略した項目は維持。`script` は `null` で外す）・削除 |
 | POST | `/v1/bots/:id/schedules/:sid/run` | 今すぐ動かす（`202`）。次の時刻は変わらない |
 | POST | `/v1/bots/:id/schedules/:sid/confirm` | Bot が書いた指示を確認した。`{"instruction"}` に見ていた指示を入れる。今のものと違えば 409 |
-| GET | `/v1/bots/:id/schedules/:sid/runs` | 実行の記録（新しい順に 50 件まで）。スクリプトの出力と Bot の返事を含む。黙って終えた回は `outcome.silent` が `true` で、返事はない |
+| GET | `/v1/bots/:id/schedules/:sid/runs` | 実行の記録（新しい順に 50 件まで）。スクリプトの出力と Bot の返事を含む。黙って終えた回は `outcome.silent` が `true` で、返事は、文を添えて終えたときだけある |
 | POST | `/v1/schedules/preview` | `{"cron","timezone"?}` から、次の 5 回 `{"runs"}` を返す |
 
 - `when` は `{"type":"once","at"}` か `{"type":"cron","expr","timezone"?}`。`timezone` を省くと設定のタイムゾーンに従う。5 分より短い間隔と過去の日時は 400
@@ -259,7 +259,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 - 送信時の `status` は `started`（実行を開始）/ `steering`（実行中の会話に追加。入ると `message.injected`）/ `queued`（順番待ち）のいずれかです。`steering` でも、会話に入る前に実行が終われば次の実行に回ります
 - `message_agent` は非同期です。相手の最終回答が送信元の会話に届き、送信元がもう一度動きます。やりとりできるのは同じグループで `messaging` が有効な Bot 同士だけで、互いの履歴は見えません。`files` に会話の画像の ID を入れると、画像も 4 枚まで渡せます（相手のモデルが画像を読めるときだけ）。返信は文字だけです
 - 1 つのユーザーメッセージから生まれる Bot 間のメッセージは、返信も含めて 20 件までです。同じ相手への同じ依頼は断り、返信への自動返信はしません
-- 予定・購読・プラグインの知らせで動いた Bot は、最後の返事を `[SILENT]` だけにすると黙って終わります。そのメッセージは `meta.silent` が `true` で、新着と通知の対象になりません（[docs/schedule.md](schedule.md#知らせることがないとき)）
+- 予定・購読・プラグインの知らせで動いた Bot は、最後の返事を `[SILENT]` だけにすると黙って終わります。そのメッセージは `meta.silent` が `true` で、新着と通知の対象になりません。文の後の最後の行に `[SILENT]` があれば、合図だけを消し、`meta.quiet` を `true` にして文を会話に残します（[docs/schedule.md](schedule.md#知らせることがないとき)）
 - サーバーの再起動で中断した実行は、やり直さずに失敗として送信元に伝えます。順番待ちのものは起動時に再開します
 - モデルに渡すのは、直近 10〜20 やりとりと中期記憶だけです。履歴は DB にすべて残ります。更新は返信の後に裏で行い、`memory.updating` / `memory.updated` / `memory.failed` を `/v1/events` に流します（設計の詳細は [docs/bot-memory.md](bot-memory.md)、画面やグループの仕様は [docs/bot-ui.md](bot-ui.md) を参照）
 - `/v1/sessions` のチャットは切り詰めず、すべて渡します。モデル本来のコンテキスト長に入らなくなりそうなときだけ、古い部分を要約に置き換えます（実行の途中でも）。境目と要約はセッションの `context`（`startMessageId`・`trimmedAt`・`summary`）に入ります（詳細は [docs/chat-compaction.md](chat-compaction.md)）

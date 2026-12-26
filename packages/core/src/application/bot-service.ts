@@ -1065,7 +1065,7 @@ function outcomeOf(r: { messages: ChatMessage[]; events: RunEvent[] }): Outcome 
   const end = r.events.at(-1);
   if (end?.type === "run.failed") return { error: end.aborted ? "ユーザーが中断しました" : end.error, aborted: end.aborted };
   const last = r.messages.filter((m) => m.role === "assistant").at(-1);
-  if (last?.meta.silent) return { silent: true };
+  if (last?.meta.silent || last?.meta.quiet) return { silent: true };
   // 選択肢を出して終えたときは、質問も伝える（通知の本文になる）
   const asked = last?.meta.card?.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])) ?? [];
   return { text: [...(last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])) ?? []), ...asked].join("\n").trim() };

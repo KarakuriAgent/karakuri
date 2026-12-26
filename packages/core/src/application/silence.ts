@@ -9,6 +9,13 @@ const MARKS = /^[\s`*]+/;
 /** 返事の全体が合図か。文の中に出てきただけなら、普通の返事 */
 export const isSilentReply = (text: string): boolean => text.replace(MARKS, "").replace(/[\s`*.。]+$/, "").toUpperCase() === SILENT;
 
+/** 最後の行だけが合図なら、それを除いた文。報告した後に、一言添えて終えるモデルがある */
+export function beforeSilence(text: string): string | undefined {
+  const t = text.trimEnd();
+  const i = t.lastIndexOf("\n");
+  return i >= 0 && isSilentReply(t.slice(i + 1)) ? t.slice(0, i).trimEnd() || undefined : undefined;
+}
+
 /** 書きかけの返事が、まだ合図になりうるか */
 export const maybeSilent = (text: string): boolean => {
   const t = text.replace(MARKS, "").toUpperCase();
