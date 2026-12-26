@@ -167,6 +167,52 @@ describe.each([
     expect((await t.call("GET", "/v1/bots")).json.every((b: any) => !b.state.asking)).toBe(true);
   });
 
+  it("reacts to what the user said, and can end the turn with only a reaction", async () => {
+    await t.c.tools.registerSystem();
+    const tools = [{ providerId: "reaction", include: ["react"] }];
+    for (const id of ["alice", "bob"]) expect((await t.call("PUT", `/v1/agents/${id}`, { name: id, modelId: "faux/faux-1", tools })).status).toBe(200);
+    const react = (args: object) => fauxAssistantMessage([fauxToolCall("react", args)], { stopReason: "toolUse" });
+    const say = async (text: string) => {
+      await t.call("POST", "/v1/bots/alice/chat/messages", { text });
+      await idle("alice", "bob");
+    };
+    const reactions = async () => (await history("alice")).filter((m) => m.role === "user").map((m) => m.meta.reactions);
+    const results = async () => (await history("alice")).filter((m) => m.role === "tool").map((m) => m.parts[0].content[0].text);
+
+    // リアクションだけで終える。モデルは続けて呼ばれない
+    faux.setResponses([react({ emoji: "👍", finish: true }), fauxAssistantMessage("呼ばれない")]);
+    await say("ありがとう");
+    expect(faux.state.callCount).toBe(1);
+    expect(await reactions()).toEqual([["👍"]]);
+    expect((await history("alice")).map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+
+    // 前の発言にも付けられ、返信も続けられる。モデルに渡す発言は変わらない
+    let seen = "";
+    faux.setResponses([react({ emoji: "❤", quote: "ありが" }), react({ emoji: "🎉" }), (ctx: any) => ((seen = JSON.stringify(ctx.messages.filter((m: any) => m.role === "user"))), fauxAssistantMessage("おめでとう"))]);
+    await say("受かった");
+    expect(await reactions()).toEqual([["👍", "❤️"], ["🎉"]]);
+    expect(seen).not.toContain("🎉");
+
+    // 外す。付いていないもの・絵文字でないもの・見つからない発言は断る
+    faux.setResponses([react({ emoji: "👍", quote: "ありが", remove: true }), react({ emoji: "👍", quote: "ありが", remove: true }), react({ emoji: "いいね" }), react({ emoji: "👍", quote: "ない文" }), fauxAssistantMessage("外しました")]);
+    await say("外して");
+    expect(await reactions()).toEqual([["❤️"], ["🎉"], undefined]);
+    expect((await results()).slice(-4)).toEqual([expect.stringContaining("外しました"), expect.stringContaining("付いていません"), expect.stringContaining("絵文字を 1 つ"), expect.stringContaining("見つかりません")]);
+
+    // ほかの Bot からの依頼では使えない
+    expect((await t.call("PUT", "/v1/agents/alice", { name: "alice", modelId: "faux/faux-1", tools: [] })).status).toBe(200);
+    let refused = "";
+    faux.setResponses(
+      Array.from({ length: 5 }, () => (ctx: any) => {
+        const last = ctx.messages.at(-1);
+        if (last.role === "toolResult") return textOf(last).includes("リアクション") ? ((refused = textOf(last)), fauxAssistantMessage("文章で")) : fauxAssistantMessage("頼みました");
+        return textOf(last).includes('kind="notice"') ? react({ emoji: "👍", finish: true }) : fauxAssistantMessage([sendTo("bob", "調べて", { expects_reply: false })], { stopReason: "toolUse" });
+      }),
+    );
+    await say("Bob に頼んで");
+    expect(refused).toContain("ほかの Bot からの依頼");
+  });
+
   it("continues one chat per bot, separate from sessions", async () => {
     faux.setResponses([
       fauxAssistantMessage("1"),

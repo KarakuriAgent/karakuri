@@ -4,7 +4,8 @@ import { isPosted, type CardActionRequest, type MessageCard, closestThinkingLeve
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolContext, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { isLoopback } from "../util/loopback.js";
-import { cardAccepts, closeChoices, mapCardFiles, newFileIndex } from "../util/ui-parts.js";
+import { toReactions, withReactions } from "../util/reactions.js";
+import { answerChoice, cardAccepts, closeChoices, countOpenChoices, mapCardFiles, newFileIndex } from "../util/ui-parts.js";
 import { fitHistoryInMemory, planContext } from "./context-window.js";
 import type { EventHub } from "./event-hub.js";
 import { forModel } from "./message-format.js";
@@ -22,6 +23,10 @@ export const MAX_CHAIN_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 16_000;
 /** message_agent で一度に渡せる画像 */
 const MAX_MESSAGE_IMAGES = 4;
+/** 選択肢の答えに添える、質問の引用の長さ */
+const MAX_QUESTION_QUOTE = 200;
+/** リアクションを付ける発言を、ここまでさかのぼって探す */
+const REACTION_LOOKBACK = 200;
 const SENDABLE_IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 export interface BotServiceDeps {
@@ -60,6 +65,8 @@ interface ActiveRun {
   joined?: boolean;
   /** 選択肢を出した */
   asked?: boolean;
+  /** 付けたリアクション。本文のない返信の、通知に使う */
+  reacted?: string;
 }
 
 /** Bot と、一覧に出す状態 */
@@ -232,7 +239,7 @@ export class BotService {
   }
 
   /** ユーザーからの送信。実行中でモデル設定が同じかつ先行待ちがなければ、その会話に追加する */
-  async send(botId: string, input: UserInput, opts: { override?: ModelOverride; voice?: boolean } = {}): Promise<SendResult> {
+  async send(botId: string, input: UserInput, opts: { override?: ModelOverride; voice?: boolean; choice?: true } = {}): Promise<SendResult> {
     return this.lock.run(botId, async () => {
       const bot = await this.getBot(botId);
       const chat = await this.ensureChat(botId);
@@ -252,6 +259,7 @@ export class BotService {
         ...(input.images?.length ? { images: input.images } : {}),
         ...(target.override ? { override: target.override } : {}),
         ...(opts.voice ? { voice: true } : {}),
+        ...(opts.choice ? { choice: true } : {}),
         status: "queued",
         expectsReply: false,
         chainId: id,
@@ -416,7 +424,7 @@ export class BotService {
       let card = patch.card === undefined ? old : (patch.card ? await this.keepCardFiles(m.sessionId, patch.card, files) : undefined);
       // お知らせは、返事待ちの印を出さない
       if (card?.waiting && (meta.notice || patch.notice)) card = { ...card, waiting: undefined };
-      await this.saveCard(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}), ...(patch.notice ? { notice: true as const } : {}) } });
+      await this.replaceMessage(botId, { ...m, ...(patch.text !== undefined ? { parts: [{ type: "text", text: patch.text }] } : {}), meta: { ...meta, ...(card ? { card } : {}), ...(patch.notice ? { notice: true as const } : {}) } });
       return true;
     });
   }
@@ -455,12 +463,58 @@ export class BotService {
     return undefined;
   }
 
-  /** ユーザーが発言したので、待っていた選択肢を閉じる */
+  /** ユーザーの発言にリアクションを付け外しする（Bot の道具） */
+  async react(botId: string, r: { emoji: string; remove: boolean; quote?: string; finish: boolean }): Promise<void> {
+    const a = this.active.get(botId);
+    if (!a) throw invalid("この会話ではリアクションを付けられません");
+    if (this.activeCalls.has(botId) || a.item.voice) throw invalid("音声通話ではリアクションを付けられません。言葉で返してください");
+    if (a.item.author.type === "agent" && !a.item.author.reply) throw invalid("ほかの Bot からの依頼では、リアクションを付けられません");
+    if ((await this.origin(botId))?.type === "channel") throw invalid("この相手にはリアクションが見えません。文章で返してください");
+    if (r.finish && a.item.author.type !== "user" && !a.joined) throw invalid("finish は、ユーザーの発言に答えるときだけ使えます");
+    await this.lock.run(botId, async () => {
+      const chat = await this.findChat(botId);
+      const recent = chat ? ((await this.d.stores.messages.page(chat.id, { limit: REACTION_LOOKBACK }))?.messages ?? []) : [];
+      const m = recent.findLast((x) => x.role === "user" && (!x.author || x.author.type === "user") && (!r.quote || x.parts.some((p) => p.type === "text" && p.text.includes(r.quote!))));
+      if (!m) throw invalid(r.quote ? "quote の文字を含むユーザーの発言が見つかりません" : "ユーザーの発言がありません");
+      const old = m.meta.reactions ?? [];
+      if (r.remove && !old.includes(r.emoji)) throw invalid(`その発言に ${r.emoji} は付いていません`);
+      await this.replaceMessage(botId, withReactions(m, r.remove ? old.filter((x) => x !== r.emoji) : toReactions([...old, r.emoji])));
+      if (!r.remove) a.reacted = r.emoji;
+    });
+  }
+
+  /** プラグインが、今の会話の発言のリアクションを入れ替える */
+  async setReactions(botId: string, messageId: string, reactions: string[]): Promise<boolean> {
+    return this.lock.run(botId, async () => {
+      const m = await this.d.stores.messages.get(messageId);
+      if (!m || m.role === "tool" || m.meta.call || m.meta.notice || (await this.findChat(botId))?.id !== m.sessionId) return false;
+      await this.replaceMessage(botId, withReactions(m, toReactions(reactions)));
+      return true;
+    });
+  }
+
+  /** ほかにも答えを待っている質問があれば、どれへの答えか分かるように、質問を引用する */
+  private async choiceText(sessionId: string, m: ChatMessage, option: string): Promise<string> {
+    let open = 0;
+    for (const id of (await this.d.stores.sessions.get(sessionId))?.waitingCards ?? []) {
+      const card = (await this.d.stores.messages.get(id))?.meta.card;
+      if (card) open += countOpenChoices(card);
+    }
+    if (open < 2) return option;
+    // 道具の質問はカードの中に、プラグインの質問は発言の本文にある
+    const asked = m.meta.card!.blocks.flatMap((b) => (b.type === "text" ? [b.text] : []));
+    const question = (asked.length ? asked : m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))).join(" ").replace(/\s+/g, " ").trim();
+    if (!question) return option;
+    const chars = [...question];
+    return `> ${chars.length > MAX_QUESTION_QUOTE ? `${chars.slice(0, MAX_QUESTION_QUOTE).join("")}…` : question}\n\n${option}`;
+  }
+
+  /** ユーザーが書いて発言したので、待っていた選択肢をすべて閉じる */
   private async closeChoices(botId: string, sessionId: string, text: string): Promise<void> {
     for (const id of (await this.d.stores.sessions.get(sessionId))?.waitingCards ?? []) {
       const m = await this.d.stores.messages.get(id);
       const card = m?.meta.card && closeChoices(m.meta.card, text);
-      if (m && card) await this.saveCard(botId, { ...m, meta: { ...m.meta, card } });
+      if (m && card) await this.replaceMessage(botId, { ...m, meta: { ...m.meta, card } });
     }
   }
 
@@ -477,9 +531,14 @@ export class BotService {
     }
     this.answering.add(messageId);
     try {
-      await this.send(chat.agentId, { text: req.say });
-      // 実行中で順番待ちになったときも、すぐに閉じる
-      await this.lock.run(chat.agentId, () => this.closeChoices(chat.agentId, chat.id, req.say));
+      const text = await this.choiceText(chat.id, m, req.say);
+      await this.send(chat.agentId, { text }, { choice: true });
+      // 閉じるのは、押したものだけ
+      await this.lock.run(chat.agentId, async () => {
+        const now = await this.d.stores.messages.get(messageId);
+        const answered = now?.meta.card && answerChoice(now.meta.card, req.say);
+        if (now && answered) await this.replaceMessage(chat.agentId, { ...now, meta: { ...now.meta, card: answered } });
+      });
     } finally {
       this.answering.delete(messageId);
     }
@@ -493,7 +552,8 @@ export class BotService {
     return (await this.findChat(botId))?.id === m.sessionId ? m : undefined;
   }
 
-  private async saveCard(botId: string, message: ChatMessage): Promise<void> {
+  /** 会話の発言を書き換えて、画面に伝える */
+  private async replaceMessage(botId: string, message: ChatMessage): Promise<void> {
     await this.d.stores.messages.append([message]); // 同じ ID なら、元の位置のまま置き換わる
     await this.setWaiting(message.sessionId, message.id, !!message.meta.card?.waiting);
     // 実行中なら、その実行のイベントと順番が入れ替わらないよう、同じ流れに載せる
@@ -636,7 +696,7 @@ export class BotService {
       // 連鎖のはじめまでたどって、本人以外が発端かを決める
       const root = ((await this.d.stores.inbox.get(item.chainId)) ?? item).author;
       const temporaryModel = target.modelId !== bot.modelId;
-      if (item.author.type === "user") await this.closeChoices(botId, chat.id, item.text);
+      if (item.author.type === "user" && !item.choice) await this.closeChoices(botId, chat.id, item.text);
       const run = await this.d.executor.start({
         session: chat,
         agent: bot,
@@ -709,7 +769,7 @@ export class BotService {
     active.notify = true;
     active.joined = true;
     await this.save([{ ...rest, status: "done", runId: active.run?.runId }]);
-    await this.closeChoices(item.agentId, sessionId, item.text);
+    if (!item.choice) await this.closeChoices(item.agentId, sessionId, item.text);
     return { input: { text: item.text, images }, receivedAt: item.createdAt, ...(item.voice ? { voice: true } : {}) };
   }
 
@@ -718,7 +778,7 @@ export class BotService {
       await this.d.stores.sessions.patch(sessionId, {
         lastRun: { ...(runId ? { runId } : {}), status: r.error ? "failed" : "completed", endedAt: this.now(), ...(r.error ? { error: r.error } : {}) },
       });
-      this.d.notifications?.finished({ id: runId ?? active.item.id, sessionId, text: r.text, error: r.error });
+      this.d.notifications?.finished({ id: runId ?? active.item.id, sessionId, text: r.text || (active.reacted && `${active.reacted} リアクションを付けました`), error: r.error });
     }
     await this.settle({ ...active.item, ...(runId ? { runId } : {}) }, r);
     this.publishState(active.item.agentId);

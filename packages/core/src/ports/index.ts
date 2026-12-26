@@ -190,7 +190,7 @@ export interface ToolResult {
   files?: { name: string; mimeType: string; data: Uint8Array }[];
   /** ユーザーに選んでもらう質問。道具を呼んだ応答にボタンで出し、そこで番を終える。Bot の会話だけ */
   choices?: { question: string; options: string[] };
-  /** この結果をモデルに渡して続けさせず、番を終える。core が付ける */
+  /** この結果をモデルに渡して続けさせず、番を終える */
   endTurn?: boolean;
 }
 

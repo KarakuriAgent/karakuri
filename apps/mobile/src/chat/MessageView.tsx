@@ -1,7 +1,7 @@
 // 会話の 1 件。Web の chat/Messages.tsx と bots/AgentCards.tsx の見た目を移したもの
 import { ArrowDownLeft, ArrowUpRight, Brain, Check, ChevronRight, Copy, Mic, Phone, PhoneOff, TriangleAlert } from "lucide-react-native";
 import { memo, useState } from "react";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import {
@@ -171,6 +171,7 @@ function AssistantMessage({ m, calls }: { m: ChatMessage; calls?: ToolCallView[]
         <Image key={i} source={{ uri: `data:${p.mimeType};base64,${p.data}` }} style={s.image} resizeMode="contain" />
       ))}
       {m.meta.card ? <MessageCardView messageId={m.id} card={m.meta.card} /> : null}
+      <Reactions m={m} style={{ alignSelf: "flex-start", marginTop: -8, marginLeft: 12 }} />
       {calls && <ToolCalls calls={calls} />}
       {m.meta.error && !aborted ? (
         <View style={[s.error, { backgroundColor: l.redBox }]}>
@@ -193,6 +194,18 @@ function AssistantMessage({ m, calls }: { m: ChatMessage; calls?: ToolCallView[]
           {usage ? <Text style={[s.foot, { color: l.faint }]}>{usage}</Text> : null}
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** 吹き出しの下の角に重ねる */
+function Reactions({ m, style }: { m: ChatMessage; style: ViewStyle }) {
+  const l = useLook();
+  if (!m.meta.reactions?.length) return null;
+  const text = m.meta.reactions.join(" ");
+  return (
+    <View style={[s.reactions, { backgroundColor: l.bg, borderColor: l.line }, style]} accessible accessibilityLabel={`リアクション：${text}`}>
+      <Text style={{ fontSize: 14, lineHeight: 20, color: l.sub }}>{text}</Text>
     </View>
   );
 }
@@ -225,6 +238,7 @@ function UserMessage({ m, accent }: { m: ChatMessage; accent: string }) {
           </Text>
         </View>
       ) : null}
+      <Reactions m={m} style={{ marginTop: -16, marginRight: 12 }} />
     </View>
   );
 }
@@ -338,6 +352,7 @@ const s = StyleSheet.create({
   footer: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 2, paddingLeft: 8 },
   foot: { fontSize: 12 },
   iconButton: { borderRadius: 6, padding: 6 },
+  reactions: { zIndex: 1, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
   userWrap: { alignItems: "flex-end", gap: 8 },
   userImages: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 },
   userImage: { width: 192, height: 192, borderRadius: 12, borderWidth: 1 },

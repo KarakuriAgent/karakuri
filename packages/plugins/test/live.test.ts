@@ -56,7 +56,7 @@ describe("PluginManager live reload, SDK resolution and cleanup", () => {
     mkdirSync(pluginsDir, { recursive: true, mode: 0o700 });
     drivers = new Map();
     runtime = {
-      bots: { listBots: async () => [], deliverPluginEvent: async () => "i1", postMessage: async () => "m1", updatePosted: async () => true, removePosted: async () => true, listPosted: async () => ({ messages: [] }), sendChannelMessage: async () => ({ inboxId: "i1", status: "queued" }), listMessages: async () => ({ messages: [], hasMore: false }) },
+      bots: { listBots: async () => [], deliverPluginEvent: async () => "i1", postMessage: async () => "m1", updatePosted: async () => true, removePosted: async () => true, setReactions: async () => true, listPosted: async () => ({ messages: [] }), sendChannelMessage: async () => ({ inboxId: "i1", status: "queued" }), listMessages: async () => ({ messages: [], hasMore: false }) },
       hub: { subscribe: () => (async function* () {})() } as never,
       clock,
       tools: {

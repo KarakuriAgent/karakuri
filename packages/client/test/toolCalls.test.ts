@@ -35,6 +35,13 @@ describe("toolCallViews", () => {
     expect(toolCallViews([...ms, user("u2")], [], true).get("a2")!.map((c) => c.status)).toEqual(["missing", "missing"]);
   });
 
+  it("hides a reaction once it is on the message, but shows a failed one", () => {
+    const ms = [user("u"), msg("a1", "assistant", [call("0", "react")]), msg("a2", "assistant", [call("1", "react"), call("2")])];
+    const v = toolCallViews([...ms, msg("r1", "tool", [result("0", "ok")]), msg("r2", "tool", [result("1", "x", true), result("2", "y")])], [], false);
+    expect(v.has("a1")).toBe(false);
+    expect(v.get("a2")!.map((c) => c.name)).toEqual(["react", "t"]);
+  });
+
   it("shows a result alone when its call is not loaded", () => {
     expect(toolCallViews([msg("r", "tool", [result("9", "x")])], [], false).get("r")).toMatchObject([{ callId: "9", status: "done" }]);
   });

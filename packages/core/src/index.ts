@@ -8,6 +8,7 @@ export * from "./util/external.js";
 export * from "./util/loopback.js";
 export * from "./util/keyed-lock.js";
 export * from "./util/stopwatch.js";
+export * from "./util/reactions.js";
 export * from "./util/ui-parts.js";
 export * from "./application/run-registry.js";
 export * from "./application/spec-builder.js";

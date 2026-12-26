@@ -293,7 +293,26 @@ export function cardAccepts(blocks: UiBlock[], req: CardActionRequest): boolean 
   });
 }
 
-/** 選択肢を閉じたカード。text（ユーザーの発言）が選択肢のどれかなら、それを選んだことにする。開いた選択肢がなければ undefined */
+const openChoices = (list: UiBlock[]): number => list.reduce((n, b) => n + (b.type === "card" ? openChoices(b.blocks) : b.type === "choices" && !b.closed ? 1 : 0), 0);
+export const countOpenChoices = (card: MessageCard): number => openChoices(card.blocks);
+
+/** カードの中の、option を持つ最初の質問にだけ答える。ほかの質問が残っていれば、まだ待つ。なければ undefined */
+export function answerChoice(card: MessageCard, option: string): MessageCard | undefined {
+  let found = false;
+  const answer = (list: UiBlock[]): UiBlock[] =>
+    list.map((b): UiBlock => {
+      if (b.type === "card") return { ...b, blocks: answer(b.blocks) };
+      if (found || b.type !== "choices" || b.closed || !b.options.includes(option)) return b;
+      found = true;
+      return { ...b, answer: option, closed: true };
+    });
+  const next = { ...card, blocks: answer(card.blocks) };
+  if (!found) return undefined;
+  if (!countOpenChoices(next)) delete next.waiting;
+  return next;
+}
+
+/** 選択肢をすべて閉じたカード。text（ユーザーの発言）が選択肢のどれかなら、それを選んだことにする。開いた選択肢がなければ undefined */
 export function closeChoices(card: MessageCard, text: string): MessageCard | undefined {
   let found = false;
   const close = (list: UiBlock[]): UiBlock[] =>

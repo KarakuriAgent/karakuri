@@ -102,9 +102,9 @@ export class ToolRunner {
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
-        const asked = this.ask(result, ctx);
+        const end = this.ask(result, ctx) || (!!result.endTurn && !result.isError);
         const r = await this.limit(await this.show(spec, this.parts(await this.keep(await this.label(result, ctx), ctx), ctx), ctx), ctx);
-        return asked ? { ...r, endTurn: true } : r;
+        return end ? { ...r, endTurn: true } : r;
       },
     };
   }

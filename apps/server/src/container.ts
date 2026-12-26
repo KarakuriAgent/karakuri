@@ -53,7 +53,7 @@ import { webPush } from "@karakuri/push-web";
 import { fcmPush } from "@karakuri/push-fcm";
 import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
-import { basicTools, choiceTools, conversationTools, scheduleTools } from "@karakuri/tools-basic";
+import { basicTools, choiceTools, conversationTools, reactionTools, scheduleTools } from "@karakuri/tools-basic";
 import { commandTools } from "@karakuri/tools-command";
 import { imageTools } from "@karakuri/tools-image";
 import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
@@ -175,6 +175,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     basicTools({ timezone: async () => (await stores.settings.get()).timezone }),
     scheduleTools({ service: () => schedules }),
     choiceTools({ claim: (id) => bots.claimChoices(id) }),
+    reactionTools({ react: (id, r) => bots.react(id, r) }),
     conversationTools({ search, origin: (id) => bots.origin(id), timezone: async () => (await stores.settings.get()).timezone }),
     webTools(),
     imageTools(),

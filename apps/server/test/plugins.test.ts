@@ -744,6 +744,44 @@ describe("plugins server integration", () => {
     await expect(bots.post({ botId: "alice", sourceName: "外", text: "x", card: { blocks: [] } })).rejects.toThrow(/部品/);
   });
 
+  it("closes only the pressed choices, says which question was answered, and sets reactions", async () => {
+    const { bots } = runtimeRef!;
+    const list = async () => (await call("GET", "/v1/bots/alice/chat/messages")).json.messages as any[];
+    const ask = async (text: string, ...options: string[][]) =>
+      ((await bots.post({ botId: "alice", sourceName: "外", text, card: { waiting: true, blocks: options.map((o) => ({ type: "choices" as const, options: o })) } })) as { messageId: string }).messageId;
+    const card = async (id: string) => (await list()).find((m) => m.id === id).meta.card;
+    const settled = (text: string) => vi.waitFor(async () => expect((await bots.history("alice")).messages.at(-1)?.text).toBe(text));
+    let n = 0;
+    modelReply = () => fauxAssistantMessage(`返事${++n}`);
+    const a = await ask("ランキングに\n参加する？", ["する", "しない"]);
+    const b = await ask("リストを見る？", ["見る", "しない"]);
+    const c = await ask("2 つの質問", ["朝", "夜"], ["肉", "魚"]);
+
+    expect((await call("POST", `/v1/messages/${a}/card`, { say: "しない" })).status).toBe(200);
+    await settled("返事1");
+    expect(await card(a)).toEqual({ blocks: [{ type: "choices", options: ["する", "しない"], answer: "しない", closed: true }] });
+    expect(await card(b)).toEqual({ waiting: true, blocks: [{ type: "choices", options: ["見る", "しない"] }] });
+    expect((await bots.history("alice")).messages.at(-2)!.text).toBe("> ランキングに 参加する？\n\nしない");
+
+    // 1 枚に 2 つあれば、残りを待つ
+    expect((await call("POST", `/v1/messages/${c}/card`, { say: "魚" })).status).toBe(200);
+    await settled("返事2");
+    expect(await card(c)).toEqual({ waiting: true, blocks: [{ type: "choices", options: ["朝", "夜"] }, { type: "choices", options: ["肉", "魚"], answer: "魚", closed: true }] });
+
+    // 書いて答えたら、すべて閉じる
+    await call("POST", "/v1/bots/alice/chat/messages", { text: "もういい" });
+    await settled("返事3");
+    for (const id of [b, c]) expect((await card(id)).waiting).toBeUndefined();
+
+    const said = (await list()).findLast((m) => m.role === "user").id;
+    expect(await bots.react("alice", said, ["😂", "だめ", "😂"])).toBe(true);
+    expect((await list()).find((m) => m.id === said).meta.reactions).toEqual(["😂"]);
+    expect(await bots.react("alice", said, [])).toBe(true);
+    expect((await list()).find((m) => m.id === said).meta.reactions).toBeUndefined();
+    expect(await bots.react("alice", "none", ["😂"])).toBe(false);
+    expect(await bots.react("bob", said, ["😂"])).toBe(false);
+  });
+
   it("lets plugins list registered models and call one once", async () => {
     const models = await runtimeRef!.models.list();
     expect(models).toEqual([expect.objectContaining({ id: "m1", providerId: "faux", contextWindow: 8000, maxTokens: 1000 })]);

@@ -186,7 +186,7 @@ export function createPluginSecrets(
 }
 
 export interface RuntimeServices {
-  bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "postMessage" | "updatePosted" | "removePosted" | "listPosted" | "sendChannelMessage" | "listMessages">;
+  bots: Pick<BotService, "listBots" | "deliverPluginEvent" | "postMessage" | "updatePosted" | "removePosted" | "setReactions" | "listPosted" | "sendChannelMessage" | "listMessages">;
   /** 登録したモデルと、それを 1 回だけ使う口 */
   models?: { list(): Promise<ModelConfig[]>; generate: CallModel };
   /** 登録した道具を、プラグインの権限で呼ぶ口 */
@@ -272,6 +272,12 @@ export function createPluginBotsFacade(
     async remove(botId: string, messageId: string): Promise<boolean> {
       requireCap(pluginId, granted, "bots:post");
       return allowed(botId) && rt().bots.removePosted(botId, pluginId, messageId);
+    },
+
+    async react(botId: string, messageId: string, reactions: string[]): Promise<boolean> {
+      requireCap(pluginId, granted, "bots:post");
+      if (!Array.isArray(reactions)) throw invalid("reactions は絵文字の配列で指定してください");
+      return allowed(botId) && rt().bots.setReactions(botId, messageId, reactions);
     },
 
     async posted(botId: string, before?: string) {

@@ -817,6 +817,8 @@ export interface ChatMessage {
     notice?: true;
     /** プラグインが、実行の途中に足した発言。道具の呼び出しと結果の間に入りうるので、モデルや記憶には渡さない */
     aside?: true;
+    /** 相手（Bot や、つないだ先のアシスタント）が付けた絵文字。画面に出すだけで、モデルには渡さない */
+    reactions?: string[];
     /** 古い部分を置き換えた要約（チャットの compact）。モデルに渡すときだけ作り、保存しない */
     compacted?: true;
   };
@@ -855,6 +857,8 @@ export interface InboxItem {
   override?: ModelOverride;
   /** 音声通話からの発言か */
   voice?: boolean;
+  /** 選択肢を押した答え。押したカードはもう閉じてあるので、ほかの選択肢は閉じない */
+  choice?: true;
   status: "queued" | "running" | "done" | "failed";
   /** 最終回答を送信元の Bot に返すか */
   expectsReply: boolean;
@@ -979,7 +983,7 @@ export type RunEvent =
   | { type: "question.asked"; runId: string; question: ToolQuestion }
   | { type: "question.resolved"; runId: string; questionId: string }
   | { type: "message.completed"; runId: string; message: ChatMessage }
-  /** 会話のメッセージに添えたカードが変わった */
+  /** 会話のメッセージに添えたカードかリアクションが変わった */
   | { type: "message.updated"; runId: string; message: ChatMessage }
   /** 会話が長くなったので、古い部分を要約している（チャットだけ） */
   | { type: "context.compacting"; runId: string }
@@ -1047,7 +1051,7 @@ export type ServerEvent =
   | { agentId: string; event: { type: "call.marker"; sessionId: string; message: ChatMessage } }
   /** プラグインが Bot の発言を足した */
   | { agentId: string; event: { type: "message.posted"; sessionId: string; message: ChatMessage } }
-  /** プラグインが、足した発言を書き換えた・消した。選択肢に答えたときも */
+  /** プラグインが、足した発言を書き換えた・消した。選択肢に答えたとき、リアクションが変わったときも */
   | { agentId: string; event: { type: "message.updated"; sessionId: string; message: ChatMessage } }
   | { agentId: string; event: { type: "message.removed"; sessionId: string; messageId: string } }
   | { agentId: string; event: { type: "memory.updating" } }

@@ -315,6 +315,8 @@ export interface PluginBotsFacade {
   update(input: PluginPostUpdate): Promise<boolean>;
   /** 自分が足した発言を消す。見つからなければ false。"bots:post" が要る */
   remove(botId: string, messageId: string): Promise<boolean>;
+  /** 会話の発言（ユーザーのものも）のリアクションを、この絵文字の並びに入れ替える。空なら外す。絵文字でないものは捨てる。見つからなければ false。"bots:post" が要り、allowedBots で許可した Bot だけ */
+  react(botId: string, messageId: string, reactions: string[]): Promise<boolean>;
   /** 自分が足した発言だけを、会話の新しい方から見る。next があれば、before に渡すと続きを見られる。"bots:post" が要る */
   posted(botId: string, before?: string): Promise<{ messages: { id: string; text: string; at: string; card?: MessageCard }[]; next?: string }>;
   /** Bot の会話を読む。capabilities に "bots:read" が要り、allowedBots で許可した Bot だけ読める */

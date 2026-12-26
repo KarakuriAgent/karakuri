@@ -118,6 +118,16 @@ function CallMarkerMessage({ m }: { m: ChatMessage }) {
   );
 }
 
+/** 吹き出しの下の角に重ねる */
+function Reactions({ m, className }: { m: ChatMessage; className: string }) {
+  if (!m.meta.reactions?.length) return null;
+  return (
+    <div className={cx("relative z-10 w-fit rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-sm leading-5 dark:border-zinc-700 dark:bg-zinc-900", className)} role="img" aria-label={`リアクション：${m.meta.reactions.join(" ")}`}>
+      {m.meta.reactions.join(" ")}
+    </div>
+  );
+}
+
 function UserMessage({ m }: { m: ChatMessage }) {
   const images = m.parts.filter((p): p is Extract<Part, { type: "image" }> => p.type === "image");
   const ch = m.author?.type === "channel" ? m.author : undefined;
@@ -140,6 +150,7 @@ function UserMessage({ m }: { m: ChatMessage }) {
         {m.meta.voice && <Mic className="mr-1.5 -mt-0.5 inline size-3.5 opacity-80" aria-label="音声入力" />}
         {textOf(m.parts)}
       </div>
+      <Reactions m={m} className="-mt-4 mr-3" />
     </div>
   );
 }
@@ -180,6 +191,7 @@ function AssistantMessage({ m, calls, model }: { m: ChatMessage; calls?: ToolCal
         </div>
       )}
       {m.meta.card && <MessageCardView messageId={m.id} card={m.meta.card} />}
+      <Reactions m={m} className="-mt-2 ml-3" />
       {calls && <ToolCalls calls={calls} />}
       {m.meta.error && m.meta.stopReason !== "aborted" && (
         <div className="mt-2 flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">

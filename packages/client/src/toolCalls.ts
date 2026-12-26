@@ -29,6 +29,8 @@ export interface ToolCallView {
 
 /** 選択肢を出す道具（tools-basic） */
 const ASK_CHOICE = "ask_choice";
+/** リアクションを付ける道具（tools-basic） */
+const REACT = "react";
 
 const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "appId" | "ui" | "files" | "approval"> => ({
   status: r.isError ? "error" : "done",
@@ -86,6 +88,12 @@ export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], run
       c.pending = approvals.find(mine);
       c.question = questions.find(mine);
     }
+  }
+  // 付いたリアクションは発言に出るので、カードは要らない
+  for (const [id, calls] of out) {
+    const shown = calls.filter((c) => c.name !== REACT || c.status === "error" || c.status === "missing" || c.pending);
+    if (shown.length) out.set(id, shown);
+    else out.delete(id);
   }
   return out;
 }
