@@ -39,6 +39,8 @@ export interface ScheduleServiceDeps {
   deliver(agentId: string, author: ScheduleAuthor, text: string, inboxId: string, mustTell?: boolean): Promise<void>;
   /** 予定や外からの知らせをきっかけに動いていて、ユーザーが関わっていないか */
   unattended(agentId: string): Promise<boolean>;
+  /** 予定が直接動かしている実行なら、その予定の id。ほかの Bot を介したものは含まない */
+  runningSchedule(agentId: string): string | undefined;
   ids: IdGenerator;
   clock: Clock;
   logger: Logger;
@@ -89,7 +91,7 @@ export class ScheduleService {
 
   async create(agentId: string, input: ScheduleInput, by: ScheduleEditor = { type: "user" }): Promise<ScheduleView> {
     return this.lock.run(`bot:${agentId}`, async () => {
-      await this.guard(agentId, by, { script: !!input.script, wakes: true });
+      await this.guard(agentId, by, { script: !!input.script, wakes: true, adds: input.when.type });
       if ((await this.d.stores.schedules.list()).filter((s) => s.agentId === agentId && !s.endedAt).length >= MAX_SCHEDULES_PER_BOT) throw invalid(`予定は、1 つの Bot に ${MAX_SCHEDULES_PER_BOT} 件までです`);
       const now = this.d.clock.now();
       const { when, nextRunAt } = resolveWhen(input.when, await this.timezone(), now);
@@ -103,6 +105,7 @@ export class ScheduleService {
         instruction: input.instruction,
         instructionBy: by.type === "user" || by.approved ? "user" : "bot",
         ...(input.script ? { script: input.script } : {}),
+        ...(input.canAddOnce && by.type === "user" ? { canAddOnce: true } : {}),
         ...(enabled ? { nextRunAt } : {}),
         createdAt: now.toISOString(),
       };
@@ -113,7 +116,7 @@ export class ScheduleService {
   async update(agentId: string, id: string, patch: ScheduleUpdate, by: ScheduleEditor = { type: "user" }): Promise<ScheduleView> {
     return this.lock.run(id, async () => {
       const cur = await this.load(agentId, id);
-      const { script: newScript, when: newWhen, ...rest } = patch;
+      const { script: newScript, when: newWhen, canAddOnce, ...rest } = patch;
       await this.guard(agentId, by, { script: !!newScript, wakes: !!newWhen || !!patch.enabled || !!newScript });
       const { nextRunAt: oldNext, script: oldScript, endedAt, ...base } = cur;
       const next: Schedule = { ...base, ...rest };
@@ -121,6 +124,10 @@ export class ScheduleService {
       if (newWhen && endedAt && patch.enabled === undefined) next.enabled = true;
       const script = newScript === undefined ? oldScript : newScript;
       if (script) next.script = script;
+      if (canAddOnce !== undefined && by.type === "user") {
+        if (canAddOnce) next.canAddOnce = true;
+        else delete next.canAddOnce;
+      }
       if (patch.instruction !== undefined) {
         const own = by.type === "user" || by.approved;
         if (own) next.instructionBy = "user";
@@ -240,14 +247,23 @@ export class ScheduleService {
     return s;
   }
 
-  private async guard(agentId: string, by: ScheduleEditor, o: { script: boolean; wakes: boolean }): Promise<void> {
+  private async guard(agentId: string, by: ScheduleEditor, o: { script: boolean; wakes: boolean; adds?: Schedule["when"]["type"] }): Promise<void> {
     if ((await this.d.stores.agents.get(agentId))?.kind !== "bot") throw invalid("予定を使えるのは Bot だけです");
     if (by.type === "bot") {
-      if (o.wakes && (await this.d.unattended(agentId))) throw invalid("予定や外からの知らせで動いているときは、予定を増やしたり、時刻を変えたりできません。必要なら、ユーザーに伝えてください");
+      if (o.wakes && (await this.d.unattended(agentId))) {
+        if (!(await this.canAddOnce(agentId))) throw invalid("予定や外からの知らせで動いているときは、予定を増やしたり、時刻を変えたりできません。必要なら、ユーザーに伝えてください");
+        if (o.adds !== "once") throw invalid("この予定から登録できるのは、1 回だけの予定（at か after_minutes）です。繰り返しの登録と、今ある予定の時刻の変更はできません");
+      }
       if (o.script && !by.approved) throw invalid("スクリプトの登録には、ユーザーの承認が必要です");
     }
     const problem = o.script ? await this.d.scripts.problem(agentId) : undefined;
     if (problem) throw invalid(problem);
+  }
+
+  /** 今の実行を直接動かしている予定で、ユーザーが 1 回だけの予定の登録を許しているか */
+  private async canAddOnce(agentId: string): Promise<boolean> {
+    const id = this.d.runningSchedule(agentId);
+    return !!id && !!(await this.d.stores.schedules.get(id))?.canAddOnce;
   }
 
   private async view(s: Schedule): Promise<ScheduleView> {

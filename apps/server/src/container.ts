@@ -281,6 +281,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     },
     deliver: (...a) => bots.deliverSchedule(...a),
     unattended: (id) => bots.unattended(id),
+    runningSchedule: (id) => bots.runningSchedule(id),
     ids: randomIds,
     clock: o.clock ?? systemClock,
     logger,

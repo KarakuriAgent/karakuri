@@ -359,6 +359,7 @@ export const scheduleInputSchema = z.object({
   /** null でなくす */
   script: z.object({ command: z.string().trim().min(1).max(4000), cwd: z.string().trim().min(1).max(1000).optional(), timeoutSeconds: z.number().int().min(1).max(600).optional() }).nullable().optional(),
   enabled: z.boolean().optional(),
+  canAddOnce: z.boolean().optional(),
 });
 export type ScheduleInput = z.infer<typeof scheduleInputSchema>;
 export const scheduleUpdateSchema = scheduleInputSchema.partial();

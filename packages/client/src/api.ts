@@ -68,7 +68,7 @@ export type LongTermFact = {
 export type LongTermStatus = { active: boolean; ingest: boolean; runs: number; episodes: number; facts: number; pending: number; consolidatedOn?: string; profile?: { text: string; at: string } };
 export type SkillDetail = SkillView & { content: string; revision: string; files: { path: string; size: number }[] };
 
-export type ScheduleInput = Pick<Schedule, "name" | "when" | "instruction"> & { script?: Schedule["script"] | null; enabled?: boolean };
+export type ScheduleInput = Pick<Schedule, "name" | "when" | "instruction"> & { script?: Schedule["script"] | null; enabled?: boolean; canAddOnce?: boolean };
 
 export type PluginStatus = "active" | "disabled" | "degraded" | "failed";
 export type PluginOrigin = { kind: "zip" | "git"; url?: string; ref?: string; path?: string; commit?: string; filename?: string; installedAt: string };

@@ -27,6 +27,7 @@ function ScheduleForm({ bot, initial, onDone }: { bot: BotView; initial?: Schedu
   const [instruction, setInstruction] = useState(initial?.instruction ?? "");
   const [scripted, setScripted] = useState(!!initial?.script);
   const [command, setCommand] = useState(initial?.script?.command ?? "");
+  const [canAddOnce, setCanAddOnce] = useState(!!initial?.canAddOnce);
   const [runs, setRuns] = useState<string[] | string>();
   const [busy, setBusy] = useState(false);
   const timezone = initial?.when.type === "cron" ? initial.when.timezone : undefined;
@@ -51,7 +52,7 @@ function ScheduleForm({ bot, initial, onDone }: { bot: BotView; initial?: Schedu
     const same = initial && JSON.stringify(toForm(initial.when)) === JSON.stringify(form);
     const script = scripted && command.trim() ? { ...initial?.script, command: command.trim() } : null;
     try {
-      const body = { name: name.trim(), instruction: instruction.trim(), script };
+      const body = { name: name.trim(), instruction: instruction.trim(), script, canAddOnce };
       await (initial ? api.updateSchedule(bot.id, initial.id, { ...body, ...(same ? {} : { when: value! }) }) : api.addSchedule(bot.id, { ...body, when: value! }));
       onDone(true);
     } catch (e) {
@@ -126,6 +127,7 @@ function ScheduleForm({ bot, initial, onDone }: { bot: BotView; initial?: Schedu
       ) : (
         <p className="text-xs text-zinc-500">Bot に「コマンドの実行」を選ぶと、先にスクリプトを動かして、必要なときだけ Bot を起こせます。</p>
       )}
+      {(canSchedule(bot) || canAddOnce) && <Checkbox label="この予定から、1 回だけの予定を登録できる" checked={canAddOnce} onChange={setCanAddOnce} />}
       <div className="flex justify-end gap-2">
         <Button size="sm" onClick={() => onDone(false)}>
           キャンセル
@@ -265,6 +267,7 @@ export function ScheduleList({ bot }: { bot?: BotView }) {
                   <p className="text-xs text-zinc-500">
                     {whenLabel(s.when)}
                     {s.script && " ・ スクリプトあり"}
+                    {s.canAddOnce && " ・ 予定の登録可"}
                     {s.nextRunAt && ` ・ 次は ${when(s.nextRunAt)}`}
                   </p>
                   <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{s.instruction}</p>

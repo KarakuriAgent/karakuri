@@ -668,6 +668,8 @@ export interface Schedule {
   /** bot は、Bot が書いてユーザーがまだ認めていない。自動判定で、ユーザーの許可として扱わない */
   instructionBy: "user" | "bot";
   script?: ScheduleScript;
+  /** この予定で動いている Bot が、1 回だけの予定を登録できる。変えられるのはユーザーだけ */
+  canAddOnce?: boolean;
   /** スクリプトの失敗が続いている */
   failing?: boolean;
   /** 停止中と、終わった 1 回だけの予定にはない */

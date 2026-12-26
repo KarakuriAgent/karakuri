@@ -482,6 +482,43 @@ describe.each([
     expect(await list("bob")).toEqual([]);
   });
 
+  it("lets a schedule add one-time schedules only when the user allowed it, and only directly", async () => {
+    const s = await add({ canAddOnce: true });
+    expect(s.canAddOnce).toBe(true);
+    uses("save_schedule", { name: "出発の確認", at: "2026-12-17T10:05", instruction: "見て" });
+    await at("2026-12-17T07:00:00+09:00");
+    const once = (await list()).find((x) => x.name === "出発の確認");
+    expect(once).toMatchObject({ when: { type: "once" }, instructionBy: "bot" });
+    expect(once.canAddOnce).toBeUndefined();
+    // 登録された予定からは、増やせない
+    uses("save_schedule", { name: "増殖", after_minutes: 10, instruction: "また" });
+    await at("2026-12-17T10:05:00+09:00");
+    expect(await list()).toHaveLength(2);
+    // 繰り返しと、時刻の変更はできない
+    uses("save_schedule", { name: "増殖", cron: "0 8 * * *", instruction: "また" });
+    await at("2026-12-18T07:00:00+09:00");
+    uses("save_schedule", { id: s.id, cron: "0 8 * * *" });
+    await at("2026-12-19T07:00:00+09:00");
+    expect(await list()).toHaveLength(2);
+    expect((await list()).find((x) => x.id === s.id).when.expr).toBe("0 7 * * *");
+    // ほかの Bot に頼んでも、増やせない
+    const turns: Record<string, number> = {};
+    reply = (ctx) => {
+      const me = ctx.systemPrompt.includes("「alice」") ? "alice" : "bob";
+      const n = (turns[me] = (turns[me] ?? 0) + 1);
+      if (n > 1) return fauxAssistantMessage("終わり");
+      return fauxAssistantMessage([me === "alice" ? fauxToolCall("message_agent", { target: "bob", message: "登録して" }) : fauxToolCall("save_schedule", { name: "増殖", after_minutes: 10, instruction: "また" })], { stopReason: "toolUse" });
+    };
+    await at("2026-12-20T07:00:00+09:00");
+    expect(turns.bob).toBeGreaterThan(1);
+    expect(await list("bob")).toEqual([]);
+    // オフに戻せる
+    expect((await call("PUT", `/v1/bots/alice/schedules/${s.id}`, { canAddOnce: false })).json.canAddOnce).toBeUndefined();
+    uses("save_schedule", { name: "増殖", after_minutes: 10, instruction: "また" });
+    await at("2026-12-21T07:00:00+09:00");
+    expect(await list()).toHaveLength(2);
+  });
+
   it("goes away with the bot, and is not offered to the chat agent", async () => {
     const s = await add();
     expect((await call("POST", "/v1/bots/chat/schedules", { name: "x", when: daily, instruction: "x" })).status).toBe(404);

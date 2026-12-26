@@ -602,6 +602,12 @@ export class BotService {
     return type === "event" || type === "channel";
   }
 
+  /** 予定が直接動かしている実行なら、その予定の id。ほかの Bot を介したものは含まない */
+  runningSchedule(botId: string): string | undefined {
+    const author = this.active.get(botId)?.item.author;
+    return author?.type === "event" ? author.scheduleId : undefined;
+  }
+
   /** 今の実行のきっかけ（連鎖のはじめの相手）。実行中でなければ undefined */
   async origin(botId: string): Promise<MessageAuthor | undefined> {
     const a = this.active.get(botId);
