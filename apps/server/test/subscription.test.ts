@@ -124,7 +124,7 @@ describe.each([
     await vi.waitFor(async () => expect(await users()).toHaveLength(1));
     await idle();
     const [m] = await users();
-    expect(m.author).toEqual({ type: "event", providerId: "svc", name: "予定表", subscriptionId: s.id, instruction: "要点を教えて" });
+    expect(m.author).toEqual({ type: "event", providerId: "svc", name: "予定表", subscriptionId: s.id, instruction: "要点を教えて", silence: {} });
     expect(m.parts[0].text).toContain("要点を教えて");
     expect(m.parts[0].text).toContain("- doc://a");
     expect(JSON.stringify(seen[0].messages)).toContain('from=\\"event\\"');

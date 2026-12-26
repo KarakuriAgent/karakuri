@@ -104,7 +104,7 @@ const textOf = (m: ChatMessage) =>
 export function ingestMessages(messages: ChatMessage[], botName: string): IngestMessage[] {
   const out: IngestMessage[] = [];
   for (const m of messages) {
-    if (m.role !== "user" && m.role !== "assistant") continue;
+    if ((m.role !== "user" && m.role !== "assistant") || m.meta.silent) continue;
     const text = textOf(m);
     if (!text) continue;
     const byUser = m.role === "user" && (!m.author || m.author.type === "user");

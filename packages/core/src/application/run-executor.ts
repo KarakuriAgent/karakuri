@@ -5,6 +5,7 @@ import type { AgentEngine, Clock, IdGenerator, Logger, ResolvedAgentSpec, RunHan
 import { visibleHistory } from "./context-window.js";
 import { attachmentIds, defaultTimezone, forModel, MESSAGE_FORMAT_GUIDE, renderMessage, voiceGuideText } from "./message-format.js";
 import type { RunChannel, RunRegistry } from "./run-registry.js";
+import { isSilentReply, maybeSilent } from "./silence.js";
 import type { AgentSpecBuilder, SpecExtras } from "./spec-builder.js";
 
 export interface RunExecutorDeps {
@@ -117,6 +118,8 @@ export interface RunStartRequest {
   origin?: MessageAuthor;
   /** 音声通話モードでの発言か */
   voice?: boolean;
+  /** 黙って終える合図（silence.ts）を受け付けるか。応答のたびに確かめる */
+  maySilence?(): boolean;
   /** 道具が、呼び出した応答にカードを添えたとき。なければカードは付けない */
   onCard?(message: ChatMessage): Promise<void>;
   /** steer した入力が会話に入ったとき。戻り値を履歴に保存する */
@@ -303,6 +306,8 @@ export class RunExecutor {
     const saved: ChatMessage[] = [];
     const events: RunEvent[] = [];
     let usage = emptyUsage();
+    /** 合図かもしれないので、まだ画面に流していない書きかけ。undefined なら、そのまま流す */
+    let held: string | undefined;
     const emit = (e: RunEvent) => {
       events.push(e);
       channel.publish(e);
@@ -327,10 +332,19 @@ export class RunExecutor {
           emit({ type: "message.injected", runId, inboxId: e.inputId, message });
           continue;
         }
+        if (e.type === "message.started") held = req.maySilence?.() ? "" : undefined;
+        if (e.type === "text.delta" && held !== undefined) {
+          held += e.delta;
+          if (maybeSilent(held)) continue;
+          emit({ ...e, delta: held });
+          held = undefined;
+          continue;
+        }
         if (e.type === "message.completed") {
+          const silent = !!req.maySilence?.() && isSilence(e.message);
           const message =
-            req.voice && e.message.role === "assistant" && !e.message.meta.voice
-              ? { ...e.message, meta: { ...e.message.meta, voice: true } }
+            silent || (req.voice && e.message.role === "assistant" && !e.message.meta.voice)
+              ? { ...e.message, meta: { ...e.message.meta, ...(req.voice ? { voice: true } : {}), ...(silent ? { silent: true as const } : {}) } }
               : e.message;
           await stores.messages.append([message]);
           saved.push(message);
@@ -383,6 +397,12 @@ export class RunExecutor {
     await stores.sessions.patch(sessionId, { updatedAt: clock.now().toISOString() });
     return { messages: saved, events };
   }
+}
+
+/** 黙って終える合図だけの応答か。道具を呼んでいる途中や、失敗した応答は含めない */
+function isSilence(m: ChatMessage): boolean {
+  if (m.role !== "assistant" || m.meta.error || m.parts.some((p) => p.type === "toolCall")) return false;
+  return isSilentReply(m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n"));
 }
 
 /** 最後の通話開始より後のメッセージのうち、モデルに見えている履歴に添えてある音声通話の決まり */

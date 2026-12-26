@@ -184,12 +184,88 @@ describe.each([
     await at("2026-12-17T07:00:20+09:00");
     expect(await events()).toHaveLength(1);
     const [m] = await events();
-    expect(m.author).toEqual({ type: "event", name: "朝の確認", scheduleId: s.id, instruction: "予定を教えて", instructionBy: "user" });
+    expect(m.author).toEqual({ type: "event", name: "朝の確認", scheduleId: s.id, instruction: "予定を教えて", instructionBy: "user", silence: {} });
     expect(m.parts[0].text).toBe("登録しておいた時刻になりました。\n\n指示：\n予定を教えて");
     expect((await runs(s.id))[0]).toMatchObject({ status: "delivered", trigger: "time", outcome: { status: "done" }, reply: "見ました" });
     expect((await call("GET", "/v1/bots/alice")).json.state.unread).toBe(true);
     await at("2026-12-18T07:00:00+09:00");
     expect(await events()).toHaveLength(2);
+  });
+
+  describe("ending in silence", () => {
+    const unread = async (bot: string) => (await call("GET", `/v1/bots/${bot}`)).json.state.unread;
+    const lastInput = (ctx: any) => JSON.stringify(ctx.messages.at(-1).content);
+    const history = async (bot = "alice") => (await call("GET", `/v1/bots/${bot}/chat/messages`)).json.messages as any[];
+
+    it("shows nothing when the bot has nothing to tell, but keeps it in the record", async () => {
+      reply = () => fauxAssistantMessage(" `[SILENT]`\n");
+      const streamed: any[] = [];
+      const ac = new AbortController();
+      void (async () => {
+        for await (const e of c.hub.subscribe(ac.signal)) if ("sessionId" in e) streamed.push(e.event);
+      })();
+      const s = await add();
+      await at("2026-12-17T07:00:00+09:00");
+      ac.abort();
+      expect(lastInput(seen[0])).toContain("[SILENT]");
+      expect(lastInput(seen[0])).not.toContain("message_agent"); // メインを決めていない
+      expect(seen[0].systemPrompt).not.toContain("[SILENT]");
+      expect(await unread("alice")).toBe(false);
+      expect((await history()).at(-1).meta.silent).toBe(true);
+      expect(streamed.map((e) => e.type)).toContain("message.completed");
+      expect(streamed.filter((e) => e.type === "text.delta")).toEqual([]);
+      const [r] = await runs(s.id);
+      expect(r.outcome).toMatchObject({ status: "done", silent: true });
+      expect(r.reply).toBeUndefined();
+    });
+
+    it("tells the user when the reply is anything else, or when it failed", async () => {
+      reply = () => fauxAssistantMessage("[SILENT] と返すほどではない変更がありました");
+      await add();
+      await at("2026-12-17T07:00:00+09:00");
+      expect(await unread("alice")).toBe(true);
+      expect((await history()).at(-1).meta.silent).toBeUndefined();
+      await add({}, "bob");
+      reply = () => fauxAssistantMessage("[SILENT]", { stopReason: "error", errorMessage: "boom" });
+      await at("2026-12-18T07:00:00+09:00");
+      expect(await unread("bob")).toBe(true);
+    });
+
+    it("reports to the main bot, which alone tells the user", async () => {
+      await call("PUT", "/v1/settings", { mainBotId: "bob" });
+      let n = 0;
+      reply = (ctx) =>
+        lastInput(ctx).includes('from=\\"bot\\"')
+          ? fauxAssistantMessage("移動の予定が変わったよ")
+          : n++
+            ? fauxAssistantMessage("[SILENT]")
+            : fauxAssistantMessage([fauxToolCall("message_agent", { target: "bob", message: "移動を足した", expects_reply: false })], { stopReason: "toolUse" });
+      await add();
+      await at("2026-12-17T07:00:00+09:00");
+      await vi.waitFor(async () => expect(await unread("bob")).toBe(true));
+      await idle();
+      expect(lastInput(seen[0])).toContain("必ず「bob」（id: bob）に message_agent で報告する");
+      expect(await unread("alice")).toBe(false);
+      expect((await history("bob")).at(-1).parts[0].text).toBe("移動の予定が変わったよ");
+    });
+
+    it("does not offer silence to the main bot, in talks, or for a failed script", async () => {
+      await call("PUT", "/v1/settings", { mainBotId: "bob" });
+      reply = () => fauxAssistantMessage("[SILENT]");
+      await add({}, "bob");
+      await at("2026-12-17T07:00:00+09:00");
+      expect(lastInput(seen[0])).not.toContain("[SILENT]");
+      expect(await unread("bob")).toBe(true);
+      await say("やあ");
+      await idle();
+      expect(lastInput(seen[1])).not.toContain("[SILENT]");
+      expect(await unread("alice")).toBe(true);
+      await call("POST", "/v1/bots/alice/chat/read");
+      script = async () => ok("", { exitCode: 2 });
+      await add({ script: { command: "check" } });
+      await at("2026-12-18T07:00:00+09:00");
+      expect((await events()).at(-1).author.silence).toBeUndefined();
+    });
   });
 
   it("runs a reminder once, however late", async () => {

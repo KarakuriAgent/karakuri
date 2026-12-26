@@ -70,6 +70,7 @@ export function runLabel(r: ScheduleRunView): { text: string; tone: "green" | "b
     default:
       if (r.outcome?.status === "failed") return { text: "失敗", tone: "red" };
       if (r.outcome?.status === "running") return { text: "Bot が実行中", tone: "blue" };
+      if (r.outcome?.silent) return { text: "完了・知らせることなし", tone: "zinc" };
       return r.outcome?.status === "done" ? { text: "完了", tone: "green" } : { text: "順番待ち", tone: "blue" };
   }
 }

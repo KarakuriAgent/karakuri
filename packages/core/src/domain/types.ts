@@ -701,6 +701,8 @@ export interface ScheduleOutcome {
   status: InboxItem["status"];
   runId?: string;
   error?: string;
+  /** 知らせることがなく、黙って終えた */
+  silent?: true;
 }
 export type ScheduleRunView = ScheduleRun & { outcome?: ScheduleOutcome; /** Bot の最後の発言 */ reply?: string };
 /** problem は、今の設定では動かせない理由 */
@@ -770,6 +772,14 @@ export interface Usage {
   costUsd: number;
 }
 
+/**
+ * 自動の知らせに添える「黙って終えてよい」の決まり。モデルに渡すときに文にする。
+ * 届いたときの報告先（グループのメインの Bot）を持ち、後で名前やメインが変わっても同じ文字列で描き直す
+ */
+export interface SilenceGuide {
+  reportTo?: { id: string; name: string };
+}
+
 /** role: "user" のメッセージを書いた相手 */
 export type MessageAuthor =
   | { type: "user" }
@@ -778,7 +788,7 @@ export type MessageAuthor =
    * 外のサーバーからの知らせと、予定・プラグインのイベント。購読の分には subscriptionId、続いていた処理の分には taskId、予定の分には scheduleId、プラグインの分には pluginId がある。
    * instruction は前もって書かれた指示で、instructionBy が bot・plugin でなければユーザーが書いたもの
    */
-  | { type: "event"; providerId?: string; pluginId?: string; name: string; subscriptionId?: string; instruction?: string; taskId?: string; scheduleId?: string; instructionBy?: "user" | "bot" | "plugin" }
+  | { type: "event"; providerId?: string; pluginId?: string; name: string; subscriptionId?: string; instruction?: string; taskId?: string; scheduleId?: string; instructionBy?: "user" | "bot" | "plugin"; silence?: SilenceGuide }
   /** 外部チャット窓口（プラグイン）から届いたメッセージ */
   | { type: "channel"; pluginId: string; channelId: string; senderId: string; senderName?: string; name: string };
 
@@ -817,6 +827,8 @@ export interface ChatMessage {
     notice?: true;
     /** プラグインが、実行の途中に足した発言。道具の呼び出しと結果の間に入りうるので、モデルや記憶には渡さない */
     aside?: true;
+    /** 知らせることがなく、黙って終えた返事。画面・記憶・検索に出さない（モデルには、会話の続きとして渡す） */
+    silent?: true;
     /** 相手（Bot や、つないだ先のアシスタント）が付けた絵文字。画面に出すだけで、モデルには渡さない */
     reactions?: string[];
     /** 古い部分を置き換えた要約（チャットの compact）。モデルに渡すときだけ作り、保存しない */
@@ -866,6 +878,8 @@ export interface InboxItem {
   chainId: string;
   runId?: string;
   error?: string;
+  /** 知らせることがなく、黙って終えた */
+  silent?: true;
   createdAt: string;
 }
 

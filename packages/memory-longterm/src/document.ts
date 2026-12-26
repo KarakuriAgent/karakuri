@@ -29,6 +29,7 @@ export function runText(messages: ChatMessage[], botName: string): RunText | und
   if (!first || !runId) return undefined;
   const lines: string[] = [];
   for (const m of messages) {
+    if (m.meta.silent) continue;
     if (m.role === "user") {
       const text = m.parts.flatMap((p) => (p.type === "text" ? [p.text.trim()] : p.type === "image" ? ["（画像）"] : [])).filter(Boolean).join("\n");
       if (text) lines.push(`${authorLabel(m.author)}: ${text}`);

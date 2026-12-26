@@ -1,6 +1,6 @@
 import { busy, conflict, invalid, KarakuriError, notFound } from "../domain/errors.js";
 import { isOutsider } from "../domain/outsider.js";
-import { isPosted, type CardActionRequest, type MessageCard, closestThinkingLevel, normalizeModelOverride, type AgentProfile, type BotState, type ChatMessage, type InboxItem, type InputImage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type ThinkingLevel, type UserInput } from "../domain/types.js";
+import { isPosted, MAIN_GROUP_ID, type CardActionRequest, type MessageCard, closestThinkingLevel, normalizeModelOverride, type AgentProfile, type BotState, type ChatMessage, type InboxItem, type InputImage, type MessageAuthor, type ModelOverride, type RunEvent, type Session, type ThinkingLevel, type UserInput } from "../domain/types.js";
 import type { Clock, IdGenerator, AgentEngine, Logger, Stores, ToolContext, ToolResult, ToolSpec } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { isLoopback } from "../util/loopback.js";
@@ -65,6 +65,8 @@ interface ActiveRun {
   joined?: boolean;
   /** 選択肢を出した */
   asked?: boolean;
+  /** 黙って終えてよい知らせで動いた */
+  maySilence?: boolean;
   /** 付けたリアクション。本文のない返信の、通知に使う */
   reacted?: string;
 }
@@ -330,7 +332,7 @@ export class BotService {
         if (!waiting.text.split("\n").includes(line) && waiting.text.length < MAX_MESSAGE_CHARS) await this.save([{ ...waiting, text: `${waiting.text}\n${line}` }]);
         return false;
       }
-      await this.enqueue(botId, author, eventText(author.instruction, uri));
+      await this.enqueue(botId, await this.withSilence(botId, author), eventText(author.instruction, uri));
       return true;
     });
   }
@@ -343,12 +345,12 @@ export class BotService {
     });
   }
 
-  /** 予定の時刻が来た。inboxId は先に決めてあり、もう入っていれば何もしない */
-  async deliverSchedule(botId: string, author: ScheduleAuthor, text: string, inboxId: string): Promise<void> {
+  /** 予定の時刻が来た。inboxId は先に決めてあり、もう入っていれば何もしない。mustTell は、必ずユーザーに伝えるもの（失敗など） */
+  async deliverSchedule(botId: string, author: ScheduleAuthor, text: string, inboxId: string, mustTell = false): Promise<void> {
     await this.lock.run(botId, async () => {
       if (await this.d.stores.inbox.get(inboxId)) return;
       await this.ensureChat(botId);
-      await this.enqueue(botId, author, text, inboxId);
+      await this.enqueue(botId, mustTell ? author : await this.withSilence(botId, author), text, inboxId);
     });
   }
 
@@ -357,7 +359,7 @@ export class BotService {
     return this.lock.run(botId, async () => {
       await this.ensureChat(botId);
       const id = this.d.ids.next("inb");
-      await this.enqueue(botId, author, text, id);
+      await this.enqueue(botId, await this.withSilence(botId, author), text, id);
       return id;
     });
   }
@@ -607,6 +609,21 @@ export class BotService {
     return ((await this.d.stores.inbox.get(a.item.chainId)) ?? a.item).author;
   }
 
+  /** そのグループのメインの Bot。決めていなければ undefined */
+  private async mainOf(bot: AgentProfile): Promise<AgentProfile | undefined> {
+    const id = bot.groupId === MAIN_GROUP_ID ? (await this.d.stores.settings.get()).mainBotId : bot.groupId ? (await this.d.stores.groups.get(bot.groupId))?.leadBotId : undefined;
+    const main = id ? await this.d.stores.agents.get(id) : null;
+    return main?.kind === "bot" && main.groupId === bot.groupId ? main : undefined;
+  }
+
+  /** 自動の知らせに、黙って終えてよい決まりを添える。メインの Bot は知らせる役なので、添えない */
+  private async withSilence(botId: string, author: EventAuthor): Promise<EventAuthor> {
+    const bot = await this.getBot(botId);
+    const main = await this.mainOf(bot);
+    if (main?.id === bot.id) return author;
+    return { ...author, silence: main && canMessage(bot) && canMessage(main) ? { reportTo: { id: main.id, name: main.name } } : {} };
+  }
+
   private async enqueue(botId: string, author: EventAuthor, text: string, id = this.d.ids.next("inb")): Promise<void> {
     await this.save([{ id, agentId: botId, author, text, status: "queued", expectsReply: false, chainId: id, createdAt: this.now() }]);
     await this.startNext(botId);
@@ -684,17 +701,20 @@ export class BotService {
     const chat = await this.ensureChat(botId);
     const target = await this.resolveTarget(bot, next.override, true);
     const item: InboxItem = { ...next, status: "running" };
+    // 連鎖のはじめまでたどって、本人以外が発端かを決める
+    const root = ((await this.d.stores.inbox.get(item.chainId)) ?? item).author;
+    // 自動の知らせで動いた Bot からの報告は、メインの Bot がユーザーに知らせる
+    const reported = item.author.type === "agent" && root.type === "event" && (await this.mainOf(bot))?.id === botId;
     const active: ActiveRun = {
       item,
       resolved: { modelId: target.modelId, thinkingLevel: target.thinkingLevel },
-      notify: item.author.type !== "agent" || item.author.reply,
+      notify: item.author.type !== "agent" || item.author.reply || reported,
+      ...(item.author.type === "event" && item.author.silence ? { maySilence: true } : {}),
     };
     this.cancelMaintenance(botId); // 返信を優先する。更新は次の返信の後にやり直す
     this.active.set(botId, active);
     try {
       await this.save([item]);
-      // 連鎖のはじめまでたどって、本人以外が発端かを決める
-      const root = ((await this.d.stores.inbox.get(item.chainId)) ?? item).author;
       const temporaryModel = target.modelId !== bot.modelId;
       if (item.author.type === "user" && !item.choice) await this.closeChoices(botId, chat.id, item.text);
       const run = await this.d.executor.start({
@@ -722,6 +742,7 @@ export class BotService {
                 },
               },
             }),
+        maySilence: () => !!active.maySilence && !active.joined,
         onInputConsumed: (id) => this.consume(id, active, chat.id),
         onCard: async (m) => {
           await this.setWaiting(chat.id, m.id, true);
@@ -773,8 +794,8 @@ export class BotService {
     return { input: { text: item.text, images }, receivedAt: item.createdAt, ...(item.voice ? { voice: true } : {}) };
   }
 
-  private async finish(active: ActiveRun, sessionId: string, runId: string | undefined, r: { text?: string; error?: string; aborted?: boolean }): Promise<void> {
-    if (active.notify && !r.aborted) {
+  private async finish(active: ActiveRun, sessionId: string, runId: string | undefined, r: Outcome): Promise<void> {
+    if (active.notify && !r.aborted && !r.silent) {
       await this.d.stores.sessions.patch(sessionId, {
         lastRun: { ...(runId ? { runId } : {}), status: r.error ? "failed" : "completed", endedAt: this.now(), ...(r.error ? { error: r.error } : {}) },
       });
@@ -785,9 +806,9 @@ export class BotService {
   }
 
   /** 結果を記録し、必要なら送信元に返信する（同じトランザクション） */
-  private async settle(item: InboxItem, result: { text?: string; error?: string }): Promise<void> {
+  private async settle(item: InboxItem, result: Outcome): Promise<void> {
     const { images: _drop, ...rest } = item;
-    const done: InboxItem = { ...rest, status: result.error ? "failed" : "done", ...(result.error ? { error: result.error } : {}) };
+    const done: InboxItem = { ...rest, status: result.error ? "failed" : "done", ...(result.error ? { error: result.error } : {}), ...(result.silent ? { silent: true } : {}) };
     const to = item.author.type === "agent" && item.expectsReply && !this.stopping ? await this.d.stores.agents.get(item.author.agentId) : null;
     if (to?.kind !== "bot") return this.save([done]);
 
@@ -1026,10 +1047,19 @@ async function imagesFor(files: unknown, ctx: ToolContext): Promise<InputImage[]
 
 const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });
 
-function outcomeOf(r: { messages: ChatMessage[]; events: RunEvent[] }): { text?: string; error?: string; aborted?: boolean } {
+interface Outcome {
+  text?: string;
+  error?: string;
+  aborted?: boolean;
+  /** 知らせることがなく、黙って終えた */
+  silent?: boolean;
+}
+
+function outcomeOf(r: { messages: ChatMessage[]; events: RunEvent[] }): Outcome {
   const end = r.events.at(-1);
   if (end?.type === "run.failed") return { error: end.aborted ? "ユーザーが中断しました" : end.error, aborted: end.aborted };
   const last = r.messages.filter((m) => m.role === "assistant").at(-1);
+  if (last?.meta.silent) return { silent: true };
   // 選択肢を出して終えたときは、質問も伝える（通知の本文になる）
   const asked = last?.meta.card?.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])) ?? [];
   return { text: [...(last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])) ?? []), ...asked].join("\n").trim() };

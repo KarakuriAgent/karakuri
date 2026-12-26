@@ -238,6 +238,7 @@ function ToolCalls({ calls }: { calls: ToolCallView[] }) {
 
 export const MessageView = memo(function MessageView({ m, calls, model }: { m: ChatMessage; calls?: ToolCallView[]; model?: ModelConfig }) {
   if (m.meta.call) return <CallMarkerMessage m={m} />;
+  if (m.meta.silent) return null;
   if (m.meta.notice) return <NoticeMessage m={m} />;
   if (m.role === "user" && m.author?.type === "event") return <EventMessage author={m.author} text={textOf(m.parts)} />;
   if (m.role === "user" && m.author?.type === "agent") return <AgentMessage author={m.author} text={textOf(m.parts)} />;

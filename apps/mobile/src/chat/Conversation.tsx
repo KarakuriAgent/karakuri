@@ -197,7 +197,7 @@ export function Conversation(p: ConversationProps) {
   ];
 
   const items: Item[] = [
-    ...p.messages.map((message, i): Item => ({ kind: "message", message, time: timeLabel(message, p.messages[i - 1]) })),
+    ...p.messages.flatMap((message, i): Item[] => (message.meta.silent ? [] : [{ kind: "message", message, time: timeLabel(message, p.messages[i - 1]) }])),
     ...(call?.transcript.trim() ? [{ kind: "live" as const, text: call.transcript }] : []),
     ...(p.pending ?? []).map((item): Item => ({ kind: "pending", item })),
     ...(p.draft || p.running ? [{ kind: "draft" as const, draft: p.draft }] : []),

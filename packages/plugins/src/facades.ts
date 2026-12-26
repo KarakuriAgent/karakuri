@@ -411,7 +411,7 @@ export function createPluginBotsFacade(
 
 /** プラグインに見せる形にする。道具の結果・画面にだけ出すもの・中身のないものは返さない */
 function toPluginMessage(m: ChatMessage): PluginMessage | undefined {
-  if (m.role === "tool" || isDisplayOnly(m)) return undefined;
+  if (m.role === "tool" || isDisplayOnly(m) || m.meta.silent) return undefined;
   const text = m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
   const tools = m.parts.flatMap((p) => (p.type === "toolCall" ? [p.name] : []));
   const hasImages = m.parts.some((p) => p.type === "image");

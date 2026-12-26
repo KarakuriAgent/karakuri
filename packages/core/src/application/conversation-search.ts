@@ -69,7 +69,7 @@ export class ConversationSearch {
     const found = await this.d.stores.messages.search({ terms, sessionIds: [...sessions.keys()], limit });
     return found.flatMap((m) => {
       const s = sessions.get(m.sessionId);
-      if (!s || m.role === "tool") return [];
+      if (!s || m.role === "tool" || m.meta.silent) return [];
       return [
         {
           sessionId: m.sessionId,
