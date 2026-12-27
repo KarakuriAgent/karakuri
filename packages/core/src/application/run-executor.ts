@@ -69,8 +69,8 @@ function loopGuard(maxTurns: number | undefined): (e: RunEvent) => string | unde
 function withResultMeta<E extends { type: string }>(e: E | RunEvent, meta: ReadonlyMap<string, ToolResultMeta>): E | RunEvent {
   const ev = e as RunEvent;
   if (ev.type === "tool.completed") {
-    const approval = meta.get(ev.callId)?.approval;
-    return approval ? { ...ev, approval } : ev;
+    const { approval, asked } = meta.get(ev.callId) ?? {};
+    return approval || asked ? { ...ev, ...(approval ? { approval } : {}), ...(asked ? { asked } : {}) } : ev;
   }
   if (ev.type !== "message.completed" || ev.message.role !== "tool") return e;
   const parts = ev.message.parts.map((p) => (p.type === "toolResult" ? { ...p, ...shown(meta.get(p.callId)) } : p));

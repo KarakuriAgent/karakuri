@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanPolicies, describeRule } from "../src/policy";
-import { commandOf, argsSummary, showArgs, toolCallViews } from "../src/toolCalls";
+import { askedView, commandOf, argsSummary, showArgs, toolCallViews } from "../src/toolCalls";
 
 const msg = (id: string, role: string, parts: unknown[], meta = {}) => ({ id, role, parts, meta, sessionId: "s", createdAt: "" }) as any;
 const call = (callId: string, name = "t") => ({ type: "toolCall", callId, name, args: {} });
@@ -23,6 +23,14 @@ describe("toolCallViews", () => {
     const ui = { blocks: [{ type: "divider" }] };
     const v = toolCallViews([user("u"), msg("a1", "assistant", [call("0")]), msg("r1", "tool", [{ ...result("0", "one"), ui }])], [], false);
     expect(v.get("a1")![0]!.ui).toEqual(ui);
+  });
+
+  it("carries what the user was asked to its card", () => {
+    const q = { from: "メール", type: "form" as const, message: "読む\u202e？", askedAt: "2026-12-27T00:00:00.000Z", endedAt: "2026-12-27T04:00:00.000Z", result: "answered" as const, answers: [{ label: "選択", value: "今回だけ" }, { label: "宛先" }] };
+    const v = toolCallViews([user("u"), msg("a1", "assistant", [call("0")]), msg("r1", "tool", [{ ...result("0", "one"), asked: [q] }])], [], false);
+    expect(v.get("a1")![0]!.asked).toEqual([q]);
+    expect(askedView(q)).toMatchObject({ title: "「メール」からの質問", result: "回答済み", message: "読む\\u202e？", answers: ["選択：今回だけ", expect.stringContaining("残していません")] });
+    expect(askedView(q).when).toContain(" → ");
   });
 
   it("shows live state only on the last response", () => {

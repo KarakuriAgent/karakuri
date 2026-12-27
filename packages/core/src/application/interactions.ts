@@ -1,5 +1,5 @@
 // 道具の途中で、サーバーがユーザーやモデルに頼むこと
-import type { ModelReply, ModelRequest, QuestionAnswer, QuestionRequest } from "../domain/types.js";
+import type { ModelReply, ModelRequest, QuestionAnswer, QuestionRecord, QuestionRequest } from "../domain/types.js";
 import type { ToolContext, ToolSpec } from "../ports/index.js";
 import { effectiveWindow, estimateTokens, IMAGE_TOKENS } from "./context-window.js";
 import { oneShot, type OneShotDeps } from "./one-shot.js";
@@ -11,6 +11,8 @@ const MAX_OUTPUT_TOKENS = 4_096;
 const MODEL_TIMEOUT_MS = 5 * 60_000;
 
 export interface Interaction {
+  /** 実際にユーザーに出した質問と、その結果。答えが決まると書き換わる */
+  readonly asked: QuestionRecord[];
   ask(q: QuestionRequest, signal: AbortSignal): Promise<QuestionAnswer>;
   /** 断ったら undefined */
   generate(r: ModelRequest, signal: AbortSignal): Promise<ModelReply | undefined>;
@@ -25,15 +27,17 @@ export class Interactions {
     return (spec, ctx) => {
       const { origin } = spec;
       if (!origin) return undefined;
-      let asked = 0;
+      let count = 0;
+      const asked: QuestionRecord[] = [];
       let used = 0;
       const ask = async (request: QuestionRequest, signal: AbortSignal): Promise<QuestionAnswer> => {
         const p = await this.d.stores.toolProviders.get(origin.providerId);
         if (!p?.enabled) return { action: "cancel" };
-        return this.d.questions.ask({ agentId, sessionId: ctx.sessionId, runId: ctx.runId, callId: ctx.callId, providerId: p.id, from: p.name, ...(background ? { background: true } : {}) }, request, signal);
+        return this.d.questions.ask({ agentId, sessionId: ctx.sessionId, runId: ctx.runId, callId: ctx.callId, providerId: p.id, from: p.name, ...(background ? { background: true } : {}) }, request, signal, (r) => asked.push(r));
       };
       return {
-        ask: async (q, signal) => (++asked > MAX_PER_CALL ? { action: "cancel" } : ask(q, signal)),
+        asked,
+        ask: async (q, signal) => (++count > MAX_PER_CALL ? { action: "cancel" } : ask(q, signal)),
         generate: async (r, signal) => {
           if (++used > MAX_PER_CALL) return undefined;
           const mode = async () => (await this.d.stores.toolProviders.get(origin.providerId))?.sampling ?? "ask";

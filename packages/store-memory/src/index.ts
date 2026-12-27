@@ -1,4 +1,4 @@
-import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, PluginDedupeRepo, PluginKvEntry, PluginKvRepo, Repository, Schedule, ScheduleRepo, ScheduleRun, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolFile, ToolFileRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
+import type { ApprovalSummary, AppView, AppViewRepo, BotGroup, ChatMessage, InboxItem, InboxRepo, MemoryItem, MemoryRepo as BotMemoryRepo, MemoryRevision, MessageRepo, OpenQuestion, PluginDedupeRepo, PluginKvEntry, PluginKvRepo, Repository, Schedule, ScheduleRepo, ScheduleRun, SecretStore, Session, SessionRepo, Settings, SettingsRepo, Stores, ToolApproval, ToolApprovalRepo, ToolFile, ToolFileRepo, ToolOutput, ToolOutputRepo } from "@karakuri/core";
 
 import { MAIN_GROUP_ID, MAX_MEMORY_REVISIONS, MAX_SCHEDULE_RUNS } from "@karakuri/core";
 
@@ -144,6 +144,7 @@ class MemoryMessageRepo implements MessageRepo {
     private readonly approvals: MemoryApprovalRepo,
     private readonly files: MemoryToolFileRepo,
     private readonly appViews: MemoryAppViewRepo,
+    private readonly openQuestions: Repository<OpenQuestion>,
   ) {}
   private readonly items: ChatMessage[] = [];
   async append(messages: ChatMessage[]) {
@@ -202,6 +203,7 @@ class MemoryMessageRepo implements MessageRepo {
     this.outputs.deleteBySession(sessionId);
     this.files.deleteBySession(sessionId);
     this.approvals.deleteBySession(sessionId);
+    for (const q of await this.openQuestions.list()) if (q.sessionId === sessionId) await this.openQuestions.delete(q.id);
   }
 }
 
@@ -337,6 +339,7 @@ export function createMemoryStores(): Stores {
   const toolFiles = new MemoryToolFileRepo();
   const approvals = new MemoryApprovalRepo();
   const appViews = new MemoryAppViewRepo();
+  const openQuestions = new MemoryRepo<OpenQuestion>();
   return {
     providers: new MemoryRepo(),
     models: new MemoryRepo(),
@@ -351,9 +354,10 @@ export function createMemoryStores(): Stores {
     toolFiles,
     appViews,
     approvals,
+    openQuestions,
     sessions,
     memory: new MemoryBotMemoryRepo(sessions),
-    messages: new MemoryMessageRepo(toolOutputs, approvals, toolFiles, appViews),
+    messages: new MemoryMessageRepo(toolOutputs, approvals, toolFiles, appViews, openQuestions),
     inbox: new MemoryInboxRepo(),
     settings: new MemorySettingsRepo(),
     secrets: new MemorySecretStore(),

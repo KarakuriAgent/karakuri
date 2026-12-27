@@ -1,6 +1,7 @@
 // 道具の呼び出しと結果を 1 枚のカードにまとめる（純粋関数のみ）
 import type { ChatMessage, ToolApproval, ToolQuestion } from "./api";
 import type { ToolActivity } from "./run";
+import { timeLabel } from "./time";
 
 type Part = ChatMessage["parts"][number];
 export type ToolResultPart = Extract<Part, { type: "toolResult" }>;
@@ -21,6 +22,8 @@ export interface ToolCallView {
   files?: ToolResultPart["files"];
   /** 承認や禁止の印 */
   approval?: ToolResultPart["approval"];
+  /** 途中でユーザーに聞いたこと */
+  asked?: ToolResultPart["asked"];
   /** ユーザーの承認を待っている */
   pending?: ToolApproval;
   /** 途中の質問に、ユーザーの答えを待っている */
@@ -32,7 +35,7 @@ const ASK_CHOICE = "ask_choice";
 /** リアクションを付ける道具（tools-basic） */
 const REACT = "react";
 
-const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "appId" | "ui" | "files" | "approval"> => ({
+const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" | "fullOutputId" | "appId" | "ui" | "files" | "approval" | "asked"> => ({
   status: r.isError ? "error" : "done",
   content: r.content,
   fullOutputId: r.fullOutputId,
@@ -40,6 +43,7 @@ const fromResult = (r: ToolResultPart): Pick<ToolCallView, "status" | "content" 
   ui: r.ui,
   files: r.files,
   approval: r.approval,
+  asked: r.asked,
 });
 
 /**
@@ -83,6 +87,7 @@ export function toolCallViews(messages: ChatMessage[], live: ToolActivity[], run
       c.status = !a?.done ? "running" : a.isError ? "error" : "done";
       c.content = a?.content;
       c.approval = a?.approval;
+      c.asked = a?.asked;
       if (c.status !== "running") continue;
       const mine = (x: ToolApproval | ToolQuestion) => x.callId === c.callId && x.sessionId === last!.sessionId;
       c.pending = approvals.find(mine);
@@ -127,3 +132,18 @@ export function skillOf(name: string, args: unknown): string | undefined {
 
 /** 引数の全体 */
 export const showArgs = (args: unknown) => reveal(JSON.stringify(args, null, 2) ?? "");
+
+type Asked = NonNullable<ToolCallView["asked"]>[number];
+const ASKED: Record<Asked["result"], string> = { answered: "回答済み", declined: "答えず", expired: "期限切れ", cancelled: "取り消し" };
+
+/** 途中の質問の記録を、カードに出す文にする。質問はサーバーが書いたものなので、見えない文字も見せる */
+export function askedView(q: Asked): { title: string; result: string; /** 聞いた時刻と、決まった時刻 */ when: string; message?: string; answers: string[] } {
+  const at = (createdAt: string) => timeLabel({ createdAt, meta: {} });
+  return {
+    when: [q.askedAt, ...(q.endedAt ? [q.endedAt] : [])].map(at).join(" → "),
+    title: q.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使ってよいか確認しました` : `「${q.from}」からの質問`,
+    result: q.type === "model" && q.result === "answered" ? "許可済み" : ASKED[q.result],
+    ...(q.message ? { message: reveal(q.message) } : {}),
+    answers: [...(q.host ? [`ページ：${reveal(q.host)}`] : []), ...(q.answers ?? []).map((a) => `${reveal(a.label)}：${a.value === undefined ? "入力あり（内容は残していません）" : reveal(a.value)}`)],
+  };
+}

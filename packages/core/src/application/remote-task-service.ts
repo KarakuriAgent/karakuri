@@ -2,6 +2,7 @@
 import { invalid, notFound } from "../domain/errors.js";
 import type { RemoteTask, ToolJob } from "../domain/types.js";
 import type { Clock, IdGenerator, Logger, Stores, ToolContext, ToolResult } from "../ports/index.js";
+import { questionNote } from "../util/question-record.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { sleep } from "../util/sleep.js";
 import type { Interactions } from "./interactions.js";
@@ -209,7 +210,7 @@ export class RemoteTaskService {
               wait = MIN_RETRY_MS;
             },
           });
-          if (!signal.aborted) return await this.end(t.id, r.isError ? "failed" : "done", textOf(r), true);
+          if (!signal.aborted) return await this.end(t.id, r.isError ? "failed" : "done", [textOf(r), ...(talk?.asked.length ? [questionNote(talk.asked)] : [])].join("\n\n"), true);
         } catch (e) {
           if (signal.aborted) break;
           w.note = `確かめられませんでした。また試します（${(e as Error)?.message || String(e)}）`;

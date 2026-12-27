@@ -19,7 +19,9 @@ import type { AppView, AppViewData, UiPage,
   PushDevice,
   PushTarget,
   MessageCard,
+  OpenQuestion,
   QuestionAnswer,
+  QuestionRecord,
   QuestionRequest,
   RunEvent,
   Session,
@@ -140,6 +142,8 @@ export interface ToolResultMeta {
   /** 道具が作ったファイル */
   files?: ToolFileRef[];
   approval?: ApprovalMark;
+  /** 途中でユーザーに聞いたこと */
+  asked?: QuestionRecord[];
   /** 道具を呼んだ応答に添えるカード（そろえ済み） */
   card?: MessageCard;
 }
@@ -638,6 +642,7 @@ export interface Stores {
   toolFiles: ToolFileRepo;
   appViews: AppViewRepo;
   approvals: ToolApprovalRepo;
+  openQuestions: Repository<OpenQuestion>;
   settings: SettingsRepo;
   secrets: SecretStore;
   pluginKv?: PluginKvRepo;

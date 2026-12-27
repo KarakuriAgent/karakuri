@@ -4,7 +4,7 @@ import { AppFrame } from "../plugins/AppFrame";
 import { PartsBlocks } from "../plugins/PartsView";
 import { useContext, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { argsSummary, commandOf, showArgs, skillOf, textOfParts, workspaceFileOf, type ToolCallView } from "@karakuri/client";
+import { argsSummary, askedView, commandOf, showArgs, skillOf, textOfParts, workspaceFileOf, type ToolCallView } from "@karakuri/client";
 import { WorkspaceContext } from "../bots/FilesPanel";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Button, mono } from "../ui/kit";
@@ -50,6 +50,7 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
   const [full, setFull] = useState<string>();
   const [loading, setLoading] = useState(false);
   const { status, pending, approval, question } = call;
+  const asked = (call.asked ?? []).map(askedView);
   const waiting = !!pending || !!question;
   const open = toggled ?? waiting; // 返事を待つものは最初から開く
   const label = title ?? (call.name === "read_skill" ? "手順書を読む" : undefined) ?? toolProviders.flatMap((p) => p.tools).find((x) => x.callName === call.name)?.label ?? call.name;
@@ -99,10 +100,10 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
               {summary}
             </Text>
           ) : null}
-          {waiting || approval ? (
-            <Text style={[s.mark, { color: waiting || refused ? l.amberMark : l.faint }]}>{pending ? "承認待ち" : question ? "答え待ち" : MARKS[approval!.status]}</Text>
+          {waiting || approval || asked.length ? (
+            <Text style={[s.mark, { color: waiting || refused ? l.amberMark : l.faint }]}>{pending ? "承認待ち" : question ? "答え待ち" : approval ? MARKS[approval.status] : `確認：${asked.at(-1)!.result}`}</Text>
           ) : null}
-          <ChevronRight size={14} color={l.sub} style={[!waiting && !approval && { marginLeft: "auto" }, { transform: [{ rotate: open ? "90deg" : "0deg" }] }]} />
+          <ChevronRight size={14} color={l.sub} style={[!waiting && !approval && !asked.length && { marginLeft: "auto" }, { transform: [{ rotate: open ? "90deg" : "0deg" }] }]} />
         </Pressable>
         {file && workspace ? (
           <Pressable onPress={() => workspace.open(file)} hitSlop={6} style={{ paddingHorizontal: 8, paddingVertical: 6, marginRight: 4 }} accessibilityLabel={`${file} を作業フォルダで開く`}>
@@ -131,6 +132,23 @@ export function ToolCardView({ call, title }: { call: ToolCallView; title?: stri
                 {approval.status.startsWith("auto-") ? "AI の判断" : "理由"}：{approval.note}
               </Text>
             ) : null}
+            {asked.map((q, i) => (
+              <View key={i} style={{ gap: 4, borderRadius: 8, padding: 12, backgroundColor: l.pre }}>
+                <Text style={[s.xs, { color: l.muted }]}>
+                  {q.title}・{q.result}（{q.when}）
+                </Text>
+                {q.message ? (
+                  <Text selectable style={{ fontSize: 13, lineHeight: 20, color: l.text }}>
+                    {q.message}
+                  </Text>
+                ) : null}
+                {q.answers.map((a, j) => (
+                  <Text key={j} selectable style={{ fontSize: 13, lineHeight: 20, fontWeight: "500", color: l.text }}>
+                    {a}
+                  </Text>
+                ))}
+              </View>
+            ))}
             {pending ? (
               <Decision key={pending.id} approval={pending} />
             ) : question ? (

@@ -15,4 +15,5 @@ export interface ToolActivity {
   /** 途中経過か結果 */
   content?: ChatMessage["parts"];
   approval?: Extract<RunEvent, { type: "tool.completed" }>["approval"];
+  asked?: Extract<RunEvent, { type: "tool.completed" }>["asked"];
 }

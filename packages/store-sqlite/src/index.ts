@@ -11,6 +11,7 @@ import type {
   MemoryRevision,
   MessageRepo,
   ModelConfig,
+  OpenQuestion,
   PluginDedupeRepo,
   PluginKvEntry,
   PluginKvRepo,
@@ -151,6 +152,10 @@ const MIGRATIONS: string[] = [
   END;
   INSERT INTO message_search(rowid, text) SELECT seq, t FROM (SELECT m.seq, (${SEARCH_TEXT("m.doc")}) AS t FROM messages m) WHERE t IS NOT NULL AND t != '';
   `,
+  // 道具の途中で、答えを待っている質問の控え
+  `
+  CREATE TABLE open_questions (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  `,
 ];
 
 export function openDatabase(path: string): DatabaseSync {
@@ -174,7 +179,7 @@ export function openDatabase(path: string): DatabaseSync {
 class DocRepo<T extends { id: string }> implements Repository<T> {
   constructor(
     protected readonly db: DatabaseSync,
-    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "remote_tasks" | "schedules" | "push_devices",
+    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "open_questions" | "remote_tasks" | "schedules" | "push_devices",
   ) {}
   async list(): Promise<T[]> {
     return (this.db.prepare(`SELECT doc FROM ${this.table} ORDER BY id`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
@@ -360,6 +365,7 @@ class SqliteMessageRepo implements MessageRepo {
       this.db.prepare("DELETE FROM tool_files WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM app_views WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM tool_approvals WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM open_questions WHERE json_extract(doc, '$.sessionId') = ?").run(sessionId);
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");
@@ -616,6 +622,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     toolFiles: new SqliteToolFileRepo(db),
     appViews: new SqliteAppViewRepo(db),
     approvals: new SqliteApprovalRepo(db),
+    openQuestions: new DocRepo<OpenQuestion>(db, "open_questions"),
     sessions: new SqliteSessionRepo(db),
     messages: new SqliteMessageRepo(db),
     inbox: new SqliteInboxRepo(db),

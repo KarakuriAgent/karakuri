@@ -147,6 +147,65 @@ describe("questions from a tool", () => {
     expect(events.map((e) => e.event.type)).toEqual(expect.arrayContaining(["question.asked", "question.resolved"]));
   });
 
+  it("leaves the question and the chosen answer in the conversation, and tells the bot", async () => {
+    const q: QuestionRequest = {
+      type: "form", message: "社外のメールを読みますか？",
+      fields: [
+        { name: "choice", label: "選択", required: true, type: "select", options: [{ value: "ONCE", label: "今回だけ許可" }, { value: "NO", label: "許可しない" }] },
+        { name: "to", label: "宛先", required: false, type: "text" },
+      ],
+    };
+    execute.mockImplementation(async (_p, _t, _a, ctx) => {
+      await ctx.ask!(q);
+      return { content: [{ type: "text", text: "長い".repeat(20_000) }] };
+    });
+    await send();
+    const [w] = await waiting();
+    expect(await c.stores.openQuestions.list()).toMatchObject([{ id: w.id, record: { result: "cancelled" } }]);
+    await answer(w.id, { action: "accept", values: { choice: "ONCE", to: SECRET } });
+    await idle();
+    const r = await result();
+    expect(r.asked).toEqual([{ from: "サービス", type: "form", message: q.message, askedAt: expect.any(String), endedAt: expect.any(String), result: "answered", answers: [{ label: "選択", value: "今回だけ許可" }, { label: "宛先" }] }]);
+    // 長い結果でも省かれず、質問は外部の文章として囲む
+    const note = r.content.at(-1).text;
+    expect(note).toMatch(/^\[この道具の途中で、「サービス」がユーザーに確認しました。ユーザーが答えました/);
+    expect(note).toMatch(/<external-\w+>\n質問：社外のメールを読みますか？\n答え：選択：今回だけ許可/);
+    expect(JSON.stringify([r, events])).not.toContain(SECRET);
+    expect(await c.stores.openQuestions.list()).toEqual([]);
+  });
+
+  it("records a refusal and a question that ran out of time", async () => {
+    asks(FORM);
+    await send();
+    await answer((await waiting())[0].id, { action: "decline" });
+    await idle();
+    expect((await result()).asked).toMatchObject([{ message: "どこ？", result: "declined" }]);
+
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: any, ms?: number, ...a: any[]) => real(fn, ms === 12 * 3600_000 ? 10 : ms, ...a)) as any);
+    try {
+      await send("bob");
+      await idle("bob");
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await result("bob")).asked).toMatchObject([{ result: "expired" }]);
+  });
+
+  it("leaves a note when the server stops while waiting", async () => {
+    asks(FORM);
+    await send();
+    const [q] = await waiting();
+    // 前のサーバーは、待ったまま消えたことにする
+    await c.questions.recover();
+    const r = await result();
+    expect(r).toMatchObject({ callId: q.callId, isError: true, asked: [{ message: "どこ？", result: "cancelled" }] });
+    expect(r.content[0].text).toContain("再起動");
+    expect(await c.stores.openQuestions.list()).toEqual([]);
+    await call("POST", "/v1/bots/alice/chat/abort");
+    await waiting(0);
+  });
+
   it("still stops a tool that is slow after the answer", async () => {
     execute.mockImplementation(async (_p, _t, _a, ctx) => {
       await ctx.ask!(FORM);
@@ -182,6 +241,7 @@ describe("questions from a tool", () => {
     await idle();
     expect((await result()).content[0].text).toBe("cancel");
     expect(events.some((e) => e.event.type === "question.asked")).toBe(false);
+    expect((await result()).asked).toBeUndefined();
   });
 
   const lends = () =>
@@ -200,6 +260,8 @@ describe("questions from a tool", () => {
     await idle();
     expect((await result()).content[0].text).toBe("要約です");
     expect(models).toHaveLength(1);
+    expect((await result()).asked).toMatchObject([{ type: "model", result: "answered" }]);
+    expect(JSON.stringify((await result()).asked)).not.toContain("要約して");
     const { ctx, o } = models[0];
     expect(ctx.systemPrompt).toContain("短く");
     expect(JSON.stringify(ctx)).not.toMatch(/の役割|やって/);

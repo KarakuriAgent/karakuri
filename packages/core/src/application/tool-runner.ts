@@ -1,6 +1,7 @@
 // すべての道具にかける共通の包み：承認と禁止・制限時間・中断・途中経過の間引き・長い結果の切り詰め
 import type { ToolFileRef } from "../domain/types.js";
 import type { AppViewRepo, Clock, IdGenerator, Logger, ToolContext, ToolFileRepo, ToolOutputRepo, ToolResult, ToolResultMeta, ToolSpec } from "../ports/index.js";
+import { questionNote } from "../util/question-record.js";
 import { stopwatch } from "../util/stopwatch.js";
 import { sanitizeCard, sanitizeUiPage } from "../util/ui-parts.js";
 import { estimateTokens, IMAGE_TOKENS } from "./context-window.js";
@@ -91,6 +92,7 @@ export class ToolRunner {
       ...spec,
       execute: async (raw, ctx) => {
         this.resultMeta.delete(ctx.callId);
+        const talk = this.interact?.(spec, ctx);
         let result: ToolResult;
         try {
           // 判定したものと実行するものがずれないよう、複製した引数だけを使う
@@ -98,15 +100,25 @@ export class ToolRunner {
           const g = await this.gate?.(spec, args, ctx);
           if (g?.mark) this.resultMeta.set(ctx.callId, { approval: g.mark });
           // 承認を待つ時間は、制限時間に含めない
-          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow(), approvedByUser: g?.mark?.status === "approved", file: this.reader(ctx.sessionId) }, this.interact?.(spec, ctx));
+          result = g?.ok === false ? { content: [{ type: "text", text: g.text }], isError: true } : await runLimited(spec, args, { ...ctx, maxResultTokens: this.limitNow(), approvedByUser: g?.mark?.status === "approved", file: this.reader(ctx.sessionId) }, talk);
         } catch (e) {
           result = { content: [{ type: "text", text: (e as Error)?.message || String(e) }], isError: true };
         }
         const end = this.ask(result, ctx) || (!!result.endTurn && !result.isError);
-        const r = await this.limit(await this.show(spec, this.parts(await this.keep(await this.label(result, ctx), ctx), ctx), ctx), ctx);
+        const r = this.noteAsked(await this.limit(await this.show(spec, this.parts(await this.keep(await this.label(result, ctx), ctx), ctx), ctx), ctx), ctx, talk);
         return end ? { ...r, endTurn: true } : r;
       },
     };
+  }
+
+  /** 途中でユーザーに聞いたことを、会話に残して Bot にも伝える。長い結果でも省かれないよう、切り詰めた後に足す */
+  private noteAsked(r: ToolResult, ctx: ToolContext, talk?: Interaction): ToolResult {
+    if (!talk?.asked.length) return r;
+    const asked = structuredClone(talk.asked);
+    const text = questionNote(asked);
+    this.remaining -= estimateTokens(text);
+    this.resultMeta.set(ctx.callId, { ...this.resultMeta.get(ctx.callId), asked });
+    return { ...r, content: [...r.content, { type: "text", text }] };
   }
 
   /** 同じ会話のファイルだけを読ませる。ID を書き換えて、ほかの会話のものを読まれないように */

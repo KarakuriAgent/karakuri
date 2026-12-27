@@ -67,7 +67,7 @@ export function useRunView() {
             setTools((t) => t.map((x) => (x.callId === e.callId && !x.done ? { ...x, content: e.partial.content } : x)));
             break;
           case "tool.completed":
-            setTools((t) => t.map((x) => (x.callId === e.callId ? { ...x, done: true, isError: e.isError, content: e.result.content, approval: e.approval } : x)));
+            setTools((t) => t.map((x) => (x.callId === e.callId ? { ...x, done: true, isError: e.isError, content: e.result.content, approval: e.approval, asked: e.asked } : x)));
             break;
           case "message.completed":
             setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));

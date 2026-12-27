@@ -38,6 +38,7 @@ await c.voice.seedLocalIfUnconfigured();
 c.longTerm.start();
 await c.tools.registerSystem();
 void c.tools.refreshAll();
+await c.questions.recover(); // 承認の後始末より前に
 await c.approvals.recover(); // 順番待ちを再開する前に
 await c.notifications.start((email) => !!email && cfg.oidc.allowedEmails.includes(email.toLowerCase()));
 await c.bots.start();

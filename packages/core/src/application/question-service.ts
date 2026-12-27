@@ -1,7 +1,8 @@
 import { conflict, invalid, notFound } from "../domain/errors.js";
-import type { QuestionAnswer, RunEvent, QuestionField, QuestionRequest, ToolQuestion } from "../domain/types.js";
-import type { Clock, IdGenerator, Stores } from "../ports/index.js";
+import type { ChatMessage, QuestionAnswer, QuestionRecord, RunEvent, QuestionField, QuestionRequest, ToolQuestion } from "../domain/types.js";
+import type { Clock, IdGenerator, Logger, Stores } from "../ports/index.js";
 import { isLoopback } from "../util/loopback.js";
+import { openQuestion, questionNote, questionRecord, recordedAnswers } from "../util/question-record.js";
 import { APPROVAL_TTL_MS } from "./approval-service.js";
 import type { EventHub } from "./event-hub.js";
 import type { RunRegistry } from "./run-registry.js";
@@ -10,17 +11,19 @@ const MAX_VALUE_CHARS = 20_000;
 
 export interface QuestionServiceDeps {
   runs: RunRegistry;
-  stores: Pick<Stores, "sessions">;
+  stores: Pick<Stores, "sessions" | "messages" | "approvals" | "openQuestions">;
   hub: EventHub;
   ids: IdGenerator;
   clock: Clock;
+  logger: Logger;
 }
 
 type From = Pick<ToolQuestion, "agentId" | "sessionId" | "runId" | "callId" | "providerId" | "from" | "background">;
 
 /**
  * 道具の途中で、ユーザーに質問して答えを待つ。
- * 答えには個人の情報が入るので、質問も答えもメモリにだけ置き、イベントにもログにも答えを載せない。
+ * 答えには個人の情報が入るので、入力した内容はメモリにだけ置き、DB にもイベントにもログにも載せない。
+ * 質問の文と結果（選択肢から選んだものを含む）は、道具の結果に残す。
  */
 export class QuestionService {
   private readonly waiting = new Map<string, { q: ToolQuestion; resolve(a: QuestionAnswer): void }>();
@@ -32,8 +35,8 @@ export class QuestionService {
     return [...this.waiting.values()].map((w) => w.q);
   }
 
-  /** 答えか、中断・期限切れ（cancel）まで待つ */
-  async ask(from: From, request: QuestionRequest, signal?: AbortSignal): Promise<QuestionAnswer> {
+  /** 答えか、中断・期限切れ（cancel）まで待つ。onShown には、ユーザーに出した質問の記録を渡す（結果が決まると書き換わる） */
+  async ask(from: From, request: QuestionRequest, signal?: AbortSignal, onShown?: (r: QuestionRecord) => void): Promise<QuestionAnswer> {
     const { runs } = this.d;
     let publish: (e: RunEvent) => void;
     if (from.background) {
@@ -56,18 +59,33 @@ export class QuestionService {
       expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS).toISOString(),
     };
     const { runId } = from;
+    const record = questionRecord(from.from, request, q.createdAt);
+    onShown?.(record);
+    // 残せなくても質問は続ける。裏の処理は、再起動しても待ち直すので要らない
+    const { openQuestions } = this.d.stores;
+    const warn = (e: unknown) => this.d.logger.warn("open question not saved", { id: q.id, error: String(e) });
+    const saved = from.background ? undefined : openQuestions.upsert(openQuestion(q, record)).catch(warn);
     let cancel = () => {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (!from.background) runs.hold(runId);
     try {
-      return await new Promise<QuestionAnswer>((resolve) => {
+      const a = await new Promise<QuestionAnswer>((resolve) => {
         cancel = () => resolve({ action: "cancel" });
         this.waiting.set(q.id, { q, resolve });
-        timer = setTimeout(cancel, APPROVAL_TTL_MS);
+        timer = setTimeout(() => {
+          record.result = "expired";
+          cancel();
+        }, APPROVAL_TTL_MS);
         signal?.addEventListener("abort", cancel, { once: true });
         publish({ type: "question.asked", runId, question: q });
       });
+      if (a.action !== "cancel") record.result = a.action === "accept" ? "answered" : "declined";
+      const answers = recordedAnswers(request, a);
+      if (answers) record.answers = answers;
+      return a;
     } finally {
+      record.endedAt = this.d.clock.now().toISOString();
+      void saved?.then(() => openQuestions.delete(q.id)).catch(warn);
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
       this.waiting.delete(q.id);
@@ -82,6 +100,40 @@ export class QuestionService {
     if (a.action === "decline") return this.settle(id, { action: "decline" });
     const { request } = w.q;
     this.settle(id, { action: "accept", ...(request.type === "form" ? { values: checkValues(request.fields, a.values ?? {}) } : {}) });
+  }
+
+  /**
+   * 起動時に、順番待ちと承認の後始末より前に呼ぶ。答えを待ったまま止まった呼び出しに、質問の記録を付けた結果を足す。
+   * 一緒に呼ばれたものも結果が残っていないので足す。承認を待っていたものは、ApprovalService.recover に任せる。
+   */
+  async recover(): Promise<void> {
+    const { stores, ids, clock, logger } = this.d;
+    const rows = await stores.openQuestions.list();
+    const approvals = rows.length ? await stores.approvals.listPending() : [];
+    for (const row of rows) {
+      const messages = await stores.messages.listBySession(row.sessionId);
+      const at = messages.findLastIndex((m) => m.meta.runId === row.runId && m.role === "assistant" && m.parts.some((p) => p.type === "toolCall" && p.callId === row.callId));
+      const done = new Set(messages.slice(at + 1).flatMap((m) => m.parts.flatMap((p) => (p.type === "toolResult" ? [p.callId] : []))));
+      const calls = (messages[at]?.parts ?? []).flatMap((p) => (p.type === "toolCall" && !done.has(p.callId) && !approvals.some((a) => a.runId === row.runId && a.callId === p.callId) ? [p] : []));
+      const createdAt = clock.now().toISOString();
+      // 書いてから消す。途中でまた落ちても、次の起動でやり直せる
+      await stores.messages.append(
+        calls.map((c): ChatMessage => {
+          const asked = rows.filter((r) => r.sessionId === row.sessionId && r.runId === row.runId && r.callId === c.callId).map((r) => r.record);
+          const text = asked.length ? "ユーザーの答えを待っている間にサーバーが再起動したため、結果を受け取れませんでした" : "サーバーが再起動したため、結果が分かりません。実行済みの可能性があります";
+          return {
+            id: ids.next("msg"),
+            sessionId: row.sessionId,
+            role: "tool",
+            parts: [{ type: "toolResult", callId: c.callId, name: c.name, isError: true, content: [{ type: "text", text: asked.length ? `${text}\n${questionNote(asked)}` : text }], ...(asked.length ? { asked } : {}) }],
+            meta: { runId: row.runId },
+            createdAt,
+          };
+        }),
+      );
+      await stores.openQuestions.delete(row.id);
+    }
+    if (rows.length) logger.info("open questions cancelled", { count: rows.length });
   }
 
   private settle(id: string, a: QuestionAnswer): void {

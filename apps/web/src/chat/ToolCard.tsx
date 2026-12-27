@@ -4,7 +4,7 @@ import { api, ApiError, type ChatMessage, type ToolApproval } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, cx, Input } from "../components/ui";
 import { QuestionCard } from "./QuestionCard";
-import { argsSummary, commandOf, showArgs, skillOf, workspaceFileOf, type ToolCallView } from "@karakuri/client";
+import { argsSummary, askedView, commandOf, showArgs, skillOf, workspaceFileOf, type ToolCallView } from "@karakuri/client";
 import { WorkspaceContext } from "../bots/FilesPanel";
 
 const textOf = (parts: ChatMessage["parts"] = []) => parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
@@ -184,6 +184,7 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
   const { toolProviders, report } = useApp();
   const [toggled, setOpen] = useState<boolean>();
   const { pending, approval, question } = call;
+  const asked = (call.asked ?? []).map(askedView);
   const waiting = !!pending || !!question;
   const open = toggled ?? waiting; // 返事を待つものは最初から開く
   const [full, setFull] = useState<string>();
@@ -231,8 +232,8 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
         )}
         <span className="shrink-0 font-medium">{label}</span>
         {summary && <span className={cx("min-w-0 truncate", status === "error" && !refused ? "text-red-600 dark:text-red-400" : "text-zinc-500")}>{summary}</span>}
-        {(waiting || approval) && <span className={cx("ml-auto shrink-0 pl-2 text-xs", waiting || refused ? "text-amber-700 dark:text-amber-400" : "text-zinc-400")}>{pending ? "承認待ち" : question ? "答え待ち" : MARKS[approval!.status]}</span>}
-        <ChevronRight className={cx(!waiting && !approval && "ml-auto", "size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        {(waiting || approval || asked.length > 0) && <span className={cx("ml-auto shrink-0 pl-2 text-xs", waiting || refused ? "text-amber-700 dark:text-amber-400" : "text-zinc-400")}>{pending ? "承認待ち" : question ? "答え待ち" : approval ? MARKS[approval.status] : `確認：${asked.at(-1)!.result}`}</span>}
+        <ChevronRight className={cx(!waiting && !approval && !asked.length && "ml-auto", "size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
       </button>
       {file && workspace && (
         <button
@@ -265,6 +266,19 @@ export function ToolCard({ call, title }: { call: ToolCallView; title?: string }
             )
           )}
           {!pending && approval?.note && <p className="text-xs text-zinc-500 [overflow-wrap:anywhere]">{approval.status.startsWith("auto-") ? "AI の判断" : "理由"}：{approval.note}</p>}
+          {asked.map((q, i) => (
+            <div key={i} className="space-y-1 rounded-lg bg-zinc-50 p-3 dark:bg-zinc-900">
+              <p className="text-xs text-zinc-500">
+                {q.title}・{q.result}（{q.when}）
+              </p>
+              {q.message && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{q.message}</p>}
+              {q.answers.map((a, j) => (
+                <p key={j} className="font-medium [overflow-wrap:anywhere]">
+                  {a}
+                </p>
+              ))}
+            </div>
+          ))}
           {pending ? (
             <Decision key={pending.id} approval={pending} />
           ) : question ? (

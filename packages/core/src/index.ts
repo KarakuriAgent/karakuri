@@ -6,6 +6,7 @@ export * from "./ports/index.js";
 export * from "./util/async-queue.js";
 export * from "./util/external.js";
 export * from "./util/loopback.js";
+export * from "./util/question-record.js";
 export * from "./util/keyed-lock.js";
 export * from "./util/stopwatch.js";
 export * from "./util/reactions.js";

@@ -725,7 +725,33 @@ export type QuestionRequest =
   | { type: "url"; message: string; url: string }
   | { type: "model"; system?: string; text: string; images?: { mimeType: string; data: string }[] };
 
-/** 道具の途中で、ユーザーの答えを待っている質問。保存はしない */
+/** 道具の結果に残す、途中の質問とその結果 */
+export interface QuestionRecord {
+  /** 聞いた提供元の名前 */
+  from: string;
+  type: QuestionRequest["type"];
+  /** 質問の文。model にはない */
+  message?: string;
+  /** url のとき、開くページのホスト名 */
+  host?: string;
+  askedAt: string;
+  endedAt?: string;
+  /** declined は「答えない」、cancelled は中断や再起動 */
+  result: "answered" | "declined" | "expired" | "cancelled";
+  /** 選んだもの。入力した文字や数は残さず、value を付けない */
+  answers?: { label: string; value?: string }[];
+}
+
+/** 答えを待っている質問の控え。待っている間に再起動したとき、会話に記録を残すためだけに使う */
+export interface OpenQuestion {
+  id: string;
+  sessionId: string;
+  runId: string;
+  callId: string;
+  record: QuestionRecord;
+}
+
+/** 道具の途中で、ユーザーの答えを待っている質問。答えの中身は保存しない */
 export interface ToolQuestion {
   id: string;
   agentId: string;
@@ -763,7 +789,7 @@ export type Part =
   | { type: "image"; mimeType: string; data: string; /** 道具から参照するための ID（ToolFile）。前からある画像にはない */ id?: string }
   | { type: "thinking"; text: string }
   | { type: "toolCall"; callId: string; name: string; args: unknown }
-  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string; /** サーバーが用意した画面（モデルには渡していない） */ appId?: string; /** 部品で描く結果（モデルには渡していない） */ ui?: UiPage; /** 道具が作ったファイル（画像など）。中身は ToolFile にある */ files?: ToolFileRef[]; /** 決まりによる扱い */ approval?: ApprovalMark };
+  | { type: "toolResult"; callId: string; name: string; content: Part[]; isError: boolean; /** 切り詰めた結果の全文（モデルには渡していない） */ fullOutputId?: string; /** サーバーが用意した画面（モデルには渡していない） */ appId?: string; /** 部品で描く結果（モデルには渡していない） */ ui?: UiPage; /** 道具が作ったファイル（画像など）。中身は ToolFile にある */ files?: ToolFileRef[]; /** 決まりによる扱い */ approval?: ApprovalMark; /** 途中でユーザーに聞いたこと */ asked?: QuestionRecord[] };
 
 export interface Usage {
   input: number;
@@ -994,7 +1020,7 @@ export type RunEvent =
   | { type: "thinking.delta"; runId: string; messageId: string; delta: string }
   | { type: "tool.started"; runId: string; callId: string; name: string; args: unknown }
   | { type: "tool.updated"; runId: string; callId: string; partial: { content: Part[] } }
-  | { type: "tool.completed"; runId: string; callId: string; result: { content: Part[] }; isError: boolean; approval?: ApprovalMark }
+  | { type: "tool.completed"; runId: string; callId: string; result: { content: Part[] }; isError: boolean; approval?: ApprovalMark; asked?: QuestionRecord[] }
   | { type: "approval.requested"; runId: string; approval: ToolApproval }
   | { type: "approval.updated"; runId: string; approval: ToolApproval }
   | { type: "approval.resolved"; runId: string; approval: ToolApproval }

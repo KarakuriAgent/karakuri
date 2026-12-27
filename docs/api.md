@@ -134,7 +134,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 | POST | `/v1/push/devices/:id/test` | 試しに送る。`{ok, error?}` |
 | POST | `/v1/notifications/seen` | `{"ids":[...]}`。画面で見た実行・承認・質問の ID。5 秒以内に届いたものは通知しない |
 | GET | `/v1/questions` | 道具の途中で、答えを待っている質問（古い順）。`request.type` は `form`（`fields` に入力）・`url`（そのページで操作）・`model`（Bot のモデルを使わせるか） |
-| POST | `/v1/questions/:id` | `{"action":"accept"\|"decline","values"?}`。`values` は `form` の答えで、項目の `name` ごとの値。形が合わなければ 400 で、答え直せる。もう終わっていれば 409。質問も答えも保存しない |
+| POST | `/v1/questions/:id` | `{"action":"accept"\|"decline","values"?}`。`values` は `form` の答えで、項目の `name` ごとの値。形が合わなければ 400 で、答え直せる。もう終わっていれば 409。質問の文・結果・選択肢から選んだものは、道具の結果の `asked` に残る。入力した内容は残さない |
 | GET | `/v1/approvals` | 承認待ちの呼び出し（古い順。チャットと Bot の両方）。`args` は実際に実行する内容、`summary` は AI の要約（できるまでは省略。失敗は `{"error"}`）、`remember` は登録できる候補。プラグインからの呼び出しには `source`（`{pluginId,name}`）が付く |
 | POST | `/v1/approvals/:id` | `{"decision":"approve"\|"deny","note"?,"remember"?}`。`note` は拒否の理由で、Bot に伝わる。`remember` は、候補（`approve` なら `remember.allow`、`deny` なら `remember.deny`）の番号で、その Bot の設定に登録する。登録した内容は `remembered`、できなかった理由は `rememberError` で返る。`source` があるものは、Bot ではなくプラグインの設定に登録する。もう決まっているときや再起動の後は 409 |
 | POST | `/v1/approvals/:id` | `{"decision":"question","text"}`。実行せずに、会話で質問する。同じ実行のほかの承認待ちも見送る。`source` があるものには使えず 409 |
@@ -239,7 +239,7 @@ curl -H "Authorization: Bearer $TOKEN" https://karakuri.example.com/v1/skills \
 実行は HTTP 接続から独立しています。SSE が途中で切れても実行は最後まで走り、結果は DB に保存されます。同じセッションで同時に実行できるのは 1 本までで、チャット（`/v1/sessions`）の 2 本目は `409`（`busy`）になります。
 
 - 実行イベント（`/v1/sessions/:id/messages`・`/v1/runs/:runId/events`）：
-  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `approval.requested` / `approval.updated`（要約が付いた） / `approval.resolved` / `question.asked` / `question.resolved`（答えは含まない） / `message.completed` / `context.compacting` / `context.compacted`（チャットだけ。`startMessageId` と `summary` が付く。要約できなかったときは付かない） / `run.completed` / `run.failed`
+  `run.started` / `message.injected` / `message.started` / `text.delta` / `thinking.delta` / `tool.started` / `tool.updated` / `tool.completed` / `approval.requested` / `approval.updated`（要約が付いた） / `approval.resolved` / `question.asked` / `question.resolved`（答えは含まない。結果は `tool.completed` の `asked` に付く） / `message.completed` / `context.compacting` / `context.compacted`（チャットだけ。`startMessageId` と `summary` が付く。要約できなかったときは付かない） / `run.completed` / `run.failed`
 - 全チャット共通の SSE（`GET /v1/events`）：
   データ形式は `{agentId, sessionId?, event}` です。上記の実行イベントに加えて `inbox.updated` / `bot.state` / `message.posted` / `message.updated` / `message.removed` / `chat.reset` / `memory.updating` / `memory.updated` / `memory.failed` が流れます。リプレイしないため、`ready` を受け取ってから `/v1/bots/:id/chat` や `/v1/bots` を読み直し、`activeRunId` があれば `/v1/runs/:runId/events` で追いつきます。
 

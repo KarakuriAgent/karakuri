@@ -128,6 +128,24 @@ describe("work that continues on another server", () => {
     expect(body(b.messages).slice(0, a.messages.length)).toEqual(body(a.messages));
   });
 
+  it("tells the bot what the user was asked while waiting", async () => {
+    await begin();
+    const w = live()[0]!;
+    const a = w.o.ask!({ type: "form", message: "続けますか？", fields: [{ name: "ok", label: "続行", required: true, type: "boolean" }] });
+    const [q] = await vi.waitFor(async () => {
+      const { json } = await t.call("GET", "/v1/questions");
+      expect(json).toHaveLength(1);
+      return json as any[];
+    });
+    expect(await stores.openQuestions.list()).toEqual([]);
+    await t.call("POST", `/v1/questions/${q.id}`, { action: "accept", values: { ok: true } });
+    expect(await a).toEqual({ action: "accept", values: { ok: true } });
+    w.done({ content: [{ type: "text", text: "完成品" }] });
+    await vi.waitFor(async () => expect(await inputs()).toHaveLength(2));
+    await idle();
+    expect((await inputs())[1].parts[0].text).toMatch(/完成品[\s\S]*質問：続けますか？\n答え：続行：はい/);
+  });
+
   it("keeps waiting after a restart, and delivers what was not delivered", async () => {
     await begin();
     t.c.remoteTasks.stop();
