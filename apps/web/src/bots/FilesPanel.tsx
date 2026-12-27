@@ -1,9 +1,10 @@
-import { createContext, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, Download, File as FileIcon, FilePlus, Folder, FolderPlus, Link2, Pencil, RefreshCw, Save, Trash2, Upload } from "lucide-react";
-import { badFileName, baseName, fileSize, isImageName, joinPath, MAX_TEXT_VIEW_BYTES, parentPath, pathCrumbs, workspaceFileUrl, type WorkspaceEntry, type WorkspaceListing } from "@karakuri/client";
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ChevronRight, Download, File as FileIcon, FilePlus, Folder, FolderPlus, Link2, Pencil, RefreshCw, Save, Trash2, Upload, Users } from "lucide-react";
+import { badFileName, baseName, fileSize, isImageName, joinPath, MAX_TEXT_VIEW_BYTES, parentPath, pathCrumbs, shareSummary, workspaceFileUrl, type BotGroup, type FileArea, type ShareView, type WorkspaceEntry, type WorkspaceListing } from "@karakuri/client";
 import { api, ApiError, type AgentProfile } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, cx, Modal, Textarea } from "../components/ui";
+import { SharePanel } from "./SharePanel";
 
 type Opened = { path: string; size: number; kind: "image" | "text" | "binary" | "large"; text?: string; draft?: string; etag?: string };
 
@@ -13,11 +14,16 @@ const when = (iso: string) => new Date(iso).toLocaleString("ja-JP", { month: "nu
 export const WorkspaceContext = createContext<{ workDir: string; open(path: string): void } | undefined>(undefined);
 
 /**
- * Bot やチャット用エージェントの作業フォルダを見て、読み書きする。PC では一覧と中身を並べ、狭い画面では切り替える。
+ * Bot やチャット用エージェントの作業フォルダか、shared のグループの共有フォルダを見て、読み書きする。PC では一覧と中身を並べ、狭い画面では切り替える。
  * file を渡すと、そのファイルを開いた状態で始める
  */
-export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile; file?: string; onClose(): void }) {
-  const { report, toast } = useApp();
+export function FilesPanel({ agent: bot, shared, file, onClose }: { agent: AgentProfile; shared?: BotGroup; file?: string; onClose(): void }) {
+  const { bots, report, toast } = useApp();
+  const groupId = shared?.id;
+  const area = useMemo<FileArea>(() => (groupId ? { groupId } : bot.id), [groupId, bot.id]);
+  const label = shared ? "共有フォルダ" : "作業フォルダ";
+  const [shares, setShares] = useState<ShareView[]>([]);
+  const [editing, setEditing] = useState<ShareView>();
   const [dir, setDir] = useState(() => (file ? parentPath(file) : ""));
   /** 最初に開くファイル。一覧を読んだ後に開く */
   const [pending, setPending] = useState(file);
@@ -33,14 +39,16 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
   const load = useCallback(
     async (path: string) => {
       try {
-        setListing(await api.files(bot.id, path));
+        const [files, list] = await Promise.all([api.files(area, path), groupId ? api.shares(groupId) : []]);
+        setListing(files);
+        setShares(list);
         setError(undefined);
       } catch (e) {
         if (e instanceof ApiError && e.status !== 401) setError(e.message);
         else report(e);
       }
     },
-    [bot.id, report],
+    [area, groupId, report],
   );
   useEffect(() => void load(dir), [dir, load]);
 
@@ -67,7 +75,7 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
     if (isImageName(e.name)) return setOpened({ path, size: e.size, kind: "image" });
     if (e.size > MAX_TEXT_VIEW_BYTES) return setOpened({ path, size: e.size, kind: "large" });
     try {
-      const f = await api.fileContent(bot.id, path);
+      const f = await api.fileContent(area, path);
       setOpened(f.text === undefined ? { path, size: e.size, kind: "binary" } : { path, size: e.size, kind: "text", text: f.text, draft: f.text, ...(f.etag ? { etag: f.etag } : {}) });
     } catch (err) {
       report(err);
@@ -99,22 +107,22 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
     if (!name || !leave()) return;
     const path = joinPath(dir, name);
     void act(async () => {
-      const r = await api.putFile(bot.id, path, "", { create: true });
+      const r = await api.putFile(area, path, "", { create: true });
       setOpened({ path: r.path, size: 0, kind: "text", text: "", draft: "", ...(r.etag ? { etag: r.etag } : {}) });
     });
   };
 
   const newFolder = () => {
     const name = ask("新しいフォルダの名前");
-    if (name) void act(() => api.makeFolder(bot.id, joinPath(dir, name)));
+    if (name) void act(() => api.makeFolder(area, joinPath(dir, name)));
   };
 
   const rename = (e: WorkspaceEntry) => {
-    const name = ask(`「${e.name}」の新しい名前（/ で区切ると、作業フォルダの中の別の場所に動かせます）`, e.name);
+    const name = ask(`「${e.name}」の新しい名前（/ で区切ると、${label}の中の別の場所に動かせます）`, e.name);
     if (!name || name === e.name) return;
     const from = joinPath(dir, e.name);
     void act(async () => {
-      const r = await api.moveFile(bot.id, from, joinPath(dir, name));
+      const r = await api.moveFile(area, from, joinPath(dir, name));
       if (opened?.path === from) setOpened({ ...opened, path: r.path });
     });
   };
@@ -123,7 +131,7 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
     if (!confirm(e.kind === "dir" ? `フォルダ「${e.name}」を中身ごと削除しますか？元に戻せません。` : `「${e.name}」を削除しますか？元に戻せません。`)) return;
     const path = joinPath(dir, e.name);
     void act(async () => {
-      await api.deleteFile(bot.id, path);
+      await api.deleteFile(area, path);
       if (opened && (opened.path === path || opened.path.startsWith(`${path}/`))) setOpened(undefined);
     });
   };
@@ -134,10 +142,10 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
       for (const f of Array.from(files)) {
         const path = joinPath(dir, f.name);
         try {
-          await api.putFile(bot.id, path, f, { create: true });
+          await api.putFile(area, path, f, { create: true });
         } catch (e) {
           if (!(e instanceof ApiError && e.status === 409)) throw e;
-          if (confirm(`「${f.name}」はすでにあります。置き換えますか？`)) await api.putFile(bot.id, path, f);
+          if (confirm(`「${f.name}」はすでにあります。置き換えますか？`)) await api.putFile(area, path, f);
         }
       }
     });
@@ -147,7 +155,7 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
     if (!opened || opened.draft === undefined) return;
     const { path, draft, etag } = opened;
     void act(async () => {
-      const r = await api.putFile(bot.id, path, draft, etag ? { etag } : {});
+      const r = await api.putFile(area, path, draft, etag ? { etag } : {});
       setOpened((cur) => (cur?.path === path ? { ...cur, text: draft, size: new TextEncoder().encode(draft).byteLength, ...(r.etag ? { etag: r.etag } : {}) } : cur));
       toast("保存しました");
     });
@@ -155,13 +163,23 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
 
   const close = () => leave() && onClose();
 
+  if (editing) {
+    const done = (ended: boolean) => {
+      setEditing(undefined);
+      // 終えた共有のファイルを開いていたら閉じる
+      if (ended && opened?.path.startsWith(`${editing.folder}/`)) setOpened(undefined);
+      void load(dir);
+    };
+    return <SharePanel share={editing} onDone={done} onClose={() => setEditing(undefined)} />;
+  }
+
   return (
-    <Modal open full onClose={close} title={`${bot.name} の作業フォルダ`}>
+    <Modal open full onClose={close} title={shared ? `${shared.name} の共有フォルダ` : `${bot.name} の作業フォルダ`}>
       <div className="flex h-full min-h-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <nav className="flex min-w-0 basis-full flex-wrap items-center gap-0.5 text-sm sm:basis-0 sm:flex-1" aria-label="場所">
             <button type="button" className={cx("rounded px-1.5 py-0.5 whitespace-nowrap hover:bg-zinc-100 dark:hover:bg-zinc-800", !dir && "font-medium")} onClick={() => go("")} title={listing?.root}>
-              作業フォルダ
+              {label}
             </button>
             {pathCrumbs(dir).map((c) => (
               <span key={c.path} className="flex items-center gap-0.5">
@@ -208,19 +226,28 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
               )}
               {listing?.entries.map((e) => {
                 const path = joinPath(dir, e.name);
+                const share = shares.find((x) => x.folder === path);
                 return (
                   <li key={e.name} className={cx("group flex items-center gap-1 pr-1 hover:bg-zinc-50 dark:hover:bg-zinc-800/50", opened?.path === path && "bg-zinc-100 dark:bg-zinc-800")}>
                     <button type="button" className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left" onClick={() => void open(e)}>
                       {e.kind === "dir" ? <Folder className="size-4 shrink-0 text-sky-600 dark:text-sky-400" /> : e.kind === "link" ? <Link2 className="size-4 shrink-0 text-zinc-400" /> : <FileIcon className="size-4 shrink-0 text-zinc-400" />}
-                      <span className="truncate text-sm">{e.name}</span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm">{e.name}</span>
+                        {share && <span className="block truncate text-xs text-zinc-500">{shareSummary(share, bots)}</span>}
+                      </span>
                       <span className="ml-auto shrink-0 pl-2 text-xs text-zinc-500 tabular-nums">
                         {e.kind === "file" && `${fileSize(e.size)} · `}
                         {when(e.modifiedAt)}
                       </span>
                     </button>
                     <div className="flex shrink-0 pointer-fine:opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                      {share && (
+                        <button type="button" className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-700" aria-label={`${e.name} の共有を変える`} title="共有の相手と権限" onClick={() => setEditing(share)}>
+                          <Users className="size-3.5" />
+                        </button>
+                      )}
                       {e.kind !== "dir" && (
-                        <a href={workspaceFileUrl(bot.id, path, true)} download={e.name} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-700" aria-label={`${e.name} を保存`} title="保存">
+                        <a href={workspaceFileUrl(area, path, true)} download={e.name} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-700" aria-label={`${e.name} を保存`} title="保存">
                           <Download className="size-3.5" />
                         </a>
                       )}
@@ -240,7 +267,7 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
 
             <section className={cx("flex min-h-0 flex-col rounded-lg border border-zinc-200 dark:border-zinc-800", !opened && "max-lg:hidden")}>
               {opened ? (
-                <Viewer bot={bot} opened={opened} busy={busy} onChange={(draft) => setOpened({ ...opened, draft })} onSave={save} onBack={() => leave() && setOpened(undefined)} />
+                <Viewer area={area} opened={opened} busy={busy} onChange={(draft) => setOpened({ ...opened, draft })} onSave={save} onBack={() => leave() && setOpened(undefined)} />
               ) : (
                 <p className="m-auto p-6 text-sm text-zinc-500">ファイルを選ぶと、ここに中身が出ます</p>
               )}
@@ -252,7 +279,7 @@ export function FilesPanel({ agent: bot, file, onClose }: { agent: AgentProfile;
   );
 }
 
-function Viewer({ bot, opened, busy, onChange, onSave, onBack }: { bot: AgentProfile; opened: Opened; busy: boolean; onChange(draft: string): void; onSave(): void; onBack(): void }) {
+function Viewer({ area, opened, busy, onChange, onSave, onBack }: { area: FileArea; opened: Opened; busy: boolean; onChange(draft: string): void; onSave(): void; onBack(): void }) {
   const dirty = opened.draft !== undefined && opened.draft !== opened.text;
   return (
     <>
@@ -263,7 +290,7 @@ function Viewer({ bot, opened, busy, onChange, onSave, onBack }: { bot: AgentPro
           {dirty && <span className="text-amber-600"> ●</span>}
         </span>
         <span className="shrink-0 text-xs text-zinc-500">{fileSize(opened.size)}</span>
-        <a href={workspaceFileUrl(bot.id, opened.path, true)} download={baseName(opened.path)} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="保存（ダウンロード）" title="保存（ダウンロード）">
+        <a href={workspaceFileUrl(area, opened.path, true)} download={baseName(opened.path)} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="保存（ダウンロード）" title="保存（ダウンロード）">
           <Download className="size-4" />
         </a>
         {opened.kind === "text" && (
@@ -288,7 +315,7 @@ function Viewer({ bot, opened, busy, onChange, onSave, onBack }: { bot: AgentPro
         />
       ) : opened.kind === "image" ? (
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-50 p-3 dark:bg-zinc-950">
-          <img src={workspaceFileUrl(bot.id, opened.path)} alt={opened.path} className="max-h-full max-w-full object-contain" />
+          <img src={workspaceFileUrl(area, opened.path)} alt={opened.path} className="max-h-full max-w-full object-contain" />
         </div>
       ) : (
         <p className="m-auto p-6 text-center text-sm text-zinc-500">

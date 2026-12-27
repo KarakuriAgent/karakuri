@@ -266,6 +266,20 @@ export interface BotGroup {
   createdAt: string;
 }
 
+/** Bot がグループの中で共有したファイル。1 つにつきフォルダ 1 つ（docs/shared-folder.md） */
+export interface Share {
+  id: string;
+  groupId: string;
+  /** 共有した Bot */
+  ownerId: string;
+  /** 相手の Bot。null はグループの全員 */
+  to: string[] | null;
+  access: "read" | "write";
+  /** グループの共有フォルダからの相対パス */
+  folder: string;
+  createdAt: string;
+}
+
 /** 最初からあり、削除できないグループ */
 export const MAIN_GROUP_ID = "main";
 

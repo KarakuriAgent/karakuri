@@ -1,5 +1,5 @@
 // karakuri の HTTP API。Web とアプリで共有する。通信と認証は ports から受け取る
-import type { CardActionRequest, MessageCard, UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceConfigPatch, FocusVoice, FocusVoicesState, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
+import type { CardActionRequest, MessageCard, UiActionRequest, UiActionResult, UiBlock, UiField, UiPage, UiTone, AgentProfile, AgentVoiceConfig, ApiTokenView, BotGroup, BotState, ChatMessage, InboxItem, MemoryItem, MemoryRevision, ModelConfig, ModelOverride, ProviderConfig, PushDeviceView, QuestionField, RunEvent, Schedule, ScheduleRun, ScheduleRunView, ScheduleView, ServerEvent, Session, Settings, Share, SubscriptionView, ToolAction, ToolApproval, ToolBinding, ToolField, ToolJob, ToolLogLine, ToolPolicy, ToolPrompt, ToolPromptResult, ToolProviderView, ToolQuestion, VoiceApprovalPrompt, VoiceCapabilities, VoiceClientEvent, VoiceConfigPatch, FocusVoice, FocusVoicesState, VoiceModelDescriptor, VoiceModelTask, VoiceProviderConfig, VoiceProviderKind, VoiceProviderStatus, VoiceServerEvent, VoiceSettings, VoiceStatus } from "@karakuri/core/types";
 import type { CatalogProvider } from "@karakuri/core/ports";
 import type { AuthPort, HttpPort } from "./ports";
 import { parseSSE } from "./sse";
@@ -40,6 +40,11 @@ export type TestResult = { modelId: string; ok: boolean; latencyMs: number; text
 /** 作業フォルダの中身（packages/tools-command の WorkspaceListing と同じ形） */
 export type WorkspaceEntry = { name: string; kind: "dir" | "file" | "link" | "other"; size: number; modifiedAt: string };
 export type WorkspaceListing = { root: string; path: string; entries: WorkspaceEntry[]; truncated?: true };
+
+/** 画面のファイラーで開く場所。文字なら Bot（とチャット用エージェント）の作業フォルダ、groupId ならグループの共有フォルダ */
+export type FileArea = string | { groupId: string };
+/** Bot どうしの共有。path は絶対パス */
+export type ShareView = Share & { path: string };
 
 export type SkillView = { name: string; description: string; tokens: number; error?: string; usedBy: string[]; scripts: boolean; from?: string };
 export type RemoteSkillView = { uri: string; name: string; description: string; files: number; size: number; problem?: string; local?: string; changed?: boolean };
@@ -439,25 +444,30 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     job: (bot: string, id: string) => json<ToolJob>("GET", `/v1/bots/${enc(bot)}/jobs/${enc(id)}`),
     stopJob: (bot: string, id: string) => json<ToolJob>("POST", `/v1/bots/${enc(bot)}/jobs/${enc(id)}/stop`),
 
-    /** 作業フォルダ（ファイラー）。Bot とチャット用エージェントの両方。path は作業フォルダからの相対で、根は "" */
-    files: (bot: string, path = "") => json<WorkspaceListing>("GET", `${workspaceRoute(bot)}?path=${enc(path)}`),
+    /** ファイラー（作業フォルダと共有フォルダ）。path は根からの相対で、根は "" */
+    files: (area: FileArea, path = "") => json<WorkspaceListing>("GET", `${workspaceRoute(area)}?path=${enc(path)}`),
     /** text は、文字のファイルでなければ undefined */
-    fileContent: async (bot: string, path: string) => {
-      const r = await raw("GET", workspaceFileUrl(bot, path));
+    fileContent: async (area: FileArea, path: string) => {
+      const r = await raw("GET", workspaceFileUrl(area, path));
       const mimeType = r.headers.get("content-type") ?? "application/octet-stream";
       return { mimeType, text: mimeType.startsWith("text/") ? await r.text() : undefined, etag: r.headers.get("etag") ?? undefined };
     },
     /** 文字はそのまま中身にする。etag を渡すと、開いた後にほかが変えていれば 409。create なら、すでにあるときに 409 */
-    putFile: async (bot: string, path: string, data: Blob | Uint8Array<ArrayBuffer> | string, o: { etag?: string; create?: boolean } = {}) => {
-      const r = await raw("PUT", workspaceFileUrl(bot, path), typeof data === "string" ? new TextEncoder().encode(data) : data, {
+    putFile: async (area: FileArea, path: string, data: Blob | Uint8Array<ArrayBuffer> | string, o: { etag?: string; create?: boolean } = {}) => {
+      const r = await raw("PUT", workspaceFileUrl(area, path), typeof data === "string" ? new TextEncoder().encode(data) : data, {
         ...(o.etag ? { "if-match": o.etag } : {}),
         ...(o.create ? { "if-none-match": "*" } : {}),
       });
       return { ...((await r.json()) as { path: string; revision: string }), etag: r.headers.get("etag") ?? undefined };
     },
-    makeFolder: (bot: string, path: string) => json<{ path: string }>("POST", `${workspaceRoute(bot)}/folder`, { path }),
-    moveFile: (bot: string, from: string, to: string) => json<{ path: string }>("POST", `${workspaceRoute(bot)}/move`, { from, to }),
-    deleteFile: (bot: string, path: string) => json<void>("DELETE", `${workspaceRoute(bot)}?path=${enc(path)}`),
+    makeFolder: (area: FileArea, path: string) => json<{ path: string }>("POST", `${workspaceRoute(area)}/folder`, { path }),
+    moveFile: (area: FileArea, from: string, to: string) => json<{ path: string }>("POST", `${workspaceRoute(area)}/move`, { from, to }),
+    deleteFile: (area: FileArea, path: string) => json<void>("DELETE", `${workspaceRoute(area)}?path=${enc(path)}`),
+
+    shares: (group: string) => json<ShareView[]>("GET", `/v1/groups/${enc(group)}/shares`),
+    /** to の null はグループの全員 */
+    updateShare: (group: string, id: string, b: { to?: string[] | null; access?: Share["access"] }) => json<ShareView>("PATCH", `/v1/groups/${enc(group)}/shares/${enc(id)}`, b),
+    endShare: (group: string, id: string) => json<void>("DELETE", `/v1/groups/${enc(group)}/shares/${enc(id)}`),
 
     memory: (bot: string) => json<MemoryItem[]>("GET", `/v1/bots/${enc(bot)}/memory`),
     addMemory: (bot: string, b: { text: string; due?: string }) => json<MemoryItem>("POST", `/v1/bots/${enc(bot)}/memory`, b),
@@ -493,7 +503,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
 export type Api = ReturnType<typeof createApi>;
 
 const enc = encodeURIComponent;
-const workspaceRoute = (agent: string) => `/v1/agents/${enc(agent)}/files`;
-/** 作業フォルダのファイルの中身の場所（サーバーからの相対）。画像の表示や保存に使う */
-export const workspaceFileUrl = (agent: string, path: string, download = false) => `${workspaceRoute(agent)}/content?path=${enc(path)}${download ? "&download" : ""}`;
+const workspaceRoute = (area: FileArea) => (typeof area === "string" ? `/v1/agents/${enc(area)}/files` : `/v1/groups/${enc(area.groupId)}/files`);
+/** ファイラーのファイルの中身の場所（サーバーからの相対）。画像の表示や保存に使う */
+export const workspaceFileUrl = (area: FileArea, path: string, download = false) => `${workspaceRoute(area)}/content?path=${enc(path)}${download ? "&download" : ""}`;
 const skillFile = (name: string, path: string) => `/v1/skills/${enc(name)}/files/${path.split("/").map(enc).join("/")}`;

@@ -1,7 +1,7 @@
 import { CLIENT_METADATA_PATH, clientMetadata } from "@karakuri/tools-mcp";
 import { PLUGIN_CAPABILITIES } from "@karakuri/plugin-sdk";
 import { MAX_ZIP_BYTES, pluginJudgeSchema, type PluginManager } from "@karakuri/plugins";
-import { MAX_WORKSPACE_FILE_BYTES, Workspace } from "@karakuri/tools-command";
+import { MAX_WORKSPACE_FILE_BYTES, Workspace, type ShareService } from "@karakuri/tools-command";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
@@ -31,6 +31,7 @@ import {
   discoverSchema,
   groupCreateSchema,
   groupUpdateSchema,
+  shareUpdateSchema,
   KarakuriError,
   memoryCreateSchema,
   memoryQuerySchema,
@@ -106,6 +107,8 @@ export interface AppDeps {
   /** 長期記憶の確認と修正（設定の「長期記憶」） */
   longTerm?: { admin: MemoryAdmin };
   tools: ToolService;
+  /** Bot どうしのファイルの共有 */
+  shares?: ShareService;
   skills: SkillService;
   apps: AppViewService;
   approvals: ApprovalService;
@@ -777,49 +780,68 @@ export function createApp(d: AppDeps) {
   app.get("/v1/bots/:id/jobs", async (c) => c.json(await d.tools.jobs((await d.bots.getBot(c.req.param("id"))).id)));
   app.get("/v1/bots/:id/jobs/:jobId", async (c) => c.json(await d.tools.job((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
   app.post("/v1/bots/:id/jobs/:jobId/stop", async (c) => c.json(await d.tools.stopJob((await d.bots.getBot(c.req.param("id"))).id, c.req.param("jobId"))));
-  // 作業フォルダ（画面のファイラー）。Bot とチャット用エージェントの両方。パスは作業フォルダからの相対
-  const workspace = async (c: Context) => {
+  // 画面のファイラー。作業フォルダ（Bot とチャット用エージェント）と、グループの共有フォルダ。パスは根からの相対
+  const agentFiles = async (c: Context) => {
     const dir = await d.tools.workDir(c.req.param("id")!);
     if (!dir) throw new KarakuriError("not_found", "作業フォルダがありません。「コマンドとファイル」の道具を選ぶと作られます");
     return new Workspace(dir);
   };
+  const shares = () => {
+    if (!d.shares) throw new KarakuriError("not_found", "共有フォルダを使えません");
+    return d.shares;
+  };
+  const groupFiles = (c: Context) => shares().workspace(c.req.param("id")!);
   const filePath = (c: Context) => c.req.query("path") ?? "";
-  app.use(
-    "/v1/agents/:id/files/*",
-    bodyLimit({ maxSize: MAX_WORKSPACE_FILE_BYTES, onError: () => { throw new KarakuriError("invalid", `ファイルが大きすぎます。${MAX_WORKSPACE_FILE_BYTES / 1024 / 1024} MB までです`); } }),
-  );
-  app.get("/v1/agents/:id/files", async (c) => c.json(await (await workspace(c)).list(filePath(c))));
-  app.delete("/v1/agents/:id/files", async (c) => {
-    await (await workspace(c)).remove(filePath(c));
-    return c.body(null, 204);
-  });
-  /** 中身はそのまま。画像だけをその場で見せ、文字は text/plain、ほかは保存させる（HTML や SVG が karakuri の中で動かないように） */
-  app.get("/v1/agents/:id/files/content", async (c) => {
-    const path = filePath(c);
-    const f = await (await workspace(c)).read(path);
-    const download = c.req.query("download") !== undefined;
-    const inline = !download && (INLINE_IMAGES.has(f.mimeType) || f.text);
-    const name = encodeURIComponent(path.split("/").pop() || "file");
-    return c.body(Buffer.from(f.data), 200, {
-      "content-type": download ? "application/octet-stream" : f.mimeType,
-      "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
-      "content-security-policy": "default-src 'none'; sandbox",
-      "x-content-type-options": "nosniff",
-      "cache-control": "no-store",
-      etag: `"${f.revision}"`,
+  const fileRoutes = (base: string, workspace: (c: Context) => Promise<Workspace>, move: (c: Context, from: string, to: string) => Promise<{ path: string }>) => {
+    app.use(
+      `${base}/*`,
+      bodyLimit({ maxSize: MAX_WORKSPACE_FILE_BYTES, onError: () => { throw new KarakuriError("invalid", `ファイルが大きすぎます。${MAX_WORKSPACE_FILE_BYTES / 1024 / 1024} MB までです`); } }),
+    );
+    app.get(`${base}`, async (c) => c.json(await (await workspace(c)).list(filePath(c))));
+    app.delete(`${base}`, async (c) => {
+      await (await workspace(c)).remove(filePath(c));
+      return c.body(null, 204);
     });
+    /** 中身はそのまま。画像だけをその場で見せ、文字は text/plain、ほかは保存させる（HTML や SVG が karakuri の中で動かないように） */
+    app.get(`${base}/content`, async (c) => {
+      const path = filePath(c);
+      const f = await (await workspace(c)).read(path);
+      const download = c.req.query("download") !== undefined;
+      const inline = !download && (INLINE_IMAGES.has(f.mimeType) || f.text);
+      const name = encodeURIComponent(path.split("/").pop() || "file");
+      return c.body(Buffer.from(f.data), 200, {
+        "content-type": download ? "application/octet-stream" : f.mimeType,
+        "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+        "content-security-policy": "default-src 'none'; sandbox",
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+        etag: `"${f.revision}"`,
+      });
+    });
+    /** 中身をそのまま送る。If-Match で、開いた後にほかが変えていれば 409。If-None-Match: * で、すでにあれば 409 */
+    app.put(`${base}/content`, async (c) => {
+      const revision = c.req.header("if-match")?.replace(/^(W\/)?"(.*)"$/, "$2");
+      const create = c.req.header("if-none-match") === "*";
+      const r = await (await workspace(c)).write(filePath(c), new Uint8Array(await c.req.arrayBuffer()), { ...(revision ? { revision } : {}), create });
+      return c.json(r, 200, { etag: `"${r.revision}"` });
+    });
+    app.post(`${base}/folder`, async (c) => c.json(await (await workspace(c)).mkdir((await body(c, workspaceFolderSchema)).path), 201));
+    app.post(`${base}/move`, async (c) => {
+      const b = await body(c, workspaceMoveSchema);
+      return c.json(await move(c, b.from, b.to));
+    });
+  };
+  fileRoutes("/v1/agents/:id/files", agentFiles, async (c, from, to) => (await agentFiles(c)).move(from, to));
+  fileRoutes("/v1/groups/:id/files", groupFiles, (c, from, to) => shares().move(c.req.param("id")!, from, to));
+  // Bot どうしの共有
+  app.get("/v1/groups/:id/shares", async (c) => c.json(await shares().list(c.req.param("id"))));
+  app.patch("/v1/groups/:id/shares/:shareId", async (c) => {
+    const b = await body(c, shareUpdateSchema);
+    return c.json(await shares().update(c.req.param("id"), c.req.param("shareId"), { ...(b.to !== undefined ? { to: b.to } : {}), ...(b.access ? { access: b.access } : {}) }));
   });
-  /** 中身をそのまま送る。If-Match で、開いた後にほかが変えていれば 409。If-None-Match: * で、すでにあれば 409 */
-  app.put("/v1/agents/:id/files/content", async (c) => {
-    const revision = c.req.header("if-match")?.replace(/^(W\/)?"(.*)"$/, "$2");
-    const create = c.req.header("if-none-match") === "*";
-    const r = await (await workspace(c)).write(filePath(c), new Uint8Array(await c.req.arrayBuffer()), { ...(revision ? { revision } : {}), create });
-    return c.json(r, 200, { etag: `"${r.revision}"` });
-  });
-  app.post("/v1/agents/:id/files/folder", async (c) => c.json(await (await workspace(c)).mkdir((await body(c, workspaceFolderSchema)).path), 201));
-  app.post("/v1/agents/:id/files/move", async (c) => {
-    const b = await body(c, workspaceMoveSchema);
-    return c.json(await (await workspace(c)).move(b.from, b.to));
+  app.delete("/v1/groups/:id/shares/:shareId", async (c) => {
+    await shares().end(c.req.param("id"), c.req.param("shareId"));
+    return c.body(null, 204);
   });
   app.post("/v1/bots/:id/chat/reset", async (c) => {
     await d.bots.reset(c.req.param("id"));

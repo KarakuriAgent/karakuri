@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Brain, CalendarClock, Clock, Eye, FolderOpen, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
+import { Brain, CalendarClock, Clock, Eye, FolderOpen, FolderSync, Pencil, RotateCcw, SquareTerminal } from "lucide-react";
 import { api, type ModelOverride } from "../lib/api";
-import { resolveEffectiveModel, workDirOf } from "@karakuri/client";
+import { ledGroup, resolveEffectiveModel, workDirOf } from "@karakuri/client";
 import { useApp } from "../lib/store";
 import { thinkingLabel } from "@karakuri/client";
 import { Conversation } from "../chat/Conversation";
@@ -42,7 +42,7 @@ export function BotChatView({
   const effective = useMemo(() => resolveEffectiveModel(bot, models, override), [bot, models, override]);
   const model = effective.model;
   const chat = useBotChat(botId);
-  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | "schedules" | "files" | null>(null);
+  const [panel, setPanel] = useState<"edit" | "memory" | "jobs" | "watch" | "schedules" | "files" | "shared" | null>(null);
   /** 作業フォルダで最初に開くファイル（道具のカードから） */
   const [file, setFile] = useState<string>();
   const visible = useVisible();
@@ -95,6 +95,7 @@ export function BotChatView({
   const hereInCall = voice.isForTarget({ kind: "bot", botId });
   const pendingTexts = new Set(chat.pending.map((i) => i.text.trim()));
 
+  const led = ledGroup(bot, groups, settings.mainBotId);
   const workDir = workDirOf(bot, toolProviders);
   const workspace = useMemo(() => (workDir ? { workDir, open: (path: string) => (setFile(path), setPanel("files")) } : undefined), [workDir]);
 
@@ -133,6 +134,7 @@ export function BotChatView({
           { label: "今やっていること", icon: Brain, onClick: () => setPanel("memory") },
           ...(scheduling || leftover ? [{ label: "予定", icon: CalendarClock, onClick: () => setPanel("schedules") }] : []),
           ...(workDir ? [{ label: "作業フォルダ", icon: FolderOpen, onClick: () => (setFile(undefined), setPanel("files")) }] : []),
+          ...(led ? [{ label: "共有フォルダ", icon: FolderSync, onClick: () => setPanel("shared") }] : []),
           ...(jobs.list.length ? [{ label: "裏の処理", icon: SquareTerminal, onClick: () => setPanel("jobs") }] : []),
           ...(toolProviders.some((p) => p.tools.some((t) => t.name === WATCH_TOOL)) ? [{ label: "変更の見張り", icon: Eye, onClick: () => setPanel("watch") }] : []),
           { label: "Bot を編集", icon: Pencil, onClick: () => setPanel("edit") },
@@ -158,6 +160,7 @@ export function BotChatView({
       />
       {panel === "edit" && <AgentForm kind="bot" initial={bot} onClose={() => setPanel(null)} />}
       {panel === "files" && <FilesPanel agent={bot} {...(file ? { file } : {})} onClose={() => setPanel(null)} />}
+      {panel === "shared" && led && <FilesPanel agent={bot} shared={led} onClose={() => setPanel(null)} />}
       {panel === "jobs" && <JobsPanel bot={bot} jobs={jobs.list} reload={jobs.reload} onClose={() => setPanel(null)} />}
       {panel === "schedules" && <SchedulesPanel bot={bot} onClose={() => setPanel(null)} />}
       {panel === "watch" && <SubscriptionsPanel bot={bot} onClose={() => setPanel(null)} />}

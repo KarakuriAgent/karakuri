@@ -4,7 +4,7 @@
 
 ## できること
 
-- **ずっと続く「Bot」と話題ごとの「チャット」**：役割ごとの Bot を複数作ってグループ内で連携させたり、単発の調べもの用にチャットを分けたりできます。画像の添付、途中でのモデル・思考レベル切り替え、NSFW の非表示、長いチャットの自動要約に対応しています
+- **ずっと続く「Bot」と話題ごとの「チャット」**：役割ごとの Bot を複数作ってグループ内で連携させたり（ファイルの受け渡しもできます）、単発の調べもの用にチャットを分けたりできます。画像の添付、途中でのモデル・思考レベル切り替え、NSFW の非表示、長いチャットの自動要約に対応しています
 - **中期・長期記憶と会話検索**：今やっていることを自動で整理する中期記憶と、過去の会話から事実やユーザー像をローカルでまとめる長期記憶を備えています。文字どおりの会話検索も画面と道具の両方から使えます
 - **道具（ツール）と承認**：Web 検索、ページ読み取り、画像生成、コマンド実行・ファイル読み書き（macOS、作業フォルダ保護つき）、MCP サーバー接続（MCP Apps・OAuth 対応）が使えます。道具ごとに「許可・自動判定・承認・禁止」を設定できます。MCP サーバーが途中で出した確認も、質問と結果が会話に残ります。Bot から選択肢のボタン付きで質問させたり、発言に絵文字のリアクションを付けさせたりもできます
 - **予定と通知**：繰り返し・1 回限りの予定で Bot を自律実行でき、知らせることがなければ静かに終わります。許した予定からは、Bot が 1 回限りの予定を足せます。返信・失敗・承認待ちはブラウザ（Web Push）や Android アプリ（暗号化 FCM）に通知します
@@ -93,5 +93,5 @@ pnpm start
 
 - **導入・全般**：[setup.md](docs/setup.md)（導入と運用）・[api.md](docs/api.md)（HTTP API）・[architecture.md](docs/architecture.md)（構成）
 - **会話・記憶**：[bot-ui.md](docs/bot-ui.md)・[bot-memory.md](docs/bot-memory.md)・[long-term-memory.md](docs/long-term-memory.md)・[chat-compaction.md](docs/chat-compaction.md)・[conversation-search.md](docs/conversation-search.md)・[model-override.md](docs/model-override.md)
-- **道具・拡張**：[tools.md](docs/tools.md)・[tool-approval.md](docs/tool-approval.md)・[web-tools.md](docs/web-tools.md)・[image-generation.md](docs/image-generation.md)・[command-execution.md](docs/command-execution.md)・[file-tools.md](docs/file-tools.md)・[skills.md](docs/skills.md)・[mcp.md](docs/mcp.md)・[plugins.md](docs/plugins.md)・[proactive.md](docs/proactive.md)
+- **道具・拡張**：[tools.md](docs/tools.md)・[tool-approval.md](docs/tool-approval.md)・[web-tools.md](docs/web-tools.md)・[image-generation.md](docs/image-generation.md)・[command-execution.md](docs/command-execution.md)・[file-tools.md](docs/file-tools.md)・[shared-folder.md](docs/shared-folder.md)・[skills.md](docs/skills.md)・[mcp.md](docs/mcp.md)・[plugins.md](docs/plugins.md)・[proactive.md](docs/proactive.md)
 - **自動化・通知・音声・アプリ**：[schedule.md](docs/schedule.md)・[notifications.md](docs/notifications.md)・[voice.md](docs/voice.md)・[mobile-app.md](docs/mobile-app.md)

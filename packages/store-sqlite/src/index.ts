@@ -20,6 +20,7 @@ import type {
   SecretStore,
   Session,
   SessionRepo,
+  Share,
   Settings,
   SettingsRepo,
   Stores,
@@ -156,6 +157,10 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE open_questions (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
   `,
+  // Bot どうしの共有
+  `
+  CREATE TABLE shares (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+  `,
 ];
 
 export function openDatabase(path: string): DatabaseSync {
@@ -179,7 +184,7 @@ export function openDatabase(path: string): DatabaseSync {
 class DocRepo<T extends { id: string }> implements Repository<T> {
   constructor(
     protected readonly db: DatabaseSync,
-    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "open_questions" | "remote_tasks" | "schedules" | "push_devices",
+    protected readonly table: "providers" | "models" | "agents" | "groups" | "tool_providers" | "subscriptions" | "open_questions" | "remote_tasks" | "schedules" | "push_devices" | "shares",
   ) {}
   async list(): Promise<T[]> {
     return (this.db.prepare(`SELECT doc FROM ${this.table} ORDER BY id`).all() as { doc: string }[]).map((r) => JSON.parse(r.doc));
@@ -623,6 +628,7 @@ export function createSqliteStores(db: DatabaseSync, secretKey: Buffer): Stores 
     appViews: new SqliteAppViewRepo(db),
     approvals: new SqliteApprovalRepo(db),
     openQuestions: new DocRepo<OpenQuestion>(db, "open_questions"),
+    shares: new DocRepo<Share>(db, "shares"),
     sessions: new SqliteSessionRepo(db),
     messages: new SqliteMessageRepo(db),
     inbox: new SqliteInboxRepo(db),

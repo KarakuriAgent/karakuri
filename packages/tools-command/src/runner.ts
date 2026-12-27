@@ -61,7 +61,7 @@ export async function unchanged(paths: string[]): Promise<string[]> {
 }
 
 /** リンクをたどる前と後の両方を禁止にする */
-const bothForms = async (paths: string[]) => [...new Set((await Promise.all(paths.map(async (p) => [p, await realpath(p).catch(() => p)]))).flat())];
+export const bothForms = async (paths: string[]) => [...new Set((await Promise.all(paths.map(async (p) => [p, await realpath(p).catch(() => p)]))).flat())];
 
 /**
  * スキルを読ませるために、置き場所を含む禁止の場所を「置き場所を除く中身のすべて」に分ける。

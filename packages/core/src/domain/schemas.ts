@@ -384,6 +384,9 @@ export const groupUpdateSchema = z.object({
   leadBotId: id.nullable().optional(),
 });
 
+/** to の null はグループの全員 */
+export const shareUpdateSchema = z.strictObject({ to: z.array(id).min(1).max(100).nullable().optional(), access: z.enum(["read", "write"]).optional() });
+
 export const settingsInputSchema = z.object({
   /** null で未指定に戻す */
   mainBotId: id.nullable().optional(),

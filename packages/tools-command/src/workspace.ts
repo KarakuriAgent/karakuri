@@ -72,13 +72,17 @@ async function realish(p: string): Promise<string> {
 
 /** Bot の作業フォルダ 1 つ分 */
 export class Workspace {
-  constructor(private readonly dir: string) {}
+  /** label は、断るときの文に出す呼び名 */
+  constructor(
+    private readonly dir: string,
+    private readonly label = "作業フォルダ",
+  ) {}
 
   private async root(): Promise<string> {
     try {
       return await realpath(this.dir);
     } catch {
-      throw new KarakuriError("not_found", `作業フォルダが見つかりません: ${this.dir}`);
+      throw new KarakuriError("not_found", `${this.label}が見つかりません: ${this.dir}`);
     }
   }
 
@@ -90,10 +94,10 @@ export class Workspace {
     if (raw.includes("\0")) throw invalid("パスに使えない文字が入っています");
     const root = await this.root();
     const path = resolve(root, raw.replace(/^\/+/, ""));
-    if (!isInside(path, root)) throw invalid(`作業フォルダの外なので、触れません: ${raw}`);
+    if (!isInside(path, root)) throw invalid(`${this.label}の外なので、触れません: ${raw}`);
     if (path === root) return { root, path };
     const real = await realish(follow ? path : dirname(path)).catch(() => path);
-    if (!isInside(real, root)) throw invalid(`作業フォルダの外を指しているので、触れません: ${raw}`);
+    if (!isInside(real, root)) throw invalid(`${this.label}の外を指しているので、触れません: ${raw}`);
     return { root, path };
   }
 
@@ -171,7 +175,7 @@ export class Workspace {
   async move(from: string, to: string): Promise<{ path: string }> {
     const a = await this.place(from, false);
     const b = await this.place(to, false);
-    if (a.path === a.root || b.path === b.root) throw invalid("作業フォルダそのものは動かせません");
+    if (a.path === a.root || b.path === b.root) throw invalid(`${this.label}そのものは動かせません`);
     if (!(await lstat(a.path).catch(() => undefined))) throw missing(from);
     if (await lstat(b.path).catch(() => undefined)) throw conflict(`行き先に同じ名前のものがあります: ${to}`);
     if (isInside(b.path, a.path)) throw invalid("フォルダを自分の中には動かせません");
@@ -183,7 +187,7 @@ export class Workspace {
   /** 消す。フォルダは中身ごと。リンクは、リンクだけを消す */
   async remove(raw: string): Promise<void> {
     const { root, path } = await this.place(raw, false);
-    if (path === root) throw invalid("作業フォルダそのものは消せません");
+    if (path === root) throw invalid(`${this.label}そのものは消せません`);
     if (!(await lstat(path).catch(() => undefined))) throw missing(raw);
     await rm(path, { recursive: true });
   }

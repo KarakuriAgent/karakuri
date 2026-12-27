@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
-import { invalid } from "@karakuri/core";
+import { invalid, type SharedAccess } from "@karakuri/core";
 import { z } from "zod";
 import { DANGER_KINDS } from "./catalog.js";
 
@@ -64,10 +64,23 @@ const inside = (child: string, parent: string) => child === parent || child.star
 const fold = (p: string) => p.normalize("NFC").toLowerCase();
 export const isInside = (child: string, parent: string) => inside(fold(child), fold(parent));
 
+/** Bot どうしの共有フォルダの名前。Bot の作業フォルダと並べて置くので、Bot には使わせない */
+export const SHARED_DIR = "_shared";
+
+/** 作業フォルダを自動で作る場所 */
+export const defaultWorkRoot = () => join(homedir(), "karakuri-work");
+
+/** 今その Bot が触れる共有を、使えるフォルダに足す。設定には残さない */
+export const withShares = (s: CommandSettings, x: SharedAccess | undefined): CommandSettings =>
+  x ? { ...s, readPaths: [...s.readPaths, ...x.read], writePaths: [...s.writePaths, ...x.write] } : s;
+
+/** 道具の説明に足す。どの共有があるかは書かない（共有のたびに説明が変わると、キャッシュが消えるため） */
+export const SHARED_NOTE = "- ほかの Bot から共有されたと伝えられたパスも、許された範囲で使える";
+
 /** Bot の ID には / などが入る。フォルダ名に使えない文字を置き換え、重ならないようにする */
 export function workDirName(agentId: string): string {
   const safe = agentId.replace(/[^A-Za-z0-9_-]/g, "_");
-  return safe === agentId ? safe : `${safe}_${createHash("sha256").update(agentId).digest("hex").slice(0, 8)}`;
+  return safe === agentId && safe !== SHARED_DIR ? safe : `${safe}_${createHash("sha256").update(agentId).digest("hex").slice(0, 8)}`;
 }
 
 async function folder(raw: string, o: SettingsOptions): Promise<string> {
@@ -99,7 +112,7 @@ export async function parseSettings(raw: Record<string, unknown>, agentId: strin
 
   let { workDir } = s;
   if (!workDir) {
-    workDir = join(o.workRoot ?? join(homedir(), "karakuri-work"), workDirName(agentId));
+    workDir = join(o.workRoot ?? defaultWorkRoot(), workDirName(agentId));
     await mkdir(workDir, { recursive: true, mode: 0o700 });
   }
   const all = (ps: string[]) => Promise.all(ps.map((p) => folder(p, o)));

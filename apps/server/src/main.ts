@@ -56,6 +56,7 @@ const app = createApp({
   search: c.search,
   longTerm: c.longTerm,
   tools: c.tools,
+  shares: c.shares,
   skills: c.skills,
   approvals: c.approvals,
   questions: c.questions,

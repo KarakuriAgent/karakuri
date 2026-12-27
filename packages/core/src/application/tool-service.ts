@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { conflict, invalid, notFound } from "../domain/errors.js";
 import type { ToolProviderInput, ToolProviderUpdate } from "../domain/schemas.js";
 import type { AgentProfile, RememberChange, RememberOption, RunOrigin, ToolBinding, ToolDefinition, ToolFile, ToolJob, ToolLogLine, ToolPrompt, ToolPromptResult, ToolProviderConfig, ToolProviderView } from "../domain/types.js";
-import type { Clock, Logger, RemoteSkill, ScriptResult, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
+import type { Clock, Logger, RemoteSkill, ScriptResult, SharedAccess, SkillAccess, Stores, ToolAssessment, ToolDriver, ToolContext, ToolProviderRuntime, ToolResult, ToolSpec, WatchEvents } from "../ports/index.js";
 import { KeyedLock } from "../util/keyed-lock.js";
 import { estimateTokens } from "./context-window.js";
 import type { RemoteTaskService } from "./remote-task-service.js";
@@ -33,6 +33,8 @@ export interface ToolServiceDeps {
   logger: Logger;
   /** Bot が選んだスキルのために、道具に足すもの */
   skills?: { access(agent: AgentProfile): Promise<SkillAccess | undefined> };
+  /** その Bot が触れる共有のフォルダ */
+  shares?: { access(agent: AgentProfile): Promise<SharedAccess | undefined> };
   /** 続きを裏で待つもの */
   tasks?: Pick<RemoteTaskService, "add" | "check" | "jobs" | "get" | "cancel">;
   changed?: { provider(id: string): Promise<void>; agent(id: string): Promise<void>; tools(providerId: string): void };
@@ -505,6 +507,7 @@ export class ToolService {
             const skills = bot && (await this.d.skills?.access(bot));
             const origin = await this.d.origin?.(agent.id, ctx.sessionId);
             const workDir = bot && (await this.workDir(agent.id));
+            const shares = bot && (await this.d.shares?.access(bot));
             return driver.execute(this.runtime(now), name, args, {
               ...ctx,
               agentId: agent.id,
@@ -512,6 +515,7 @@ export class ToolService {
               settings: bot?.tools.find((b) => b.providerId === p.id)?.settings ?? {},
               ...(skills ? { skills } : {}),
               ...(workDir ? { workDir } : {}),
+              ...(shares ? { shares } : {}),
               ...(tasks && driver.tasks ? { later: (t) => tasks.add({ agentId: agent.id, providerId: p.id, tool: name, label: def.label ?? name }, ctx, t) } : {}),
               agentSecret: (n) => this.d.stores.secrets.get(agentSecretRef(agent.id, n)),
             });
@@ -573,11 +577,13 @@ export class ToolService {
     const p = await this.load(providerId);
     const agent = await this.agent(agentId);
     const skills = await this.d.skills?.access(agent);
+    const shares = await this.d.shares?.access(agent);
     return this.driver(p.kind).script!.run(this.runtime(p), s, {
       signal,
       agentId,
       settings: agent.tools.find((b) => b.providerId === p.id)?.settings ?? {},
       ...(skills ? { skills } : {}),
+      ...(shares ? { shares } : {}),
       agentSecret: (n) => this.d.stores.secrets.get(agentSecretRef(agentId, n)),
     });
   }

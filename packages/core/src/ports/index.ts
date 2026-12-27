@@ -38,6 +38,7 @@ import type { AppView, AppViewData, UiPage,
   ToolDefinition,
   ToolField,
   ToolJob,
+  Share,
   ToolLogin,
   ToolLogLine,
   ToolOutput,
@@ -350,6 +351,13 @@ export interface AgentToolContext {
   skills?: SkillAccess;
   /** その Bot の作業フォルダ。作業フォルダを持つ道具を選んでいなければ undefined */
   workDir?: string;
+  /** その Bot が触れる共有のフォルダ（絶対パス。リンクをたどった先） */
+  shares?: SharedAccess;
+}
+
+export interface SharedAccess {
+  read: string[];
+  write: string[];
 }
 
 /** スキルのスクリプトを動かすために、コマンドに足すもの */
@@ -645,6 +653,7 @@ export interface Stores {
   appViews: AppViewRepo;
   approvals: ToolApprovalRepo;
   openQuestions: Repository<OpenQuestion>;
+  shares: Repository<Share>;
   settings: SettingsRepo;
   secrets: SecretStore;
   pluginKv?: PluginKvRepo;

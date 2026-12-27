@@ -7,7 +7,7 @@ import { OutputCapture } from "./output.js";
 import { applyChange, rememberOptions, type CommandChange } from "./remember.js";
 import { resolveCwd, startCommand, type Running } from "./runner.js";
 import { MxcSandbox, type CommandSandbox } from "./sandbox.js";
-import { asSettings, MAX_RULES, parseSettings, type CommandSettings } from "./settings.js";
+import { asSettings, MAX_RULES, parseSettings, SHARED_NOTE, withShares, type CommandSettings } from "./settings.js";
 
 const KIND = "command";
 const DEFAULT_TIMEOUT_S = 120;
@@ -62,6 +62,8 @@ export interface CommandToolsOptions {
   /** スキルの置き場所。protectedPaths の中にあってよい */
   skillsDir?: string;
   workRoot?: string;
+  /** Bot どうしの共有フォルダの根 */
+  sharedRoot?: string;
   sandbox?: CommandSandbox;
 }
 
@@ -118,8 +120,8 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
   const protectedNow = () => (typeof o.protectedPaths === "function" ? o.protectedPaths() : o.protectedPaths);
   const settingsOptions = () => ({ workRoot: o.workRoot, protectedPaths: protectedNow(), skillsDir: o.skillsDir });
   const runnerOptions = () => ({ sandbox, protectedPaths: protectedNow(), skillsDir: o.skillsDir });
-  /** 承認の判断では、スキルの中ならどこでもよい。その Bot が選んだものかは、実行するときに確かめる */
-  const anySkill = o.skillsDir ? [o.skillsDir] : [];
+  /** 承認の判断では、スキルと共有の中ならどこでもよい。その Bot が触れるものかは、実行するときに確かめる */
+  const anySkill = [o.skillsDir, o.sharedRoot].flatMap((p) => (p ? [p] : []));
   const running = new Map<Running, string>();
   const jobs = new JobStore();
   const reply = (text: string) => ({ content: [{ type: "text" as const, text }] });
@@ -183,11 +185,11 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
         return reply(readJob(jobs.get(ctx.agentId, jobId), Math.max(200, (ctx.maxResultTokens ?? DEFAULT_RESULT_TOKENS) - FRAME_TOKENS)));
       }
       if (FILE_TOOL_NAMES.includes(tool)) {
-        const r = await executeFileTool(tool, raw, asSettings(ctx.settings), ctx, { protectedPaths: protectedNow() });
+        const r = await executeFileTool(tool, raw, withShares(asSettings(ctx.settings), ctx.shares), ctx, { protectedPaths: protectedNow() });
         return typeof r === "string" ? reply(r) : r;
       }
       if (tool !== RUN.name) throw invalid(`'${tool}' という道具はありません`);
-      const settings = asSettings(ctx.settings);
+      const settings = withShares(asSettings(ctx.settings), ctx.shares);
       const args = parseRun(raw, settings, ctx.skills?.readPaths ?? []);
       if (args.background) {
         const job = await jobs.start(ctx.agentId, args, () =>
@@ -226,7 +228,7 @@ export function commandTools(o: CommandToolsOptions): ToolDriver {
     script: {
       tool: RUN.name,
       run: async (_p, { command, cwd, timeoutMs }, ctx) => {
-        const settings = asSettings(ctx.settings);
+        const settings = withShares(asSettings(ctx.settings), ctx.shares);
         const args = parseRun({ command, cwd, timeout_seconds: Math.ceil(timeoutMs / 1000) }, settings, ctx.skills?.readPaths ?? []);
         const out = { stdout: new OutputCapture(), stderr: new OutputCapture() };
         const p = await startCommand({ ...args, settings, agentSecret: ctx.agentSecret, skills: ctx.skills, timeoutMs, onChunk: (text, stream) => out[stream].push(text) }, runnerOptions());
@@ -267,6 +269,7 @@ function describeSettings(s: CommandSettings): string {
     `- 作業フォルダ（読み書きできる）: ${s.workDir}`,
     ...(s.writePaths.length ? [`- ほかに読み書きできるフォルダ: ${s.writePaths.join("、")}`] : []),
     ...(s.readPaths.length ? [`- 読むだけのフォルダ: ${s.readPaths.join("、")}`] : []),
+    SHARED_NOTE,
     "- .env や鍵など、秘密が入っていそうなファイルは読めない",
     "- 一時ファイルは /tmp ではなく $TMPDIR に置く（実行ごとに消える）",
     `- ネットワーク: ${s.network ? "インターネットにつながる。localhost と LAN にはつながらない" : "つながらない"}`,

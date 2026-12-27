@@ -68,6 +68,7 @@ apps/
 - [docs/image-generation.md](image-generation.md) — 画像の生成の設計
 - [docs/command-execution.md](command-execution.md) — コマンド実行の設計
 - [docs/file-tools.md](file-tools.md) — ファイルの読み書きと検索の設計
+- [docs/shared-folder.md](shared-folder.md) — Bot どうしの共有フォルダの設計
 - [docs/skills.md](skills.md) — スキル（手順書）の設計
 - [docs/mcp.md](mcp.md) — MCP 接続の設計
 - [docs/schedule.md](schedule.md) — 定期実行とリマインドの設計

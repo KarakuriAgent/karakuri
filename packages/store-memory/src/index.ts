@@ -355,6 +355,7 @@ export function createMemoryStores(): Stores {
     appViews,
     approvals,
     openQuestions,
+    shares: new MemoryRepo(),
     sessions,
     memory: new MemoryBotMemoryRepo(sessions),
     messages: new MemoryMessageRepo(toolOutputs, approvals, toolFiles, appViews, openQuestions),

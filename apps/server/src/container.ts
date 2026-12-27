@@ -54,7 +54,7 @@ import { fcmPush } from "@karakuri/push-fcm";
 import { FsSkillStore } from "@karakuri/skills-fs";
 import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { basicTools, choiceTools, conversationTools, reactionTools, scheduleTools } from "@karakuri/tools-basic";
-import { commandTools } from "@karakuri/tools-command";
+import { commandTools, ShareService, shareTools } from "@karakuri/tools-command";
 import { imageTools } from "@karakuri/tools-image";
 import { mcpCommandTools, mcpHttpTools } from "@karakuri/tools-mcp";
 import { webTools } from "@karakuri/tools-web";
@@ -80,6 +80,8 @@ export interface Container {
   /** 長期記憶（過去の会話の索引と、それを探す道具） */
   longTerm: LongTermMemory;
   tools: ToolService;
+  /** Bot どうしのファイルの共有 */
+  shares: ShareService;
   skills: SkillService;
   apps: AppViewService;
   approvals: ApprovalService;
@@ -111,6 +113,8 @@ export interface ContainerOverrides {
   restartSpeech?: () => Promise<void>;
   /** 道具の種類。省略時は組み込みのもの */
   toolDrivers?: ToolDriver[];
+  /** Bot の作業フォルダと共有フォルダを作る場所。省略時は ~/karakuri-work */
+  workRoot?: string;
   /** 通知の届け方。省略時は Web Push */
   pushSenders?: PushSender[];
   /** 通知を送るまでに待つ時間 */
@@ -171,6 +175,9 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     callModel: modelCaller({ stores, engine, ids: randomIds }),
   });
   const search = new ConversationSearch({ stores });
+  // tools は、この後で作る
+  const denied = () => protectedPaths(cfg, o.plugins?.protectedPaths() ?? []);
+  const shares = new ShareService({ stores, workDir: (id) => tools.workDir(id), ids: randomIds, clock: systemClock, denied, ...(o.workRoot ? { workRoot: o.workRoot } : {}) });
   const baseDrivers = o.toolDrivers ?? [
     basicTools({ timezone: async () => (await stores.settings.get()).timezone }),
     scheduleTools({ service: () => schedules }),
@@ -181,12 +188,14 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     imageTools(),
     mcpHttpTools(),
     mcpCommandTools({ file: resolve(cfg.dataDir, "mcp.json") }),
-    commandTools({ protectedPaths: () => protectedPaths(cfg, o.plugins?.protectedPaths() ?? []), skillsDir: skillRoot }),
+    commandTools({ protectedPaths: denied, skillsDir: skillRoot, sharedRoot: shares.root, ...(o.workRoot ? { workRoot: o.workRoot } : {}) }),
+    shareTools(shares),
     longTerm.driver,
   ];
   const tools = new ToolService({
     stores,
     skills,
+    shares,
     drivers: [...baseDrivers, ...pluginDrivers],
     clock: systemClock,
     logger,
@@ -334,5 +343,5 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
     stores,
   );
 
-  return { logger, stores, engine, catalog, config, chat, bots, memory, search, longTerm, tools, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, voice, focusVoices, auth };
+  return { logger, stores, engine, catalog, config, chat, bots, memory, search, longTerm, tools, shares, skills, apps, approvals, questions, subscriptions, schedules, remoteTasks, notifications, ...(o.plugins ? { plugins: o.plugins } : {}), hub, seeder, voice, focusVoices, auth };
 }

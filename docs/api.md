@@ -44,6 +44,9 @@
 | POST | `/v1/agents/:id/files/folder`、`/v1/agents/:id/files/move` | フォルダを作る `{"path"}`／名前の変更と移動 `{"from","to"}`。行き先にすでにあれば 409 |
 | GET / POST | `/v1/groups` | Bot のグループ一覧・作成。やりとりできるのは同じグループの中だけ |
 | PATCH / DELETE | `/v1/groups/:id` | `{"name"?,"order"?,"leadBotId"?}` で更新。`leadBotId` はそのグループのメインの Bot（左メニューの上に並べる。そのグループの Bot だけ。メイングループは `/v1/settings` の `mainBotId` で指定する。`null` で未指定に戻す）。メイングループ（`main`）と、Bot が残っているグループは削除不可（409） |
+| GET | `/v1/groups/:id/shares` | グループの中の Bot どうしの共有 `[{id, groupId, ownerId, to, access, folder, path, createdAt}]`。`to` は相手の Bot の ID で、`null` は全員。`folder` は共有フォルダからの相対 |
+| PATCH / DELETE | `/v1/groups/:id/shares/:shareId` | `{"to"?, "access"?}`（`access` は `read` か `write`）で相手と権限を変える／共有を終えてコピーを消す |
+| （同じ） | `/v1/groups/:id/files…` | グループの共有フォルダの中。`/v1/agents/:id/files…` と同じ形 |
 
 ### 道具（ツール）
 

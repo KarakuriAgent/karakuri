@@ -6,7 +6,7 @@ import { estimateTokens, invalid, type AgentToolContext, type ToolContext, type 
 import { isSecretName } from "./catalog.js";
 import { SecretMasker, type Secret } from "./output.js";
 import { unchanged } from "./runner.js";
-import { isInside, userSecretPaths, type CommandSettings } from "./settings.js";
+import { isInside, userSecretPaths, type CommandSettings, SHARED_NOTE } from "./settings.js";
 import { MAX_WALK_ENTRIES, SKIPPED_DIRS, walk, type WalkOptions } from "./walk.js";
 
 const MAX_READ_BYTES = 10 * 1024 * 1024;
@@ -411,6 +411,7 @@ export function describeFolders(s: CommandSettings): string {
     `- 作業フォルダ（読み書きできる）: ${s.workDir}`,
     ...(s.writePaths.length ? [`- ほかに読み書きできるフォルダ: ${s.writePaths.join("、")}`] : []),
     ...(s.readPaths.length ? [`- 読むだけのフォルダ: ${s.readPaths.join("、")}`] : []),
+    SHARED_NOTE,
     "- .env や鍵など、秘密が入っていそうなファイルは読み書きできない",
   ].join("\n");
 }
