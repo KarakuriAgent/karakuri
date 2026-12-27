@@ -26,7 +26,7 @@ describe("per-bot tool settings", () => {
     fields: [],
     parseConfig: (raw) => raw,
     discover: async () => [{ name: "act", description: "", inputSchema: { type: "object" } }],
-    execute: async (_p, _t, _a, ctx) => ({ content: [{ type: "text", text: JSON.stringify([ctx.settings, await ctx.agentSecret("KEY")]) }] }),
+    execute: async (_p, _t, _a, ctx) => ({ content: [{ type: "text", text: JSON.stringify([ctx.settings, await ctx.agentSecret("KEY"), ...(ctx.workDir ? [ctx.workDir] : [])]) }] }),
     binding: {
       parse: async (raw, agentId) => {
         if (raw.bad) throw invalid("だめな設定");
@@ -105,6 +105,13 @@ describe("per-bot tool settings", () => {
     await c.bots.deleteBot("a");
     expect(await stores.secrets.has("agent:a:env:KEY")).toBe(false);
     expect(releaseAgent).toHaveBeenCalledWith("a");
+  });
+
+  it("tells tools the bot's work folder", async () => {
+    await c.config.putAgent({ id: "a", ...bot(binding({ workDir: "/w/a" })), thinkingLevel: "off", systemPrompt: "", skills: [] }, { kind: "bot" });
+    const [spec] = await c.tools.collect((await stores.agents.get("a"))!);
+    const r = await spec!.execute({}, { runId: "r", sessionId: "s", callId: "c" });
+    expect(JSON.parse((r.content[0] as { text: string }).text).at(-1)).toBe("/w/a");
   });
 
   it("shows and stops background jobs of the bot only", async () => {

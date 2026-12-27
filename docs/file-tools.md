@@ -90,7 +90,7 @@ MXC の禁止の場所は、パスをそのまま並べる形で、名前の形�
 
 - **触れるのは作業フォルダの中だけ。** `readPaths`・`writePaths`・スキルのフォルダは出さない。リンクは、たどった先が作業フォルダの中のときだけ開く。消す・名前を変えるときは、リンクそのものを扱う
 - **秘密のファイルも見せ、読み書きできる。** 画面を使うのは本人だけで、秘密のファイルで守りたいのはモデルに渡ることのため。常に禁止の場所の決まりも使わない（作業フォルダの中にはないため）
-- 実装は `packages/tools-command/src/workspace.ts`（`Workspace`）。作業フォルダは `ToolDriver.binding.workDir` で道具の設定から取る
+- 実装は `packages/tools-command/src/workspace.ts`（`Workspace`）。作業フォルダは `ToolDriver.binding.workDir` で道具の設定から取る。ほかの道具（プラグインも）には、`execute` の `ctx.workDir` で渡す
 - 画像（png・jpeg・webp・gif）と文字のファイルはその場で見せる。文字は `text/plain` で返し、HTML や SVG を karakuri の中で動かさない。ほかは保存（ダウンロード）にする
 - 保存では、開いたときの版（`ETag`）を送る。Bot が同時に書き換えていれば 409 にして、上書きしない
 - 画面は `apps/web/src/bots/FilesPanel.tsx` と `apps/mobile/src/bots/FilesPanel.tsx`。PC では一覧と中身を並べ、狭い画面では切り替える。アプリでは、受け取ったファイルを共有の画面から保存や別のアプリで開ける

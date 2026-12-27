@@ -504,12 +504,14 @@ export class ToolService {
             const bot = await this.d.stores.agents.get(agent.id);
             const skills = bot && (await this.d.skills?.access(bot));
             const origin = await this.d.origin?.(agent.id, ctx.sessionId);
+            const workDir = bot && (await this.workDir(agent.id));
             return driver.execute(this.runtime(now), name, args, {
               ...ctx,
               agentId: agent.id,
               ...(origin ? { origin } : {}),
               settings: bot?.tools.find((b) => b.providerId === p.id)?.settings ?? {},
               ...(skills ? { skills } : {}),
+              ...(workDir ? { workDir } : {}),
               ...(tasks && driver.tasks ? { later: (t) => tasks.add({ agentId: agent.id, providerId: p.id, tool: name, label: def.label ?? name }, ctx, t) } : {}),
               agentSecret: (n) => this.d.stores.secrets.get(agentSecretRef(agent.id, n)),
             });

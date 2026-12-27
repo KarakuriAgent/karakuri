@@ -348,6 +348,8 @@ export interface AgentToolContext {
   agentSecret(name: string): Promise<string | undefined>;
   /** その Bot が選んだスキル。1 つもなければ undefined */
   skills?: SkillAccess;
+  /** その Bot の作業フォルダ。作業フォルダを持つ道具を選んでいなければ undefined */
+  workDir?: string;
 }
 
 /** スキルのスクリプトを動かすために、コマンドに足すもの */
