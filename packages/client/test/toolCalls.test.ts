@@ -1,11 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { cleanPolicies, describeRule } from "../src/policy";
-import { askedView, commandOf, argsSummary, showArgs, toolCallViews } from "../src/toolCalls";
+import { askedView, boldParts, commandOf, argsSummary, quickChoice, showArgs, toolCallViews } from "../src/toolCalls";
 
 const msg = (id: string, role: string, parts: unknown[], meta = {}) => ({ id, role, parts, meta, sessionId: "s", createdAt: "" }) as any;
 const call = (callId: string, name = "t") => ({ type: "toolCall", callId, name, args: {} });
 const result = (callId: string, text: string, isError = false) => ({ type: "toolResult", callId, name: "t", isError, content: [{ type: "text", text }] });
 const user = (id: string) => msg(id, "user", []);
+
+describe("questions", () => {
+  it("shows only bold text, and leaves other marks as they are", () => {
+    expect(boldParts('読む **2 件**：**"a"**、[x](https://a.example) 2 ** 3')).toEqual([
+      { text: "読む ", bold: false }, { text: "2 件", bold: true }, { text: "：", bold: false }, { text: '"a"', bold: true }, { text: "、[x](https://a.example) 2 ** 3", bold: false },
+    ]);
+  });
+  it("turns a single required choice into buttons", () => {
+    const f = { name: "a", label: "A", required: true, type: "select" as const, options: [{ value: "x", label: "X" }] };
+    const form = (...fields: any[]) => ({ type: "form" as const, message: "", fields });
+    expect(quickChoice(form(f))).toEqual(f);
+    for (const r of [form(f, f), form({ ...f, required: false }), form({ ...f, options: Array(7).fill(f.options[0]) }), form({ ...f, type: "text" }), { type: "url" as const, message: "", url: "" }]) expect(quickChoice(r)).toBeUndefined();
+  });
+});
 
 describe("toolCallViews", () => {
   it("attaches results to the nearest earlier call even when callIds repeat", () => {

@@ -11,6 +11,8 @@ const acceptAll = {
 } as unknown as NonNullable<ClientOptions["jsonSchemaValidator"]>;
 
 const CONNECT_TIMEOUT_MS = 30_000;
+/** 確認の文や選択肢を、対応しているサーバー（Google など）には日本語で返してもらう */
+const LANGUAGE = "ja, en;q=0.5";
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 
 export interface HttpTarget {
@@ -107,7 +109,7 @@ async function start(transport: Transport, o: { timeout: number; probeMs?: numbe
 
 export async function openHttp(target: HttpTarget): Promise<Connection> {
   const url = new URL(target.url);
-  const o = { requestInit: { headers: target.headers }, ...target.auth };
+  const o = { requestInit: { headers: { "Accept-Language": LANGUAGE, ...target.headers } }, ...target.auth };
   try {
     return await start(new StreamableHTTPClientTransport(url, { ...o, onInsufficientScope: "throw" }), { timeout: CONNECT_TIMEOUT_MS });
   } catch (e) {

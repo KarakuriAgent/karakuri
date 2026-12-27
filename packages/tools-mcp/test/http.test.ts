@@ -129,6 +129,7 @@ describe("mcp-http", () => {
     await d.discover(runtime(d.parseConfig({ url, auth: "token" }), "s3cret"), signal);
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((h) => h.authorization === "Bearer s3cret")).toBe(true);
+    expect(seen.every((h) => h["accept-language"] === "ja, en;q=0.5")).toBe(true);
     seen.length = 0;
     await d.discover(runtime(d.parseConfig({ url, auth: "token", header: "X-API-Key" }), "s3cret"), signal);
     expect(seen.every((h) => h["x-api-key"] === "s3cret" && !h.authorization)).toBe(true);

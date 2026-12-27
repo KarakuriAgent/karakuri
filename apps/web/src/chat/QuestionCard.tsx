@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { api, ApiError, type QuestionField, type ToolQuestion } from "../lib/api";
 import { useApp } from "../lib/store";
 import { Button, Checkbox, cx, Input, Select } from "../components/ui";
-import { reveal, toLocalDateTime } from "@karakuri/client";
+import { boldParts, quickChoice, reveal, toLocalDateTime } from "@karakuri/client";
 
 type Value = string | string[];
 
@@ -77,13 +77,14 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
   const fields = r.type === "form" ? r.fields : [];
   const [values, setValues] = useState<Value[]>(() => fields.map(initial));
   const [opened, setOpened] = useState(false);
-  const [busy, setBusy] = useState<"accept" | "decline" | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const choice = quickChoice(r);
 
-  const answer = async (action: "accept" | "decline") => {
-    setBusy(action);
+  const answer = async (action: "accept" | "decline", picked?: string) => {
+    setBusy(picked ?? action);
     try {
       const entries = fields.map((f, i) => [f.name, toAnswer(f, values[i]!)] as const).filter(([, v]) => v !== undefined);
-      await api.answerQuestion(q.id, action, action === "accept" && r.type === "form" ? Object.fromEntries(entries) : undefined);
+      await api.answerQuestion(q.id, action, action === "accept" && r.type === "form" ? (choice && picked !== undefined ? { [choice.name]: picked } : Object.fromEntries(entries)) : undefined);
     } catch (e) {
       setBusy(null);
       // 形が合わないときは、直して送り直せる
@@ -102,17 +103,32 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
       }}
     >
       <div className="space-y-1.5 rounded-lg bg-amber-50 p-3 dark:bg-amber-950/40">
-        <p className="font-medium text-amber-800 dark:text-amber-300">{r.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使おうとしています` : `「${q.from}」からの質問です`}</p>
-        {r.type !== "model" && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{reveal(r.message)}</p>}
+        <p className="font-medium text-amber-800 dark:text-amber-300">{r.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使おうとしています` : `「${q.from}」が確認しています`}</p>
+        {r.type !== "model" && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{boldParts(r.message).map((x, i) => (x.bold ? <strong key={i}>{x.text}</strong> : x.text))}</p>}
         <p className="text-xs text-zinc-500">
           {r.type === "model"
             ? "下の文章がモデルに送られ、答えがこのサーバーに渡ります。会話の内容は渡りません"
             : r.type === "url"
               ? "外のページで操作します。行き先を確かめてから開き、終わったらここに戻ってください"
-              : "答えはこのサーバーに渡します。質問と、選択肢から選んだ答えは会話に残り、入力した内容は残しません（サーバーが結果に含めた分は残ります）。パスワードや鍵は入力しないでください"}
+              : choice
+                ? "選んだ答えはこのサーバーに渡し、会話にも残ります"
+                : "答えはこのサーバーに渡します。質問と、選択肢から選んだ答えは会話に残り、入力した内容は残しません（サーバーが結果に含めた分は残ります）。パスワードや鍵は入力しないでください"}
         </p>
       </div>
-      {fields.map((f, i) => (
+      {choice && (
+        <div role="group" aria-label={choice.label} className="space-y-2">
+          <p className="font-medium [overflow-wrap:anywhere]">{reveal(choice.label)}</p>
+          {choice.description && <p className="text-xs text-zinc-500 [overflow-wrap:anywhere]">{choice.description}</p>}
+          <div className="flex flex-col gap-2">
+            {choice.options.map((o) => (
+              <Button key={o.value} className="h-auto min-h-9 w-full shrink py-1.5 text-left [overflow-wrap:anywhere]" loading={busy === o.value} disabled={!!busy} onClick={() => void answer("accept", o.value)}>
+                {reveal(o.label)}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      {!choice && fields.map((f, i) => (
         <FieldInput key={f.name} field={f} value={values[i]!} onChange={(v) => setValues((cur) => cur.map((x, j) => (j === i ? v : x)))} />
       ))}
       {r.type === "url" && (
@@ -151,9 +167,9 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
             <ExternalLink className="size-3.5" /> ページを開く
           </a>
         )}
-        <Button type="submit" size="sm" variant={r.type === "url" && !opened ? "secondary" : "primary"} loading={busy === "accept"} disabled={!!busy || (r.type === "url" && !opened)}>
+        {!choice && <Button type="submit" size="sm" variant={r.type === "url" && !opened ? "secondary" : "primary"} loading={busy === "accept"} disabled={!!busy || (r.type === "url" && !opened)}>
           {r.type === "form" ? "送る" : r.type === "url" ? "終わったので続ける" : "使わせる"}
-        </Button>
+        </Button>}
       </div>
     </form>
   );

@@ -168,7 +168,8 @@ describe("questions from a tool", () => {
     expect(r.asked).toEqual([{ from: "サービス", type: "form", message: q.message, askedAt: expect.any(String), endedAt: expect.any(String), result: "answered", answers: [{ label: "選択", value: "今回だけ許可" }, { label: "宛先" }] }]);
     // 長い結果でも省かれず、質問は外部の文章として囲む
     const note = r.content.at(-1).text;
-    expect(note).toMatch(/^\[この道具の途中で、「サービス」がユーザーに確認しました。ユーザーが答えました/);
+    expect(note).toMatch(/^\[karakuri の記録：この道具の途中で、「サービス」がユーザーに確認しました。ユーザーが答えました/);
+    expect(note.split("<external-")[0]).toContain("ユーザー本人が karakuri の画面で選んだものです");
     expect(note).toMatch(/<external-\w+>\n質問：社外のメールを読みますか？\n答え：選択：今回だけ許可/);
     expect(JSON.stringify([r, events])).not.toContain(SECRET);
     expect(await c.stores.openQuestions.list()).toEqual([]);
@@ -180,6 +181,7 @@ describe("questions from a tool", () => {
     await answer((await waiting())[0].id, { action: "decline" });
     await idle();
     expect((await result()).asked).toMatchObject([{ message: "どこ？", result: "declined" }]);
+    expect((await result()).content.at(-1).text).not.toContain("ユーザー本人");
 
     const real = globalThis.setTimeout;
     const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: any, ms?: number, ...a: any[]) => real(fn, ms === 12 * 3600_000 ? 10 : ms, ...a)) as any);

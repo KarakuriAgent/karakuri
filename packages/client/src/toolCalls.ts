@@ -1,5 +1,5 @@
 // 道具の呼び出しと結果を 1 枚のカードにまとめる（純粋関数のみ）
-import type { ChatMessage, ToolApproval, ToolQuestion } from "./api";
+import type { ChatMessage, QuestionField, ToolApproval, ToolQuestion } from "./api";
 import type { ToolActivity } from "./run";
 import { timeLabel } from "./time";
 
@@ -133,6 +133,21 @@ export function skillOf(name: string, args: unknown): string | undefined {
 /** 引数の全体 */
 export const showArgs = (args: unknown) => reveal(JSON.stringify(args, null, 2) ?? "");
 
+/** 質問の文を、**太字** で区切る。サーバーが書いた文なので、ほかの書式（リンクや画像）は文字のまま見せる */
+export function boldParts(message: string): { text: string; bold: boolean }[] {
+  return reveal(message)
+    .split(/\*\*(?=\S)([^\n]*?\S)\*\*/)
+    .map((text, i) => ({ text, bold: i % 2 === 1 }))
+    .filter((x) => x.text);
+}
+
+const MAX_QUICK = 6;
+/** 1 つ選ぶだけの質問。選択肢をそのままボタンにして、押したら答えになる */
+export function quickChoice(r: ToolQuestion["request"]): Extract<QuestionField, { type: "select" }> | undefined {
+  const f = r.type === "form" && r.fields.length === 1 ? r.fields[0]! : undefined;
+  return f?.type === "select" && f.required && f.options.length > 0 && f.options.length <= MAX_QUICK ? f : undefined;
+}
+
 type Asked = NonNullable<ToolCallView["asked"]>[number];
 const ASKED: Record<Asked["result"], string> = { answered: "回答済み", declined: "答えず", expired: "期限切れ", cancelled: "取り消し" };
 
@@ -143,7 +158,7 @@ export function askedView(q: Asked): { title: string; result: string; /** 聞い
     when: [q.askedAt, ...(q.endedAt ? [q.endedAt] : [])].map(at).join(" → "),
     title: q.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使ってよいか確認しました` : `「${q.from}」からの質問`,
     result: q.type === "model" && q.result === "answered" ? "許可済み" : ASKED[q.result],
-    ...(q.message ? { message: reveal(q.message) } : {}),
+    ...(q.message ? { message: boldParts(q.message).map((x) => x.text).join("") } : {}),
     answers: [...(q.host ? [`ページ：${reveal(q.host)}`] : []), ...(q.answers ?? []).map((a) => `${reveal(a.label)}：${a.value === undefined ? "入力あり（内容は残していません）" : reveal(a.value)}`)],
   };
 }

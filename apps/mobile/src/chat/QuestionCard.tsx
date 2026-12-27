@@ -1,11 +1,11 @@
 // 道具の途中で届いた質問。答えは、聞いたサーバーにだけ渡る
 import { useState } from "react";
-import { Image, Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ExternalLink } from "lucide-react-native";
-import { ApiError, reveal, toLocalDateTime, type QuestionField, type ToolQuestion } from "@karakuri/client";
+import { ApiError, boldParts, quickChoice, reveal, toLocalDateTime, type QuestionField, type ToolQuestion } from "@karakuri/client";
 import { useApp, useClient } from "@karakuri/client/react";
 import { Button, Checkbox, Input, mono, Select } from "../ui/kit";
-import { useLook } from "./look";
+import { Spinner, useLook } from "./look";
 
 type Value = string | string[];
 
@@ -87,13 +87,14 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
   const fields = r.type === "form" ? r.fields : [];
   const [values, setValues] = useState<Value[]>(() => fields.map(initial));
   const [opened, setOpened] = useState(false);
-  const [busy, setBusy] = useState<"accept" | "decline" | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const choice = quickChoice(r);
 
-  const answer = async (action: "accept" | "decline") => {
-    setBusy(action);
+  const answer = async (action: "accept" | "decline", picked?: string) => {
+    setBusy(picked ?? action);
     try {
       const entries = fields.map((f, i) => [f.name, toAnswer(f, values[i]!)] as const).filter(([, v]) => v !== undefined);
-      await api.answerQuestion(q.id, action, action === "accept" && r.type === "form" ? Object.fromEntries(entries) : undefined);
+      await api.answerQuestion(q.id, action, action === "accept" && r.type === "form" ? (choice && picked !== undefined ? { [choice.name]: picked } : Object.fromEntries(entries)) : undefined);
     } catch (e) {
       setBusy(null);
       if (!(e instanceof ApiError && e.status === 409)) return report(e);
@@ -105,10 +106,10 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
   return (
     <View style={{ gap: 12 }}>
       <View style={[s.box, { backgroundColor: l.amberBox }]}>
-        <Text style={[s.sm, { color: l.amberText, fontWeight: "500" }]}>{r.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使おうとしています` : `「${q.from}」からの質問です`}</Text>
+        <Text style={[s.sm, { color: l.amberText, fontWeight: "500" }]}>{r.type === "model" ? `「${q.from}」が、この Bot の AI モデルを使おうとしています` : `「${q.from}」が確認しています`}</Text>
         {r.type !== "model" && (
           <Text selectable style={[s.sm, { color: l.text }]}>
-            {reveal(r.message)}
+            {boldParts(r.message).map((x, i) => (x.bold ? <Text key={i} style={{ fontWeight: "700" }}>{x.text}</Text> : x.text))}
           </Text>
         )}
         <Text style={[s.xs, { color: l.muted }]}>
@@ -116,10 +117,30 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
             ? "下の文章がモデルに送られ、答えがこのサーバーに渡ります。会話の内容は渡りません"
             : r.type === "url"
               ? "外のページで操作します。行き先を確かめてから開き、終わったらここに戻ってください"
-              : "答えはこのサーバーに渡します。質問と、選択肢から選んだ答えは会話に残り、入力した内容は残しません（サーバーが結果に含めた分は残ります）。パスワードや鍵は入力しないでください"}
+              : choice
+                ? "選んだ答えはこのサーバーに渡し、会話にも残ります"
+                : "答えはこのサーバーに渡します。質問と、選択肢から選んだ答えは会話に残り、入力した内容は残しません（サーバーが結果に含めた分は残ります）。パスワードや鍵は入力しないでください"}
         </Text>
       </View>
-      {fields.map((f, i) => (
+      {choice ? (
+        <View style={{ gap: 8 }}>
+          <Text style={[s.sm, { color: l.text, fontWeight: "500" }]}>{reveal(choice.label)}</Text>
+          {choice.description ? <Text style={[s.xs, { color: l.muted }]}>{choice.description}</Text> : null}
+          {choice.options.map((o) => (
+            <Pressable
+              key={o.value}
+              accessibilityRole="button"
+              disabled={!!busy}
+              onPress={() => void answer("accept", o.value)}
+              style={({ pressed }) => [s.choice, { borderColor: l.line, opacity: busy ? 0.5 : pressed ? 0.7 : 1 }]}
+            >
+              {busy === o.value ? <Spinner size={14} color={l.sub} /> : null}
+              <Text style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, fontWeight: "500", textAlign: "center", color: l.text }}>{reveal(o.label)}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {!choice && fields.map((f, i) => (
         <FieldInput key={f.name} field={f} value={values[i]!} onChange={(v) => setValues((cur) => cur.map((x, j) => (j === i ? v : x)))} />
       ))}
       {r.type === "url" && (
@@ -168,9 +189,9 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
             ページを開く
           </Button>
         )}
-        <Button size="sm" variant={r.type === "url" && !opened ? "secondary" : "primary"} loading={busy === "accept"} disabled={!!busy || (r.type === "url" && !opened)} onPress={() => void answer("accept")}>
+        {!choice && <Button size="sm" variant={r.type === "url" && !opened ? "secondary" : "primary"} loading={busy === "accept"} disabled={!!busy || (r.type === "url" && !opened)} onPress={() => void answer("accept")}>
           {r.type === "form" ? "送る" : r.type === "url" ? "終わったので続ける" : "使わせる"}
-        </Button>
+        </Button>}
       </View>
     </View>
   );
@@ -179,6 +200,8 @@ export function QuestionCard({ question: q }: { question: ToolQuestion }) {
 const s = StyleSheet.create({
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
   box: { borderRadius: 8, padding: 12, gap: 6 },
+  // 指で押しやすい高さにする
+  choice: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
   xs: { fontSize: 12, lineHeight: 16 },
   sm: { fontSize: 13, lineHeight: 20 },
   pre: { borderRadius: 8, maxHeight: 320, flexGrow: 0 },

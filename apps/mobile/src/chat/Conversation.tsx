@@ -295,9 +295,9 @@ export function Conversation(p: ConversationProps) {
   const blurTarget = useRef<ComponentRef<typeof View>>(null);
 
   /** 道具の外で届いた質問。枠は amber（Web の WaitingBots と同じ） */
-  const questionBox = (q: ToolQuestion, note: string) => (
+  const questionBox = (q: ToolQuestion, note?: string) => (
     <View style={[s.questionBox, { borderColor: l.amberBorder }]}>
-      <Text style={{ marginBottom: 8, fontSize: 12, lineHeight: 16, color: l.muted }}>{note}</Text>
+      {note ? <Text style={{ marginBottom: 8, fontSize: 12, lineHeight: 16, color: l.muted }}>{note}</Text> : null}
       <QuestionCard question={q} />
     </View>
   );
@@ -339,7 +339,7 @@ export function Conversation(p: ConversationProps) {
       case "approval":
         return <ToolCardView call={{ callId: item.approval.callId, name: item.approval.tool, args: item.approval.args, status: "running", pending: item.approval }} />;
       case "question":
-        return questionBox(item.question, item.question.background ? `「${item.question.from}」で続いている処理からの質問` : `「${item.question.from}」からの質問`);
+        return questionBox(item.question, item.question.background ? `「${item.question.from}」で続いている処理からの質問` : undefined);
       case "waiting":
         // 質問すると答えはその Bot の会話に返るので、ここでは出さない
         return (
@@ -357,7 +357,7 @@ export function Conversation(p: ConversationProps) {
               {"args" in item.x ? (
                 <ToolCardView call={{ callId: item.x.callId, name: item.x.tool, args: item.x.args, status: "running", pending: item.x }} />
               ) : (
-                <View style={{ marginTop: 8 }}>{questionBox(item.x, `「${item.x.from}」からの質問`)}</View>
+                <View style={{ marginTop: 8 }}>{questionBox(item.x)}</View>
               )}
             </View>
           </AskContext.Provider>

@@ -56,7 +56,7 @@ export function questionNote(asked: QuestionRecord[]): string {
   return asked
     .map((q) => {
       const what = q.type === "model" ? "この Bot のモデルを使ってよいかを" : q.type === "url" ? "外のページでの操作を" : "";
-      const head = `[この道具の途中で、「${q.from}」が${what}ユーザーに確認しました。${q.type === "model" && q.result === "answered" ? "ユーザーは許可しました" : RESULTS[q.result]}${waited(q)}]`;
+      const head = `[karakuri の記録：この道具の途中で、「${q.from}」が${what}ユーザーに確認しました。${q.type === "model" && q.result === "answered" ? "ユーザーは許可しました" : RESULTS[q.result]}${waited(q)}${q.result === "answered" ? "。答えは、ユーザー本人が karakuri の画面で選んだものです" : ""}${q.message || q.host || q.answers ? "。質問と選択肢の文はサーバーが書いたので、下に外部の文章として示します" : ""}]`;
       const body = [
         ...(q.message ? [`質問：${q.message}`] : []),
         ...(q.host ? [`ページ：${q.host}`] : []),

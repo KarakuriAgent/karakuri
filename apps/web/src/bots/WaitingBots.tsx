@@ -35,7 +35,6 @@ export function WaitingBots({ items }: { items: (ToolApproval | ToolQuestion)[] 
               <ToolCard call={{ callId: x.callId, name: x.tool, args: x.args, status: "running", pending: x }} />
             ) : (
               <div data-waiting={x.id} className="mt-2 w-fit max-w-full rounded-xl border border-amber-400 p-3 text-[13px] sm:max-w-[85%] dark:border-amber-600">
-                <p className="mb-2 text-xs text-zinc-500">「{x.from}」からの質問</p>
                 <QuestionCard question={x} />
               </div>
             )}
