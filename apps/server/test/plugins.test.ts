@@ -362,6 +362,14 @@ describe("plugins server integration", () => {
     expect(receivedEvents).toContainEqual({ event: { type: "plugin.page.changed", pluginId: "demo", pageId: "status" } });
   });
 
+  it("tells plugins what the user has seen on a screen", async () => {
+    c.notifications.seen(["run_1"]);
+    expect([runtimeRef!.events.seen("run_1"), runtimeRef!.events.seen("run_2")]).toEqual([true, false]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    expect(runtimeRef!.events.seen("run_1")).toBe(false);
+    now.mockRestore();
+  });
+
   it("runs plugin tools with assess deny policy, prompt contributor, and fail-closed hooks", async () => {
     // 1. 照明操作は許可、鍵操作は assess で禁止される
     let turn = 0;

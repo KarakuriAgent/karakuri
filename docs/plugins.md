@@ -262,6 +262,7 @@ interface ChannelMessageInput {
 
 - `rt.bots.list()`：`bots:event`・`bots:channel`・`bots:read`・`bots:post`・`events:read` のいずれかがあれば呼べる。返すのは `id`・`name`・`groupId`・`allowed`（使ってよい Bot に選ばれているか）の要約だけ（システムプロンプトやモデル設定・秘密は返さない）
 - `rt.events.subscribe(fn)`（`events:read`）：`EventHub` のイベントを非同期に受け取る。コールバックの例外はログに記録して握りつぶし、本体や他の購読者を止めない
+- `rt.events.seen(id)`（`events:read`）：実行（`runId`）・承認・質問の ID を、ユーザーが画面で見ていたか（[notifications.md](notifications.md#見ているかの判断)）。自分で知らせを送るプラグインが、見ている人に送らないために使う。覚えているのは 1 分だけで、画面から届くまで間があるので、5 秒ほど待ってから聞く
 
 ### Bot の会話を読む（`rt.bots.history(botId, query?)`、`bots:read`）
 

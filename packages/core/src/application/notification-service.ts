@@ -112,6 +112,12 @@ export class NotificationService {
     for (const id of ids) this.seenIds.set(id, now);
   }
 
+  /** 少し前に画面で見たか */
+  wasSeen(id: string): boolean {
+    const at = this.seenIds.get(id);
+    return at !== undefined && Date.now() - at <= SEEN_MS;
+  }
+
   /** Bot の実行が終わり、新着になった */
   finished(run: FinishedRun): void {
     this.later(() => this.reportRun(run));

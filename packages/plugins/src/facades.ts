@@ -19,6 +19,7 @@ import {
   type Logger,
   type PluginDedupeRepo,
   type PluginKvRepo,
+  type NotificationService,
   type PluginToolService,
   type SecretStore,
   type ServerEvent,
@@ -193,6 +194,7 @@ export interface RuntimeServices {
   pluginTools?: Pick<PluginToolService, "list" | "call" | "result" | "stop">;
   hub: EventHub;
   dedupe?: PluginDedupeRepo;
+  notifications?: Pick<NotificationService, "wasSeen">;
   clock: Clock;
   /** 起動後にプラグインを動的追加・削除・設定更新したときに ToolService へ反映する口 */
   tools?: {
@@ -502,6 +504,10 @@ export function createPluginEventsFacade(
   aborts: Set<AbortController>,
 ): PluginEventsFacade {
   return {
+    seen(id: string) {
+      requireCap(pluginId, granted, "events:read");
+      return getRuntime()?.notifications?.wasSeen(id) ?? false;
+    },
     subscribe(handler: (event: ServerEvent) => void | Promise<void>) {
       requireCap(pluginId, granted, "events:read");
       const r = getRuntime();

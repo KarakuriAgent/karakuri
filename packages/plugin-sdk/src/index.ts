@@ -399,6 +399,8 @@ export interface PluginModelsFacade {
 export interface PluginEventsFacade {
   /** EventHub のイベントを購読する。戻り値を呼ぶと解除 */
   subscribe(handler: (event: ServerEvent) => void | Promise<void>): () => void;
+  /** 実行・承認・質問の ID を、ユーザーが画面で見ていたか（1 分だけ覚える）。画面から届くまで間があるので、5 秒ほど待ってから聞く */
+  seen(id: string): boolean;
 }
 
 export interface PluginRouteOptions {

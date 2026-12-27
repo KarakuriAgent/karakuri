@@ -336,6 +336,7 @@ export function createContainer(cfg: ServerConfig, o: ContainerOverrides = {}): 
       hub,
       models: { list: () => stores.models.list(), generate: modelCaller({ stores, engine, ids: randomIds }) },
       dedupe: stores.pluginDedupe,
+      notifications,
       clock: o.clock ?? systemClock,
       tools,
       pluginTools,
