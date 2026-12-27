@@ -114,6 +114,22 @@ describe("per-bot tool settings", () => {
     expect(JSON.parse((r.content[0] as { text: string }).text).at(-1)).toBe("/w/a");
   });
 
+  it("finishes logins and shows jobs with drivers replaced after startup", async () => {
+    const finish = vi.fn(async (q: URLSearchParams) => (q.get("state") === "s" ? { providerId: "late" } : undefined));
+    const late = (finishes: boolean): ToolDriver => ({
+      ...driver,
+      kind: "late",
+      jobs: { ...driver.jobs!, list: () => [{ ...job, id: "job_late" }] },
+      login: { status: async () => ({ state: "none" }), start: async () => ({ url: "https://x.example" }), finish: finishes ? finish : async () => undefined, logout: async () => {} },
+    });
+    c.tools.registerDriver(late(false));
+    await c.tools.unregisterDriver("late");
+    c.tools.registerDriver(late(true));
+    await c.tools.create({ id: "late", kind: "late", name: "late" });
+    expect(await c.tools.finishLogin(new URLSearchParams({ state: "s" }), "u")).toEqual({ providerId: "late" });
+    expect((await c.tools.jobs("a")).map((j) => j.id)).toContain("job_late");
+  });
+
   it("shows and stops background jobs of the bot only", async () => {
     for (const id of ["a", "b"]) await c.config.putAgent({ id, ...bot(binding()), thinkingLevel: "off", systemPrompt: "", skills: [] }, { kind: "bot" });
     expect((await call("GET", "/v1/bots/a/jobs")).json).toEqual([job]);

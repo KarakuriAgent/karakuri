@@ -276,7 +276,7 @@ export class ToolService {
 
   /** 認可サーバーから戻ってきた。つなぎ直して、道具の一覧も取り直す */
   async finishLogin(params: URLSearchParams, userId: string): Promise<{ providerId: string }> {
-    for (const driver of this.d.drivers) {
+    for (const driver of this.drivers.values()) {
       const done = await driver.login?.finish(params, userId, async (id) => this.runtime(await this.load(id)));
       if (!done) continue;
       await this.change(done.providerId, async (p) => p);
@@ -585,7 +585,7 @@ export class ToolService {
   // ── 裏で動いている処理 ─────────────────────────────────
 
   async jobs(agentId: string): Promise<ToolJob[]> {
-    return [...this.d.drivers.flatMap((x) => x.jobs?.list(agentId) ?? []), ...((await this.d.tasks?.jobs(agentId)) ?? [])].sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+    return [...[...this.drivers.values()].flatMap((x) => x.jobs?.list(agentId) ?? []), ...((await this.d.tasks?.jobs(agentId)) ?? [])].sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
   }
 
   async job(agentId: string, id: string): Promise<ToolJob> {
@@ -598,7 +598,7 @@ export class ToolService {
   }
 
   private jobOwner(agentId: string, id: string): NonNullable<ToolDriver["jobs"]> {
-    const found = this.d.drivers.find((x) => x.jobs?.list(agentId).some((j) => j.id === id));
+    const found = [...this.drivers.values()].find((x) => x.jobs?.list(agentId).some((j) => j.id === id));
     if (!found) throw notFound("job", id);
     return found.jobs!;
   }
