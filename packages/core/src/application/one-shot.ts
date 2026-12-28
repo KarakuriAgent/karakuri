@@ -1,6 +1,6 @@
 // 会話とは別に、モデルを 1 回だけ使う
 import { invalid } from "../domain/errors.js";
-import type { ModelConfig, ProviderConfig } from "../domain/types.js";
+import { closestThinkingLevel, type ModelConfig, type ProviderConfig } from "../domain/types.js";
 import type { AgentEngine, IdGenerator, Stores } from "../ports/index.js";
 import { effectiveWindow, estimateTokens } from "./context-window.js";
 import { makeApiKeyResolver } from "./spec-builder.js";
@@ -26,7 +26,7 @@ export async function oneShot(
       provider: o.provider,
       getApiKey: makeApiKeyResolver(o.provider, d.stores.secrets, d.env ?? process.env),
       systemPrompt: o.system,
-      thinkingLevel: "off",
+      thinkingLevel: closestThinkingLevel(o.model, "off"),
       params: { maxTokens: o.maxTokens },
       tools: [],
       resultMeta: new Map(),
