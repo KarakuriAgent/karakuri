@@ -11,6 +11,7 @@ export const pluginsConfigPath = (dataDir: string) => join(dataDir, "plugins.jso
 export const pluginDataDir = (dataDir: string) => join(dataDir, "plugin-data");
 export const focusVoicesDir = (dataDir: string) => join(dataDir, "focus-voices");
 export const voiceModelsDir = (dataDir: string) => join(dataDir, "voice-models");
+export const uploadsDir = (dataDir: string) => join(dataDir, "uploads");
 
 export interface ServerConfig {
   host: string;

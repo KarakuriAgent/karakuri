@@ -174,7 +174,7 @@ export function useChat(sessionId: string | undefined, onRunEnd: () => void) {
           id: optimisticId,
           sessionId: sid,
           role: "user",
-          parts: [{ type: "text", text: input.text }, ...(input.images ?? []).map((i) => ({ type: "image" as const, ...i }))],
+          parts: [{ type: "text", text: input.text }, ...[...(input.images ?? []), ...(input.attachments ?? [])].map((i) => ({ type: "image" as const, mimeType: i.mimeType, data: i.data }))],
           meta: {},
           createdAt: new Date().toISOString(),
         },

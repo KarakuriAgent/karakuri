@@ -1,4 +1,4 @@
-export { PluginManager, type PluginInfoWithUi, type PluginManagerOptions, type PluginUiAsset, type PublicRouteMount } from "./manager.js";
+export { PluginManager, type PluginInfoWithUi, type PluginManagerOptions, type PluginUiAsset, type PluginUploadSource, type PublicRouteMount } from "./manager.js";
 export {
   MANIFEST_FILE,
   PLUGIN_ID_RE,

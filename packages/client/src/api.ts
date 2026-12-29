@@ -21,7 +21,11 @@ export type AgentBody = Partial<Omit<AgentProfile, "avatar" | "approvalJudge" | 
 };
 export type BotView = AgentProfile & { state: BotState };
 export type BotChat = Session & { activeRunId: string | null; pending: InboxItem[] };
-export type UserInput = { text: string; images?: { mimeType: string; data: string }[] };
+/** 先に uploadFile で送った画像。本体には id だけを送り、mimeType と data（base64）は送った直後の吹き出しに出す */
+export type SentAttachment = { id: string; mimeType: string; data: string };
+export type UserInput = { text: string; images?: { mimeType: string; data: string }[]; attachments?: SentAttachment[] };
+/** 受け取り口（/v1/uploads）の返事。received が size と同じならそろっている */
+export type UploadInfo = { id: string; name: string; mimeType: string; size: number; received: number; done: boolean };
 export type BotSendInput = UserInput & { override?: ModelOverride };
 /** 会話の検索の 1 件（core の ConversationHit と同じ形） */
 export type ConversationHit = {
@@ -203,6 +207,17 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
       target: { kind: "web"; endpoint: string; keys: { p256dh: string; auth: string } } | { kind: "fcm"; installId: string; token: string; key: string };
       label: string;
     }) => json<PushDeviceView>("POST", "/v1/push/devices", d),
+    /** ファイルの最初の分（小さければ全部）を送る。plugin を付けると、そのプラグインのものになる（docs/uploads.md） */
+    beginUpload: async (o: { name: string; size: number; mimeType: string; plugin?: string }, chunk: Blob | Uint8Array<ArrayBuffer>) => {
+      const q = new URLSearchParams({ name: o.name, size: String(o.size), ...(o.plugin ? { plugin: o.plugin } : {}) });
+      return (await raw("POST", `/v1/uploads?${q}`, chunk, { "content-type": o.mimeType || "application/octet-stream" })).json() as Promise<UploadInfo>;
+    },
+    /** 続きを送る。offset は受け取り済みの大きさ */
+    appendUpload: async (id: string, offset: number, chunk: Blob | Uint8Array<ArrayBuffer>, plugin?: string) => {
+      const q = new URLSearchParams({ offset: String(offset), ...(plugin ? { plugin } : {}) });
+      return (await raw("PUT", `/v1/uploads/${enc(id)}?${q}`, chunk, { "content-type": "application/octet-stream" })).json() as Promise<UploadInfo>;
+    },
+    deleteUpload: (id: string, plugin?: string) => json<void>("DELETE", `/v1/uploads/${enc(id)}${plugin ? `?plugin=${enc(plugin)}` : ""}`),
     /** アプリ（WebView）でプラグインの画面を開く券。返る URL を WebView で開く */
     pluginUiTicket: (id: string, path: string) => json<{ url: string }>("POST", `/v1/plugins/${enc(id)}/ui-ticket`, { path }),
     deletePushDevice: (id: string) => json<void>("DELETE", `/v1/push/devices/${enc(id)}`),
@@ -435,7 +450,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     /** 入力中の下書き。長期記憶を先に探しておく。失敗しても気にしない */
     draftBot: (id: string, text: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/draft`, { text }),
     draftSession: (id: string, text: string) => json<void>("POST", `/v1/sessions/${enc(id)}/draft`, { text }),
-    sendBot: (id: string, input: BotSendInput) => json<{ inboxId: string; status: string; runId?: string }>("POST", `/v1/bots/${enc(id)}/chat/messages`, input),
+    sendBot: (id: string, input: BotSendInput) => json<{ inboxId: string; status: string; runId?: string }>("POST", `/v1/bots/${enc(id)}/chat/messages`, wire(input)),
     abortBot: (id: string) => json<{ aborted: boolean }>("POST", `/v1/bots/${enc(id)}/chat/abort`),
     readBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/read`),
     resetBot: (id: string) => json<void>("POST", `/v1/bots/${enc(id)}/chat/reset`),
@@ -492,7 +507,7 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
     abort: (id: string) => json<{ aborted: boolean }>("POST", `/v1/sessions/${enc(id)}/abort`),
 
     /** 送信して SSE を返す */
-    send: (id: string, input: UserInput, signal?: AbortSignal) => streamRequest<RunEvent>("POST", `/v1/sessions/${enc(id)}/messages`, input, signal),
+    send: (id: string, input: UserInput, signal?: AbortSignal) => streamRequest<RunEvent>("POST", `/v1/sessions/${enc(id)}/messages`, wire(input), signal),
     /** 実行中の run に繋ぎ直す */
     runEvents: (runId: string, signal?: AbortSignal) => streamRequest<RunEvent>("GET", `/v1/runs/${enc(runId)}/events`, undefined, signal),
     /** すべての Bot とチャットのイベント。最初に空のデータ（ready）が届く */
@@ -503,6 +518,11 @@ export function createApi(p: { http: HttpPort; auth: AuthPort }) {
 export type Api = ReturnType<typeof createApi>;
 
 const enc = encodeURIComponent;
+
+/** 送る形にする。付けた画像は ID だけにする */
+function wire<T extends UserInput>({ attachments, ...rest }: T) {
+  return { ...rest, ...(attachments?.length ? { attachments: attachments.map((a) => a.id) } : {}) };
+}
 const workspaceRoute = (area: FileArea) => (typeof area === "string" ? `/v1/agents/${enc(area)}/files` : `/v1/groups/${enc(area.groupId)}/files`);
 /** ファイラーのファイルの中身の場所（サーバーからの相対）。画像の表示や保存に使う */
 export const workspaceFileUrl = (area: FileArea, path: string, download = false) => `${workspaceRoute(area)}/content?path=${enc(path)}${download ? "&download" : ""}`;

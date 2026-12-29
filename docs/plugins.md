@@ -398,6 +398,12 @@ interface PluginKv {
 - `protectedPaths` に `~/.karakuri/plugin-data` をまるごと含め、Bot のコマンド実行から読み書きさせない
 - ファイルキャッシュやプラグイン独自の SQLite ファイルなどを置きたい場合に使う
 
+### 画面から送られたファイル（`ctx.uploads`）
+
+- 自分の画面が `bridge.uploads.upload(file)` で送ったファイルを、`ctx.uploads.get(id)` で受け取る。`{id, name, mimeType, size, path}` を返し、持ち主が違う・まだそろっていない・期限が切れたものは `undefined`
+- `path` は本体の置き場所（`~/.karakuri/uploads/`）なので書き換えない。残したいものは自分のフォルダへ写し、`ctx.uploads.remove(id)` で消す。使われないまま 24 時間たつと本体が消す
+- 権限は要らない。読めるのは自分の画面から送られたものだけ（[設計](uploads.md)）
+
 ### 暗号化された秘密（`ctx.secrets`、`secrets`）
 
 - 既存の `SecretStore`（AES-256-GCM 暗号化）を、プレフィックス `plugin:<pluginId>:` で包んで渡す（`get`・`set`・`delete`・`has`）
@@ -471,8 +477,9 @@ ctx.registerWebSocketProxy(async (req) => {
 | `ws.open({ socketId, path, protocols? })` | **そのプラグイン自身の `/v1/plugins/:pluginId/ws/*` だけ** に親が WebSocket を開き、届いた中身を子へ渡す | `path` の確かめ方は `api.request` と同じ。`socketId` は子が決める（英数字・`_`・`-` で 64 文字まで）。1 画面あたり同時 8 本まで。iframe を読み込み直すと閉じる |
 | `ws.send({ socketId, data })` | 開いた WebSocket に文字列か `ArrayBuffer` を送る | つながった後のみ |
 | `ws.close({ socketId, code?, reason? })` | 閉じる | `code` は 1000 か 3000〜4999 |
+| `uploads.begin({ name, size, mimeType, data })`・`uploads.append({ id, offset, data })` | ファイルを本体の受け取り口（[設計](uploads.md)）へ送る。`data` は `ArrayBuffer` | 1 回 4 MB まで。持ち主は、親がいつもそのプラグインにする |
 
-親から子へは、テーマが切り替わったときの `theme.changed` 通知も送る。WebSocket では、`ws.open`（`protocolName`）・`ws.message`（`data`。文字列か `ArrayBuffer`）・`ws.close`（`code`・`reason`・`wasClean`）・`ws.error` を `socketId` 付きで送る。`@karakuri/plugin-sdk/ui` の `bridge.ws.connect(path, protocols?)` は、これを WebSocket と同じ形（`readyState`・`onmessage`・`send`・`close` など）にまとめたもので、noVNC の `RFB` にもそのまま渡せる。プラグインは `@karakuri/plugin-sdk/ui` の小さなクライアント関数（依存ゼロ）を使うか、素の `window.parent.postMessage` でも話せる。
+親から子へは、テーマが切り替わったときの `theme.changed` 通知も送る。WebSocket では、`ws.open`（`protocolName`）・`ws.message`（`data`。文字列か `ArrayBuffer`）・`ws.close`（`code`・`reason`・`wasClean`）・`ws.error` を `socketId` 付きで送る。`@karakuri/plugin-sdk/ui` の `bridge.ws.connect(path, protocols?)` は、これを WebSocket と同じ形（`readyState`・`onmessage`・`send`・`close` など）にまとめたもので、noVNC の `RFB` にもそのまま渡せる。`bridge.uploads.upload(file, { onProgress? })` は、ファイルを 4 MB ずつに分けて `uploads.begin`・`uploads.append` で送り、`{id, name, mimeType, size}` を返す。プラグインは `@karakuri/plugin-sdk/ui` の小さなクライアント関数（依存ゼロ）を使うか、素の `window.parent.postMessage` でも話せる。
 
 ### 部品で作る画面（`kind: "parts"`）
 

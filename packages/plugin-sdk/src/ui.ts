@@ -53,9 +53,27 @@ export interface PluginBridgeSocket {
   close(code?: number, reason?: string): void;
 }
 
+/** 1 回で送る大きさ。本体（packages/client の UPLOAD_CHUNK_BYTES）と同じ値 */
+export const PLUGIN_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/** 本体に送ったファイル。プラグインの API に id を渡し、サーバー側は ctx.uploads.get(id) で受け取る */
+export interface PluginUploadResult {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+}
+
 export interface PluginBridge {
   api: {
     request<T = unknown>(req: PluginBridgeRequest): Promise<PluginBridgeResponse<T>>;
+  };
+  uploads: {
+    /**
+     * ファイルを本体へ送る（docs/uploads.md）。4 MB 以下は 1 回で、大きいものは分けて送る。
+     * 送れたファイルは、このプラグインだけが ctx.uploads から読める
+     */
+    upload(file: Blob, o?: { name?: string; onProgress?(received: number, size: number): void }): Promise<PluginUploadResult>;
   };
   ws: {
     /** プラグイン自身の WebSocket 中継（/v1/plugins/:pluginId/ws/*）につなぐ。path は / 始まり */
@@ -145,7 +163,7 @@ export function createPluginBridge(timeoutMs = 30_000): PluginBridge {
 
   win.addEventListener?.("message", onMessage);
 
-  const call = <T>(method: string, params?: unknown): Promise<T> =>
+  const call = <T>(method: string, params?: unknown, wait = timeoutMs): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       if (!win.parent) {
         reject(new Error("parent window is not available"));
@@ -155,7 +173,7 @@ export function createPluginBridge(timeoutMs = 30_000): PluginBridge {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`bridge request timed out: ${method}`));
-      }, timeoutMs);
+      }, wait);
       pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
       const env: RpcEnvelope = { protocol: PLUGIN_BRIDGE_PREFIX, id, method, params };
       win.parent.postMessage(env, "*");
@@ -164,6 +182,23 @@ export function createPluginBridge(timeoutMs = 30_000): PluginBridge {
   return {
     api: {
       request: <T = unknown>(req: PluginBridgeRequest) => call<PluginBridgeResponse<T>>("api.request", req),
+    },
+    uploads: {
+      async upload(file, o = {}) {
+        type Info = PluginUploadResult & { received: number; done: boolean };
+        const size = file.size;
+        const piece = async (at: number) => file.slice(at, Math.min(size, at + PLUGIN_UPLOAD_CHUNK_BYTES)).arrayBuffer();
+        // 4 MB を遅い回線で送っても切れないよう、待つ時間を長めにする
+        const wait = Math.max(timeoutMs, 120_000);
+        const name = o.name ?? (file as Blob & { name?: string }).name ?? "file";
+        let info = await call<Info>("uploads.begin", { name, size, mimeType: file.type, data: await piece(0) }, wait);
+        o.onProgress?.(info.received, size);
+        while (!info.done) {
+          info = await call<Info>("uploads.append", { id: info.id, offset: info.received, data: await piece(info.received) }, wait);
+          o.onProgress?.(info.received, size);
+        }
+        return { id: info.id, name: info.name, mimeType: info.mimeType, size: info.size };
+      },
     },
     ws: {
       connect(path: string, protocols?: string | string[]) {

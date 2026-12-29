@@ -9,3 +9,4 @@ export * from "./usePartsPage";
 export * from "./useCard";
 export * from "./useConversationSearch";
 export * from "./useFocusVoices";
+export * from "./useAttachments";

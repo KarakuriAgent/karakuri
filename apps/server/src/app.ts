@@ -92,6 +92,7 @@ import {
 } from "@karakuri/core";
 import type { MemoryAdmin } from "@karakuri/memory-longterm";
 import type { FocusVoiceService } from "./focus-voices.js";
+import { MAX_ATTACHED_IMAGE_BYTES, UPLOAD_CHUNK_BYTES, type UploadOwner, type UploadStore } from "./uploads.js";
 import type { AuthVariables, OidcAuth } from "./auth/oidc.js";
 import { hostPage, PLUGIN_UI_COOKIE, PluginUiAccess } from "./auth/plugin-ui.js";
 
@@ -120,6 +121,8 @@ export interface AppDeps {
   voice?: VoiceSessionService;
   /** Focus mode で追う声の登録 */
   focusVoices?: FocusVoiceService;
+  /** 画面から送られたファイルの受け取り口（docs/uploads.md） */
+  uploads?: UploadStore;
   hub: EventHub;
   logger: Logger;
   auth: OidcAuth;
@@ -131,6 +134,11 @@ export interface AppDeps {
 }
 
 const OAUTH_CALLBACK = "/oauth/callback";
+
+/** 先に /v1/uploads で送った画像を、ID で付ける */
+const attachmentsSchema = z.array(z.string().max(64)).max(10).optional();
+const sendSchema = userInputSchema.extend({ attachments: attachmentsSchema });
+const botSendSchema = botMessageInputSchema.extend({ attachments: attachmentsSchema });
 
 const workspacePath = z.string().max(4096);
 const workspaceFolderSchema = z.strictObject({ path: workspacePath.min(1) });
@@ -731,8 +739,10 @@ export function createApp(d: AppDeps) {
   app.get("/v1/bots/:id/chat/messages", async (c) => c.json(await d.bots.listMessages(c.req.param("id"), messagePageSchema.parse(c.req.query()))));
   /** 受け付けたらすぐ返す。進み具合は /v1/events か /v1/runs/:runId/events で受け取る */
   app.post("/v1/bots/:id/chat/messages", async (c) => {
-    const { override, ...input } = await body(c, botMessageInputSchema);
-    return c.json(await d.bots.send(c.req.param("id"), input, { override }), 202);
+    const { override, attachments, ...input } = await body(c, botSendSchema);
+    const r = await d.bots.send(c.req.param("id"), attachImages(input, attachments), { override });
+    forgetAttachments(attachments);
+    return c.json(r, 202);
   });
   // 入力中の下書き。長期記憶を先に探しておく。結果は返さない
   // 会話のカードが押された。発言として送るボタンのほかは、カードを出したプラグインに渡す
@@ -904,8 +914,9 @@ export function createApp(d: AppDeps) {
     return c.body(null, 204);
   });
   app.post("/v1/sessions/:id/messages", async (c) => {
-    const input = await body(c, userInputSchema);
-    const run = await d.chat.send(c.req.param("id"), input);
+    const { attachments, ...input } = await body(c, sendSchema);
+    const run = await d.chat.send(c.req.param("id"), attachImages(input, attachments));
+    forgetAttachments(attachments);
     const wantsStream = c.req.query("stream") === "1" || (c.req.header("accept") ?? "").includes("text/event-stream");
     if (wantsStream) return sse(c, (signal) => runEvents(run.channel, signal));
     const { messages, events } = await run.done;
@@ -927,6 +938,55 @@ export function createApp(d: AppDeps) {
     if (!ch) throw new KarakuriError("not_found", `run '${c.req.param("runId")}' は見つからないか、保持期間を過ぎています`);
     return sse(c, (signal) => runEvents(ch, signal));
   });
+
+  // ── uploads（docs/uploads.md） ───────────────────────
+  const requireUploads = () => {
+    if (!d.uploads) throw new KarakuriError("invalid", "ファイルの受け取り口が無効です");
+    return d.uploads;
+  };
+  /** 1 回で受け取る分。区切りの分だけ余裕を持たせる */
+  const chunkLimit = bodyLimit({ maxSize: UPLOAD_CHUNK_BYTES + 1024, onError: () => { throw new KarakuriError("invalid", `1 回に送れるのは ${UPLOAD_CHUNK_BYTES / 1024 / 1024} MB までです。分けて送ってください`); } });
+  const uploadOwner = async (c: Context): Promise<UploadOwner> => {
+    const plugin = c.req.query("plugin");
+    if (!plugin) return "app";
+    if (!(await requirePlugins().list()).plugins.some((p) => p.id === plugin)) throw notFound("plugin", plugin);
+    return `plugin:${plugin}`;
+  };
+  /** 最初の分（小さいファイルなら全部）を受け取る。name と size はクエリ、種類は Content-Type */
+  app.post("/v1/uploads", chunkLimit, async (c) => {
+    const size = Number(c.req.query("size"));
+    const info = requireUploads().begin(
+      { name: c.req.query("name") ?? "", mimeType: (c.req.header("content-type") ?? "").split(";")[0]!.trim(), size, owner: await uploadOwner(c) },
+      new Uint8Array(await c.req.arrayBuffer()),
+    );
+    return c.json(info, 201);
+  });
+  /** 続きを受け取る。offset は受け取り済みの大きさ（ずれていれば 409 で、正しい値を details.received に返す） */
+  app.put("/v1/uploads/:id", chunkLimit, async (c) => {
+    const info = requireUploads().append(c.req.param("id"), Number(c.req.query("offset")), new Uint8Array(await c.req.arrayBuffer()), await uploadOwner(c));
+    return c.json(info);
+  });
+  app.delete("/v1/uploads/:id", async (c) => {
+    requireUploads().remove(c.req.param("id"), await uploadOwner(c));
+    return c.body(null, 204);
+  });
+
+  /** 添付の ID を、会話に渡す画像にする。消すのは送れたあと（送れなければ、画面がそのまま送り直せる） */
+  function attachImages<T extends { images?: { mimeType: string; data: string }[] }>(input: T, ids: string[] | undefined): T {
+    if (!ids?.length) return input;
+    const store = requireUploads();
+    const images = ids.map((id) => {
+      const f = store.get(id, "app");
+      if (!f) throw new KarakuriError("invalid", "付けたファイルが見つかりません。期限が切れたかもしれないので、付け直してください", { id });
+      if (!INLINE_IMAGES.has(f.mimeType)) throw new KarakuriError("invalid", `${f.name} は付けられません。会話に付けられるのは PNG・JPEG・WebP・GIF の画像だけです`);
+      if (f.size > MAX_ATTACHED_IMAGE_BYTES) throw new KarakuriError("invalid", `${f.name} が大きすぎます。画像は ${MAX_ATTACHED_IMAGE_BYTES / 1024 / 1024} MB までです`);
+      return { mimeType: f.mimeType, data: readFileSync(f.path).toString("base64") };
+    });
+    return { ...input, images: [...(input.images ?? []), ...images] };
+  }
+  function forgetAttachments(ids: string[] | undefined) {
+    for (const id of ids ?? []) d.uploads?.remove(id, "app");
+  }
 
   // ── plugins ──────────────────────────────────────────
   const requirePlugins = () => {

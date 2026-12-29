@@ -83,10 +83,11 @@ export function PluginFrame({ pluginId, entryPath, placement, pageId }: { plugin
         },
         // React Native の WebSocket は、3 つ目の引数でヘッダーを付けられる
         openSocket: (u, protocols) => new (WebSocket as unknown as new (url: string, protocols: string[], options: { headers: Record<string, string> }) => BridgeSocket)(u, protocols, { headers: auth.current }),
+        uploads: api,
       }),
     // テーマは themeChanged で伝える
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pluginId, placement, pageId, origin, toast, client],
+    [pluginId, placement, pageId, origin, toast, client, api],
   );
 
   useEffect(() => () => bridge.closeAllSockets(), [bridge]);

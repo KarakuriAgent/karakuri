@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { createPluginBridge, type BridgeSocket } from "@karakuri/client";
 import { navigate } from "../lib/router";
 import { useApp } from "../lib/store";
+import { api } from "../lib/api";
 
 const currentTheme = (): "light" | "dark" => (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
@@ -40,6 +41,7 @@ export function PluginFrame({
       post: (m, transfer = []) => target()?.postMessage(m, "*", transfer),
       request: (path, init) => fetch(path, { ...init, credentials: "same-origin" }),
       openSocket: (url, protocols) => new WebSocket(url, protocols) as unknown as BridgeSocket,
+      uploads: api,
     });
 
     const mq = window.matchMedia("(prefers-color-scheme: dark)");

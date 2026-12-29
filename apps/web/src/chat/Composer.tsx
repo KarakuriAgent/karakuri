@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { base64Source, blobSource } from "@karakuri/client";
+import { useAttachments } from "@karakuri/client/react";
 import { AlertTriangle, ArrowUp, FileText, ImagePlus, MessageCircleQuestion, Plus, Square, X } from "lucide-react";
 import type { ToolPromptResult, ToolProviderView, UserInput } from "../lib/api";
 import { useApp } from "../lib/store";
@@ -59,7 +61,8 @@ export function Composer({
   onDraft?(text: string): void;
 }) {
   const [text, setText] = useState("");
-  const [images, setImages] = useState<Img[]>([]);
+  const attachments = useAttachments();
+  const images = attachments.items;
   const [menu, setMenu] = useState(false);
   const [picking, setPicking] = useState(false);
   const { toast } = useApp();
@@ -96,7 +99,7 @@ export function Composer({
   useEffect(() => {
     if (!restore) return;
     setText((cur) => cur || restore.text);
-    setImages((cur) => (cur.length ? cur : (restore.images ?? [])));
+    attachments.restore(restore.attachments);
   }, [restore]);
 
   useEffect(() => {
@@ -105,18 +108,18 @@ export function Composer({
 
   const open = !running || sendWhileRunning || !!question;
   const imageBlocked = !question && !allowImages && images.length > 0;
-  const canSend = open && !disabled && text.trim().length > 0 && !(question && images.length) && !imageBlocked;
+  const canSend = open && !disabled && text.trim().length > 0 && !(question && images.length) && !imageBlocked && !attachments.uploading;
 
   useEffect(() => {
     if (question) ta.current?.focus();
   }, [!!question]);
   const submit = () => {
     if (!canSend) return;
-    onSend({ text: text.trim(), images: images.length ? images : undefined });
+    onSend({ text: text.trim(), ...(attachments.ready.length ? { attachments: attachments.ready } : {}) });
     // 同じ文をまた書いたときも、下書きを送る
     drafted.current = "";
     setText("");
-    setImages([]);
+    attachments.clear();
   };
 
   /** 入れるだけ。送るのはユーザー */
@@ -124,15 +127,14 @@ export function Composer({
     setPicking(false);
     setText((cur) => [cur.trimEnd(), r.text].filter(Boolean).join("\n\n"));
     if (r.images.length) {
-      if (allowImages) setImages((cur) => [...cur, ...r.images]);
+      if (allowImages) for (const img of r.images) attachments.add(base64Source(img.data, "image", img.mimeType), img);
       else toast("このモデルは画像を読めないため、定型文の画像は入れませんでした");
     }
     ta.current?.focus();
   };
 
   const addFiles = async (files: FileList | File[]) => {
-    const imgs = await Promise.all([...files].filter((f) => f.type.startsWith("image/")).map(readImage));
-    setImages((cur) => [...cur, ...imgs]);
+    for (const f of [...files].filter((f) => f.type.startsWith("image/"))) attachments.add(blobSource(f), await readImage(f));
   };
 
   return (
@@ -170,12 +172,18 @@ export function Composer({
       )}
       {images.length > 0 && (
         <div className="flex flex-wrap gap-2 px-4 pt-3">
-          {images.map((img, i) => (
-            <div key={i} className="relative">
-              <img src={`data:${img.mimeType};base64,${img.data}`} alt="" className="size-16 rounded-lg object-cover" />
+          {images.map((img) => (
+            <div key={img.key} className="relative">
+              <img src={`data:${img.mimeType};base64,${img.data}`} alt="" className={cx("size-16 rounded-lg object-cover", !img.id && "opacity-50")} />
+              {/* 送っている途中は、下に進み具合を出す */}
+              {!img.id && (
+                <div className="absolute inset-x-1.5 bottom-1.5 h-1 overflow-hidden rounded-full bg-black/20" role="progressbar" aria-label="画像を送っています" aria-valuenow={Math.round(img.progress * 100)}>
+                  <div className="h-full bg-white transition-[width]" style={{ width: `${Math.max(8, img.progress * 100)}%` }} />
+                </div>
+              )}
               <button
                 className="absolute -top-1.5 -right-1.5 rounded-full bg-zinc-900 p-0.5 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                onClick={() => setImages((cur) => cur.filter((_, j) => j !== i))}
+                onClick={() => attachments.remove(img.key)}
                 aria-label="画像を外す"
               >
                 <X className="size-3" />

@@ -214,6 +214,30 @@ describe("PluginManager discovery, validation, isolation", () => {
     expect(pm.toolDrivers().map((d) => d.kind)).toEqual(["good", "bad-start"]);
   });
 
+  it("画面から送られたファイルは、送り元のプラグインにだけ見せる", async () => {
+    const owners: string[] = [];
+    const uploads = {
+      get: (id: string, owner: `plugin:${string}`) => (owners.push(owner), id === "upl_a" && owner === "plugin:a" ? { id, name: "a.txt", mimeType: "text/plain", size: 1, received: 1, done: true, path: "/x/a" } : undefined),
+      remove: (id: string, owner: `plugin:${string}`) => id === "upl_a" && owner === "plugin:a",
+    };
+    let seen: unknown[] = [];
+    const m = (id: string): PluginManifest => ({ id, name: id, version: "1.0.0", apiVersion: 1, entry: "x.mjs", capabilities: [] });
+    const pm = new PluginManager({
+      pluginsDir,
+      configPath,
+      dataDir,
+      logger: silent,
+      uploads,
+      inline: [
+        { manifest: m("a"), plugin: { setup: (ctx) => void (seen = [ctx.uploads.get("upl_a"), ctx.uploads.remove("upl_a")]) } },
+        { manifest: m("b"), plugin: { setup: (ctx) => void seen.push(ctx.uploads.get("upl_a"), ctx.uploads.remove("upl_a")) } },
+      ],
+    });
+    await pm.load();
+    expect(seen).toEqual([{ id: "upl_a", name: "a.txt", mimeType: "text/plain", size: 1, path: "/x/a" }, true, undefined, false]);
+    expect(owners).toEqual(["plugin:a", "plugin:b"]);
+  });
+
   it("enforces capabilities, denyCapabilities, tool kind namespace, and rejects system tools", async () => {
     const pm = new PluginManager({
       pluginsDir,

@@ -29,3 +29,4 @@ export * from "./messages";
 export * from "./time";
 export * from "./voice";
 export * from "./workspace";
+export * from "./uploads";

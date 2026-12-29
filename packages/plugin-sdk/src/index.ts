@@ -166,6 +166,27 @@ export interface PluginStorage {
   resolvePath(rel: string): string;
 }
 
+/** 画面から送られたファイル（docs/uploads.md）。そろったものだけを、送り元のプラグインに渡す */
+export interface PluginUpload {
+  id: string;
+  /** 送り元が付けた名前（フォルダの区切りは除いてある） */
+  name: string;
+  mimeType: string;
+  size: number;
+  /** 中身の置き場所（絶対パス）。本体のものなので書き換えない。残したいものは自分のフォルダへ写す */
+  path: string;
+}
+
+/**
+ * このプラグインの画面が bridge.uploads.upload で送ったファイル。
+ * 使われないまま 24 時間たつと本体が消すので、残すものは写してから remove する
+ */
+export interface PluginUploads {
+  /** 持ち主が違う・まだそろっていない・期限が切れたものは undefined */
+  get(id: string): PluginUpload | undefined;
+  remove(id: string): boolean;
+}
+
 export interface PluginSecrets {
   get(name: string): Promise<string | undefined>;
   set(name: string, value: string): Promise<void>;
@@ -488,6 +509,8 @@ export interface PluginContext {
   readonly storage: PluginStorage;
   /** capabilities に "secrets" が必要 */
   readonly secrets: PluginSecrets;
+  /** 自分の画面から送られたファイル */
+  readonly uploads: PluginUploads;
   registerSettings(spec: PluginSettingsSpec): void;
   registerToolDriver(driver: ToolDriver): void;
   registerPromptContributor(contributor: PromptContributor): void;
@@ -523,6 +546,7 @@ export interface PluginRuntime {
   readonly settings: PluginSettingsReader;
   readonly storage: PluginStorage;
   readonly secrets: PluginSecrets;
+  readonly uploads: PluginUploads;
   readonly bots: PluginBotsFacade;
   readonly events: PluginEventsFacade;
   readonly models: PluginModelsFacade;

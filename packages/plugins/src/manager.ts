@@ -43,6 +43,8 @@ import {
   type PluginPublicRouter,
   type PluginRouteOptions,
   type PluginRuntime,
+  type PluginUpload,
+  type PluginUploads,
   type PluginSettingsReader,
   type PluginSettingsSpec,
   type PluginSettingsView,
@@ -129,9 +131,17 @@ export interface PluginManagerOptions {
   setupTimeoutMs?: number;
   startTimeoutMs?: number;
   stopTimeoutMs?: number;
+  /** 画面から送られたファイルの置き場（docs/uploads.md）。プラグインには、自分の画面から送られたものだけを見せる */
+  uploads?: PluginUploadSource;
   /** テスト用：Git クローンと依存インストールの差し替え */
   cloneFn?: StageOptions["cloneFn"];
   installDepsFn?: StageOptions["installDepsFn"];
+}
+
+/** 本体の受け取り口（apps/server の UploadStore）のうち、プラグインに渡す分 */
+export interface PluginUploadSource {
+  get(id: string, owner: `plugin:${string}`): PluginUpload | undefined;
+  remove(id: string, owner: `plugin:${string}`): boolean;
 }
 
 export interface PublicRouteMount {
@@ -480,6 +490,15 @@ export class PluginManager {
     const events = createPluginEventsFacade(item.id, granted, () => this.runtimeServices, logger, item.eventAborts);
     const models = createPluginModelsFacade(item.id, granted, () => this.runtimeServices, item.eventAborts);
     const tools = createPluginToolsFacade(item.id, granted, () => this.runtimeServices);
+    const owner = `plugin:${item.id}` as const;
+    const source = this.opts.uploads;
+    const uploads: PluginUploads = {
+      get: (id) => {
+        const f = source?.get(id, owner);
+        return f && { id: f.id, name: f.name, mimeType: f.mimeType, size: f.size, path: f.path };
+      },
+      remove: (id) => source?.remove(id, owner) ?? false,
+    };
 
     const ctx: PluginContext = {
       pluginId: item.id,
@@ -489,6 +508,7 @@ export class PluginManager {
       settings: settingsReader,
       storage,
       secrets,
+      uploads,
       registerSettings(spec: PluginSettingsSpec) {
         const names = new Set<string>();
         for (const f of spec.fields) {
@@ -640,6 +660,7 @@ export class PluginManager {
         settings: settingsReader,
         storage,
         secrets,
+        uploads,
         bots,
         events,
         models,

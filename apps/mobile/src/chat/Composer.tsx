@@ -3,12 +3,11 @@ import { AlertTriangle, ArrowUp, FileText, ImagePlus, MessageCircleQuestion, Plu
 import { useEffect, useRef, useState } from "react";
 import { Image, Modal as RNModal, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
-import type { ToolPromptResult, ToolProviderView, UserInput } from "@karakuri/client";
+import { base64Source, type ToolPromptResult, type ToolProviderView, type UserInput } from "@karakuri/client";
+import { useAttachments } from "@karakuri/client/react";
 import { PromptPicker } from "./PromptPicker";
 import { showToast } from "../platform/toast";
 import { shadow, useLook } from "./look";
-
-type Img = { mimeType: string; data: string };
 
 const MAX_IMAGES = 4;
 
@@ -64,12 +63,13 @@ export function Composer({
     return () => clearTimeout(id);
   }, [focusKey]);
   const [text, setText] = useState("");
-  const [images, setImages] = useState<Img[]>([]);
+  const attachments = useAttachments();
+  const images = attachments.items;
 
   useEffect(() => {
     if (!restore) return;
     setText(restore.text);
-    setImages(restore.images ?? []);
+    attachments.restore(restore.attachments);
   }, [restore]);
 
   useEffect(() => {
@@ -89,7 +89,7 @@ export function Composer({
     setPicking(false);
     setText((cur) => [cur.trimEnd(), r.text].filter(Boolean).join("\n\n"));
     if (r.images.length) {
-      if (allowImages) setImages((cur) => [...cur, ...r.images].slice(0, MAX_IMAGES));
+      if (allowImages) for (const img of r.images.slice(0, MAX_IMAGES - images.length)) attachments.add(base64Source(img.data, "image", img.mimeType), img);
       else showToast("このモデルは画像を読めないため、定型文の画像は入れませんでした");
     }
     input.current?.focus();
@@ -97,7 +97,7 @@ export function Composer({
   const open = !running || sendWhileRunning || !!question;
   const imageBlocked = !question && !allowImages && images.length > 0;
   const canAttach = !question && allowImages && images.length < MAX_IMAGES;
-  const canSend = open && !disabled && (text.trim().length > 0 || images.length > 0) && !(question && images.length) && !imageBlocked;
+  const canSend = open && !disabled && (text.trim().length > 0 || images.length > 0) && !(question && images.length) && !imageBlocked && !attachments.uploading;
 
   useEffect(() => {
     if (!onDraft || text.trim().length < 4) return;
@@ -108,16 +108,17 @@ export function Composer({
   const pick = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.8, allowsMultipleSelection: true, selectionLimit: MAX_IMAGES - images.length });
     if (r.canceled) return;
-    const picked = r.assets.flatMap((a) => (a.base64 ? [{ mimeType: a.mimeType ?? "image/jpeg", data: a.base64 }] : []));
+    const picked = r.assets.flatMap((a) => (a.base64 ? [{ mimeType: a.mimeType ?? "image/jpeg", data: a.base64, name: a.fileName ?? "image.jpg" }] : []));
     if (picked.length < r.assets.length) showToast("読み込めなかった画像があります", "error");
-    setImages((cur) => [...cur, ...picked].slice(0, MAX_IMAGES));
+    // 付けた時点で送り始める
+    for (const p of picked.slice(0, MAX_IMAGES - images.length)) attachments.add(base64Source(p.data, p.name, p.mimeType), p);
   };
 
   const send = () => {
     if (!canSend) return;
-    onSend({ text: text.trim(), ...(images.length ? { images } : {}) });
+    onSend({ text: text.trim(), ...(attachments.ready.length ? { attachments: attachments.ready } : {}) });
     setText("");
-    setImages([]);
+    attachments.clear();
   };
 
   const openMenu = () => plus.current?.measureInWindow((x, y) => setMenu({ x, y }));
@@ -160,10 +161,16 @@ export function Composer({
       ) : null}
       {images.length > 0 && (
         <View style={s.images}>
-          {images.map((im, i) => (
-            <View key={i}>
-              <Image source={{ uri: `data:${im.mimeType};base64,${im.data}` }} style={s.thumb} />
-              <Pressable onPress={() => setImages((cur) => cur.filter((_, j) => j !== i))} accessibilityLabel="画像を外す" hitSlop={8} style={[s.unpick, { backgroundColor: l.solid }]}>
+          {images.map((im) => (
+            <View key={im.key}>
+              <Image source={{ uri: `data:${im.mimeType};base64,${im.data}` }} style={[s.thumb, !im.id && { opacity: 0.5 }]} />
+              {/* 送っている途中は、下に進み具合を出す */}
+              {!im.id && (
+                <View style={s.progress} accessibilityRole="progressbar" accessibilityLabel="画像を送っています" accessibilityValue={{ min: 0, max: 100, now: Math.round(im.progress * 100) }}>
+                  <View style={[s.progressBar, { width: `${Math.max(8, im.progress * 100)}%` }]} />
+                </View>
+              )}
+              <Pressable onPress={() => attachments.remove(im.key)} accessibilityLabel="画像を外す" hitSlop={8} style={[s.unpick, { backgroundColor: l.solid }]}>
                 <X size={12} color={l.onSolid} />
               </Pressable>
             </View>
@@ -249,6 +256,8 @@ const s = StyleSheet.create({
   note: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 12 },
   noteText: { flex: 1, fontSize: 12, lineHeight: 16 },
   images: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, paddingTop: 12 },
+  progress: { position: "absolute", left: 6, right: 6, bottom: 6, height: 4, borderRadius: 2, overflow: "hidden", backgroundColor: "rgba(0,0,0,0.2)" },
+  progressBar: { height: "100%", backgroundColor: "#fff" },
   thumb: { width: 64, height: 64, borderRadius: 8 },
   unpick: { position: "absolute", top: -6, right: -6, borderRadius: 999, padding: 2 },
   // flex items-end gap-1 p-2

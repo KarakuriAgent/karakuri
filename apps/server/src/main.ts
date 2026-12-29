@@ -7,8 +7,9 @@ import { createSqliteStores, openDatabase } from "@karakuri/store-sqlite";
 import { createApp } from "./app.js";
 import { SqliteAuthSessionStore } from "./auth/sessions.js";
 import { SqliteApiTokenStore } from "./auth/tokens.js";
-import { loadConfig, pluginDataDir, pluginsConfigPath, pluginsDir } from "./config.js";
+import { loadConfig, pluginDataDir, pluginsConfigPath, pluginsDir, uploadsDir } from "./config.js";
 import { createContainer } from "./container.js";
+import { UploadStore } from "./uploads.js";
 import { attachWebSockets } from "./ws.js";
 
 const VERSION = "0.1.0";
@@ -21,11 +22,16 @@ const stores = createSqliteStores(db, cfg.secretKey);
 const authSessions = new SqliteAuthSessionStore(db);
 const apiTokens = new SqliteApiTokenStore(db);
 
+const uploads = new UploadStore(uploadsDir(cfg.dataDir));
+// 期限の切れたものを 1 時間ごとに消す
+setInterval(() => uploads.sweep(), 60 * 60_000).unref();
+
 const plugins = new PluginManager({
   pluginsDir: pluginsDir(cfg.dataDir),
   configPath: pluginsConfigPath(cfg.dataDir),
   dataDir: pluginDataDir(cfg.dataDir),
   logger,
+  uploads,
 });
 plugins.attachStores(stores);
 await plugins.load();
@@ -67,6 +73,7 @@ const app = createApp({
   plugins,
   voice: c.voice,
   focusVoices: c.focusVoices,
+  uploads,
   hub: c.hub,
   logger,
   auth: c.auth,

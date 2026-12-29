@@ -1,6 +1,9 @@
 // プラグインの画面（HTML）と、それを開いた親（Web の iframe・アプリの WebView）との決まり（docs/plugins.md）。
 // 中身の判断はここに集め、Web とアプリは「受け取る口・送る口・HTTP・WebSocket」だけを渡す
 
+import type { UploadInfo } from "./api";
+import { UPLOAD_CHUNK_BYTES } from "./uploads";
+
 export const PLUGIN_PROTOCOL = "karakuri:plugin:v1";
 const ALLOWED_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const SOCKET_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -72,6 +75,11 @@ export interface PluginBridgeHost {
   /** プラグインの API を呼ぶ。認証（Cookie か Bearer）は呼ぶ側が付ける */
   request(path: string, init: { method: string; headers: Record<string, string>; body?: string }): Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; json(): Promise<unknown>; text(): Promise<string> }>;
   openSocket(url: string, protocols: string[]): BridgeSocket;
+  /** ファイルの受け取り口（api.beginUpload / api.appendUpload）。送り先は、いつもこのプラグインにする */
+  uploads: {
+    beginUpload(o: { name: string; size: number; mimeType: string; plugin: string }, chunk: Uint8Array<ArrayBuffer>): Promise<UploadInfo>;
+    appendUpload(id: string, offset: number, chunk: Uint8Array<ArrayBuffer>, plugin: string): Promise<UploadInfo>;
+  };
 }
 
 type Message = { protocol?: string; id?: string; method?: string; params?: Record<string, unknown> };
@@ -129,6 +137,23 @@ export function createPluginBridge(h: PluginBridgeHost) {
           const ct = res.headers.get("content-type") ?? "";
           const body = res.status === 204 ? null : ct.includes("application/json") ? await res.json().catch(() => null) : await res.text();
           return reply({ ok: true, result: { ok: res.ok, status: res.status, body } });
+        }
+        // 画面からのファイル。分け方は画面側（plugin-sdk の bridge.uploads.upload）が決め、ここは 1 つずつ本体へ渡す
+        case "uploads.begin":
+        case "uploads.append": {
+          const data = p?.data;
+          if (!(data instanceof ArrayBuffer)) throw new Error("data は ArrayBuffer にしてください");
+          if (data.byteLength > UPLOAD_CHUNK_BYTES) throw new Error(`1 回に送れるのは ${UPLOAD_CHUNK_BYTES / 1024 / 1024} MB までです`);
+          const chunk = new Uint8Array(data);
+          let info: UploadInfo;
+          if (msg.method === "uploads.begin") {
+            if (typeof p?.name !== "string" || typeof p?.size !== "number") throw new Error("name と size を指定してください");
+            info = await h.uploads.beginUpload({ name: p.name, size: p.size, mimeType: typeof p.mimeType === "string" ? p.mimeType : "", plugin: h.pluginId }, chunk);
+          } else {
+            if (typeof p?.id !== "string" || typeof p?.offset !== "number") throw new Error("id と offset を指定してください");
+            info = await h.uploads.appendUpload(p.id, p.offset, chunk, h.pluginId);
+          }
+          return reply({ ok: true, result: info });
         }
         case "ws.open": {
           const socketId = p?.socketId;
